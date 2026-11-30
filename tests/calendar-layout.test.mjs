@@ -36,7 +36,16 @@ test('resource booking cards remain absolutely positioned in the time grid', () 
   const rule = calendarCss.match(/\.resource-event\.booking-card\s*\{([^}]+)\}/);
   assert.ok(rule, 'resource booking cards need a selector specific enough to override booking-card positioning');
   assert.match(rule[1], /position:\s*absolute/);
-  assert.match(rule[1], /color:\s*var\(--event-text-color,\s*#fff\)/);
+  assert.match(rule[1], /color:\s*var\(--club-navy\)/);
+});
+
+test('booking cards use their selected color for the border and a lighter fill', () => {
+  const rule = calendarCss.match(/(?:^|\n)\.booking-card\s*\{([^}]+)\}/);
+  assert.ok(rule, 'booking cards need a shared color treatment');
+  assert.match(rule[1], /border:\s*1px solid var\(--event-color,\s*var\(--club-blue\)\)/);
+  assert.match(rule[1], /background-color:\s*color-mix\(in srgb, var\(--event-color,\s*var\(--club-blue\)\) 25%, white\)/);
+  assert.match(rule[1], /color:\s*var\(--club-navy\)/);
+  assert.match(calendarCss, /\.booking-card\.booking-pending\s*\{[^}]*background-color:\s*color-mix\(in srgb, var\(--event-color,\s*var\(--club-blue\)\) 12%, white\)/);
 });
 
 test('vehicle bookings use a lighter violet with readable dark text in cards and legends', () => {
@@ -371,7 +380,7 @@ test('club interface uses the football site palette without overriding event col
   assert.match(calendarCss, /--club-red:\s*#e1141b/);
   assert.match(calendarCss, /--canvas:\s*#eef0ec/);
   assert.match(calendarCss, /\.navbar-club\s*\{[^}]*background:\s*#141210;[^}]*border-bottom:\s*3px solid var\(--club-red\)/s);
-  assert.match(calendarCss, /\.booking-card\s*\{[^}]*background-color:\s*var\(--event-color/s);
+  assert.match(calendarCss, /\.booking-card\s*\{[^}]*background-color:\s*color-mix\(in srgb, var\(--event-color/s);
 });
 
 test('identical bookings and requests receive separate equally wide columns', () => {

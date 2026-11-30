@@ -115,6 +115,12 @@ final class Application
                 return;
             }
 
+            if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
+                && (string) ($_GET['pdf'] ?? '') === 'cabin-calendar') {
+                $this->sendCabinCalendarPdf();
+                return;
+            }
+
             if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $this->handleAction((string) ($_GET['action'] ?? ''));
                 return;
@@ -122,6 +128,19 @@ final class Application
 
             $this->renderPage((string) ($_GET['page'] ?? 'calendar'));
         } catch (Throwable $exception) {
+            if ((string) ($_GET['pdf'] ?? '') === 'cabin-calendar') {
+                if ($exception instanceof \InvalidArgumentException) {
+                    http_response_code(400);
+                    header('Content-Type: text/plain; charset=utf-8');
+                    echo $exception->getMessage();
+                    return;
+                }
+                error_log('Cabin calendar PDF failed: ' . $exception->getMessage());
+                http_response_code(500);
+                header('Content-Type: text/plain; charset=utf-8');
+                echo 'Die PDF-Datei konnte nicht erstellt werden.';
+                return;
+            }
             if (isset($_GET['api'])) {
                 $this->jsonError($exception);
                 return;
@@ -191,6 +210,53 @@ final class Application
             };
             $this->redirect($target);
         }
+    }
+
+    private function sendCabinCalendarPdf(): void
+    {
+        if ($this->auth->currentUser() === null) {
+            $this->redirect('/?page=login');
+            return;
+        }
+
+        $start = $this->parseCabinPdfDateTime($_GET['start'] ?? null);
+        $end = $this->parseCabinPdfDateTime($_GET['end'] ?? null);
+        $duration = $end->getTimestamp() - $start->getTimestamp();
+        if ($duration <= 0 || $duration > 8 * 24 * 60 * 60) {
+            throw new \InvalidArgumentException('Der PDF-Zeitraum muss höchstens eine Woche umfassen.');
+        }
+
+        $events = $this->bookings->events(
+            $start->format(DATE_ATOM),
+            $end->format(DATE_ATOM),
+            'cabin',
+            false,
+            false
+        );
+        $pdf = CabinCalendarPdf::render($events);
+        $localStart = $start->setTimezone(new \DateTimeZone('Europe/Berlin'));
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: attachment; filename="kabinenbelegung-' . $localStart->format('Y-m-d') . '.pdf"');
+        header('Content-Length: ' . strlen($pdf));
+        echo $pdf;
+    }
+
+    private function parseCabinPdfDateTime(mixed $value): \DateTimeImmutable
+    {
+        if (!is_string($value) || trim($value) === '') {
+            throw new \InvalidArgumentException('Der PDF-Zeitraum ist ungültig.');
+        }
+        $date = \DateTimeImmutable::createFromFormat(
+            '!Y-m-d\TH:i:s.v\Z',
+            $value,
+            new \DateTimeZone('UTC')
+        );
+        $errors = \DateTimeImmutable::getLastErrors();
+        if ($date === false || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0))) {
+            throw new \InvalidArgumentException('Der PDF-Zeitraum ist ungültig.');
+        }
+
+        return $date;
     }
 
     private function handleApi(string $api): void

@@ -225,6 +225,9 @@ function initDashboardResizer() {
 }
 
 function renderCalendar() {
+  const printButton = document.querySelector('[data-calendar-print]');
+  document.body.classList.toggle('print-cabin-calendar', state.resourceType === 'cabin' && Boolean(printButton));
+  if (printButton) printButton.hidden = state.resourceType !== 'cabin';
   if (document.querySelector('[data-calendar-dashboard-layout]')) {
     const url = new URL(window.location.href);
     if (url.searchParams.get('calendar') !== state.resourceType) {
@@ -270,6 +273,7 @@ function renderCalendar() {
     picker.title = fullLabel;
     picker.setAttribute('aria-label', `Datum auswählen: ${fullLabel}`);
   }
+  renderPrintCabinTable();
 
   if (state.view === 'day') {
     renderResourceDay();
@@ -277,6 +281,96 @@ function renderCalendar() {
     renderResourceWeek();
   }
   syncCalendarActionsMenu();
+}
+
+function renderPrintCabinTable() {
+  const target = document.querySelector('[data-calendar-print-days]');
+  if (!target) return;
+
+  target.replaceChildren();
+  const dateFormatter = new Intl.DateTimeFormat('de-DE', {
+    timeZone: 'Europe/Berlin', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric',
+  });
+  const timeFormatter = new Intl.DateTimeFormat('de-DE', {
+    timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const events = [...state.events].map(event => {
+    const start = new Date(event.start);
+    const dateParts = Object.fromEntries(dateFormatter.formatToParts(start).map(({ type, value }) => [type, value]));
+    return {
+      event,
+      start,
+      end: new Date(event.end),
+      dateKey: `${dateParts.year}-${dateParts.month}-${dateParts.day}`,
+    };
+  }).sort((a, b) => (
+    a.dateKey.localeCompare(b.dateKey)
+    || String(a.event.resource_name).localeCompare(String(b.event.resource_name), 'de')
+    || a.start.getTime() - b.start.getTime()
+  ));
+  if (events.length === 0) {
+    const emptyMessage = document.createElement('p');
+    emptyMessage.className = 'calendar-print-empty';
+    emptyMessage.textContent = 'Keine Kabinenbelegungen im gewählten Zeitraum.';
+    target.append(emptyMessage);
+    return;
+  }
+
+  let currentDateKey = '';
+  let currentCabin = '';
+  let currentBody = null;
+  for (const { event, start, end, dateKey } of events) {
+    const cabin = event.resource_name || 'Kabine nicht angegeben';
+    if (dateKey !== currentDateKey) {
+      const day = document.createElement('section');
+      const heading = document.createElement('h2');
+      const table = document.createElement('table');
+      const columns = document.createElement('colgroup');
+      currentBody = document.createElement('tbody');
+      day.className = 'calendar-print-day';
+      heading.className = 'calendar-print-date';
+      heading.textContent = dateFormatter.format(start);
+      table.className = 'table table-bordered table-sm calendar-print-table';
+      table.style.tableLayout = 'fixed';
+      for (const width of ['18%', '18%', '44%', '20%']) {
+        const column = document.createElement('col');
+        column.style.width = width;
+        columns.append(column);
+      }
+      table.append(columns);
+      table.append(currentBody);
+      day.append(heading);
+      day.append(table);
+      target.append(day);
+      currentDateKey = dateKey;
+      currentCabin = '';
+    }
+    const isNewCabin = cabin !== currentCabin;
+    const cabinChanged = currentCabin !== '' && isNewCabin;
+    currentCabin = cabin;
+    const startDate = dateFormatter.format(start);
+    const endDate = dateFormatter.format(end);
+    const period = startDate === endDate
+      ? `${timeFormatter.format(start)}–${timeFormatter.format(end)}`
+      : `${startDate} ${timeFormatter.format(start)} – ${endDate} ${timeFormatter.format(end)}`;
+    const type = event.event_type_name
+      || bookingTypeInfo(event.event_type)?.name
+      || (event.event_type === 'bus' ? 'Fahrzeug' : event.event_type || 'Belegung');
+    const title = [event.team_name, event.title || event.display_title].filter(Boolean).join(' – ');
+    const row = document.createElement('tr');
+    if (cabinChanged) row.className = 'calendar-print-cabin-separator';
+    for (const value of [
+      isNewCabin ? cabin : '',
+      period,
+      title,
+      type,
+    ]) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    currentBody.append(row);
+  }
 }
 
 function eventCard(event, compact = false, visibleRange = null) {
@@ -313,7 +407,9 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(value));
-  const cabin = event.cabins || (event.resource_type === 'cabin' ? event.resource_name : '');
+  const cabin = state.resourceType === 'cabin'
+    ? ''
+    : (event.cabins || (event.resource_type === 'cabin' ? event.resource_name : ''));
   wrapper.innerHTML = `<span class="booking-category"></span><strong class="booking-title"></strong><span class="booking-time"></span><span class="booking-cabin"></span><span class="booking-notes"></span>`;
   const recurrenceMarker = document.createElement('span');
   recurrenceMarker.className = 'booking-recurring-marker';
@@ -325,7 +421,7 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   wrapper.append(recurrenceMarker);
   const category = wrapper.querySelector('.booking-category');
   category.textContent = [
-    kind === 'bus' ? '' : typeLabel,
+    kind === 'bus' && state.resourceType !== 'cabin' ? '' : typeLabel,
     event.status === 'pending' ? 'Anfrage' : '',
   ].filter(Boolean).join(' · ');
   category.hidden = !category.textContent;
@@ -575,7 +671,9 @@ function showEvent(event) {
   set('[data-event-title]', [event.team_name, event.title || event.display_title].filter(Boolean).join(' – '));
   set('[data-event-resources]', event.resource_names || event.resource_name);
   const resourceLabel = detailsDialog.querySelector('[data-event-resource-label]');
-  if (resourceLabel) resourceLabel.textContent = isBus ? 'Fahrzeug' : 'Plätze';
+  if (resourceLabel) {
+    resourceLabel.textContent = state.resourceType === 'cabin' ? 'Kabine' : (isBus ? 'Fahrzeug' : 'Plätze');
+  }
   const dateFormatter = new Intl.DateTimeFormat('de-DE', {
     timeZone: 'Europe/Berlin',
     dateStyle: 'medium',
@@ -595,10 +693,10 @@ function showEvent(event) {
   set('[data-event-cabins]', event.cabins || 'Keine Kabine');
   set(
     '[data-event-type]',
-    event.event_type_name || bookingTypeInfo(event.event_type)?.name || event.event_type,
+    event.event_type_name || bookingTypeInfo(event.event_type)?.name || (isBus ? 'Fahrzeug' : event.event_type),
   );
   const eventType = detailsDialog.querySelector('[data-event-type]');
-  if (eventType) eventType.hidden = isBus;
+  if (eventType) eventType.hidden = isBus && state.resourceType !== 'cabin';
   const pending = event.status === 'pending';
   set('[data-event-status]', pending ? 'Anfrage (offen)' : 'Bestätigt');
   const editButton = detailsDialog.querySelector('[data-edit-event]');
@@ -1474,6 +1572,15 @@ function initControls() {
   });
   const resourceOptions = [...document.querySelectorAll('[data-calendar-resource]')];
   const viewControls = document.querySelector('#calendar-view-controls');
+  document.querySelector('[data-calendar-print]')?.addEventListener('click', () => {
+    const { start, end } = rangeForView();
+    const params = new URLSearchParams({
+      pdf: 'cabin-calendar',
+      start: start.toISOString(),
+      end: end.toISOString(),
+    });
+    window.location.assign(`/?${params.toString()}`);
+  });
   resourceOptions.forEach((option) => {
     option.addEventListener('change', async () => {
       if (!option.checked || option.dataset.calendarResource === state.resourceType) return;

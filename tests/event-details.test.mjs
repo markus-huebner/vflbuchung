@@ -7,6 +7,7 @@ const source = readFileSync(new URL('../www/assets/js/app.js', import.meta.url),
 const styles = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
 const views = readFileSync(new URL('../www/app/Views.php', import.meta.url), 'utf8');
 const application = readFileSync(new URL('../www/app/Application.php', import.meta.url), 'utf8');
+const cabinPdf = readFileSync(new URL('../www/app/CabinCalendarPdf.php', import.meta.url), 'utf8');
 const bookingService = readFileSync(new URL('../www/app/BookingService.php', import.meta.url), 'utf8');
 const userService = readFileSync(new URL('../www/app/UserService.php', import.meta.url), 'utf8');
 const authService = readFileSync(new URL('../www/app/AuthService.php', import.meta.url), 'utf8');
@@ -24,6 +25,10 @@ const bookingTypeColorPickerSource = source.slice(
 const showEventSource = source.slice(source.indexOf('function showEvent('), source.indexOf('function createResourceChip('));
 const eventCardSource = source.slice(source.indexOf('function eventCard('), source.indexOf('function isRecurring('));
 const bookingCardSource = source.slice(source.indexOf('function isRecurring('), source.indexOf('function showEvent('));
+const printCabinTableSource = source.slice(
+  source.indexOf('function renderPrintCabinTable()'),
+  source.indexOf('function eventCard('),
+);
 const bookingTitleSource = source.slice(source.indexOf('function syncCombinedTitle('), source.indexOf('function renderResourceChoices('));
 const bookingFeedbackSource = source.slice(source.indexOf('function bookingError('), source.indexOf('async function submitBooking('));
 const recurrenceFieldsSource = source.slice(source.indexOf('function updateRecurrenceFields('), source.indexOf('function bookingError('));
@@ -137,6 +142,7 @@ function setup() {
   const context = vm.createContext({
     detailsDialog: dialog,
     selectedEvent: null,
+    state: { resourceType: 'pitch' },
     bookingTypeInfo: bookingTypeLookup,
     Intl,
     Date,
@@ -144,6 +150,7 @@ function setup() {
   vm.runInContext(showEventSource, context);
   return {
     show: (event) => context.showEvent(event),
+    setResourceType: (resourceType) => { context.state.resourceType = resourceType; },
     text: (name) => dialog.querySelector(`[data-event-${name}]`).textContent,
     hidden: (name) => (
       groupedFields.get(`[data-event-${name}]`)?.[0]
@@ -173,6 +180,7 @@ function setupBookingCard() {
   const context = vm.createContext({
     Intl,
     Date,
+    state: { resourceType: 'pitch' },
     bookingTypeInfo: bookingTypeLookup,
     document: {
       createElement(tagName) {
@@ -197,6 +205,7 @@ function setupBookingCard() {
   vm.runInContext(`${eventCardSource}; ${bookingCardSource}; eventCard; fillBookingCard`, context);
   return {
     fill: (event) => context.fillBookingCard(wrapper, event),
+    setResourceType: (resourceType) => { context.state.resourceType = resourceType; },
     create: (event, compact = false) => context.eventCard(event, compact),
     text: (selector) => wrapper.querySelector(selector).textContent,
     hidden: (selector) => wrapper.querySelector(selector).hidden,
@@ -204,6 +213,55 @@ function setupBookingCard() {
     marker: () => markers[markers.length - 1],
     description: () => wrapper.attributes['aria-label'],
     title: () => wrapper.title,
+  };
+}
+
+function setupPrintCabinTable(events) {
+  const target = {
+    children: [],
+    replaceChildren() { this.children.length = 0; },
+    append(child) { this.children.push(child); },
+  };
+  const document = {
+    querySelector: selector => selector === '[data-calendar-print-days]' ? target : null,
+    createElement(tagName) {
+      return {
+        tagName,
+        children: [],
+        style: {},
+        _textContent: '',
+        get textContent() { return this._textContent + this.children.map(child => child.textContent).join(''); },
+        set textContent(value) { this._textContent = value; },
+        append(child) { this.children.push(child); },
+      };
+    },
+  };
+  const context = vm.createContext({
+    Date,
+    Intl,
+    bookingTypeInfo: bookingTypeLookup,
+    document,
+    state: { events },
+  });
+  vm.runInContext(printCabinTableSource, context);
+  return {
+    render: () => context.renderPrintCabinTable(),
+    days: () => target.children.map(day => {
+      const [heading, table] = day.children;
+      const [columns, body] = table.children;
+      return {
+        heading: heading.textContent,
+        tableChildren: table.children.map(child => child.tagName),
+        tableLayout: table.style.tableLayout,
+        columnWidths: columns.children.map(column => column.style.width),
+        separatorRows: body.children.reduce((rows, row, index) => {
+          if (row.className === 'calendar-print-cabin-separator') rows.push(index);
+          return rows;
+        }, []),
+        rows: body.children.map(row => row.children.map(cell => cell.textContent)),
+      };
+    }),
+    emptyMessage: () => target.children[0]?.textContent,
   };
 }
 
@@ -436,6 +494,22 @@ test('vehicle calendar cards omit the redundant category but retain request stat
   pendingCard.fill({ ...pitch, event_type: 'bus', status: 'pending' });
   assert.equal(pendingCard.text('.booking-category'), 'Anfrage');
   assert.doesNotMatch(pendingCard.description(), /Fahrzeug/);
+});
+
+test('cabin calendar cards hide the occupied cabin label and always show the booking type', () => {
+  const card = setupBookingCard();
+  card.setResourceType('cabin');
+  card.fill({
+    ...pitch,
+    cabins: 'Kabine 1',
+    event_type: 'bus',
+    resource_type: 'cabin',
+    resource_name: 'Kabine 1',
+  });
+  assert.equal(card.text('.booking-cabin'), '');
+  assert.equal(card.hidden('.booking-cabin'), true);
+  assert.equal(card.text('.booking-category'), 'Fahrzeug');
+  assert.equal(card.hidden('.booking-category'), false);
 });
 
 test('compact cards retain category and recurrence information in accessible descriptions', () => {
@@ -1200,6 +1274,112 @@ test('vehicle details retain the title and both dates without removed fields', (
   });
   assert.equal(ui.hidden('notes-field'), true);
   assert.ok(ui.busFields.every(field => field.hidden));
+});
+
+test('cabin calendar details always show the booking type', () => {
+  const ui = setup();
+  ui.setResourceType('cabin');
+  ui.show({ ...pitch, event_type: 'bus', resource_type: 'cabin', resource_name: 'Kabine 1' });
+  assert.equal(ui.text('type'), 'Fahrzeug');
+  assert.equal(ui.hidden('type'), false);
+  assert.equal(ui.text('resource-label'), 'Kabine');
+});
+
+test('cabin calendar downloads a PDF with the cabin print layout', () => {
+  const printStyles = styles.slice(styles.indexOf('@media print'));
+  assert.match(views, /id="calendar-print"[^>]*aria-label="Kabinenbelegung als PDF herunterladen"[^>]*hidden><svg/);
+  assert.match(views, /\$printButton = \$user !== null[\s\S]*?id="calendar-print"[\s\S]*?: '';/);
+  assert.match(views, /\$printView = \$user !== null[\s\S]*?data-calendar-print-view[\s\S]*?: '';/);
+  assert.ok(views.includes('data-calendar-print-days'));
+  assert.doesNotMatch(views.slice(views.indexOf('data-calendar-print-view'), views.indexOf('</section>', views.indexOf('data-calendar-print-view'))), /<table/);
+  assert.match(views, /class="calendar-print-heading"><img class="calendar-print-logo" src="\/assets\/images\/vfl-fussball-logo-print\.png"[^>]*><span>Kabinenbelegung<\/span><\/h1>/);
+  assert.ok(readFileSync(new URL('../www/assets/images/vfl-fussball-logo-print.png', import.meta.url)).byteLength > 0);
+  assert.match(source, /printButton\.hidden = state\.resourceType !== 'cabin'/);
+  assert.match(source, /state\.resourceType === 'cabin' && Boolean\(printButton\)/);
+  assert.match(source, /data-calendar-print[\s\S]*?pdf: 'cabin-calendar'[\s\S]*?start: start\.toISOString\(\)[\s\S]*?end: end\.toISOString\(\)/);
+  assert.doesNotMatch(source, /data-calendar-print[^\n]*window\.print\(\)/);
+  assert.match(application, /sendCabinCalendarPdf\(\)[\s\S]*?CabinCalendarPdf::render\(\$events\)/);
+  assert.ok(application.includes("header('Content-Type: application/pdf')"));
+  assert.match(cabinPdf, /extension_loaded\('gd'\)/);
+  assert.match(cabinPdf, /imagejpeg\(\$page, null, 90\)/);
+  assert.match(cabinPdf, /%PDF-1\.4/);
+  assert.match(cabinPdf, /return \[\$cabin, \$period, \$title, \$type\]/);
+  assert.match(cabinPdf, /bookingValues\(\$booking, false\)/);
+  assert.doesNotMatch(cabinPdf, /drawCabinHeading|CABIN_HEADING_HEIGHT/);
+  assert.match(source, /function renderPrintCabinTable\(\)[\s\S]*?event\.resource_name[\s\S]*?event\.title \|\| event\.display_title/);
+  assert.doesNotMatch(printCabinTableSource, /event\.status/);
+  assert.match(printCabinTableSource, /weekday: 'long'/);
+  assert.match(printCabinTableSource, /calendar-print-day[\s\S]*?calendar-print-date/);
+  assert.doesNotMatch(printCabinTableSource, /createElement\('thead'\)/);
+  assert.match(styles, /\.calendar-actions-menu > summary,\s*\.booking-create-menu > summary,\s*\.calendar-print-button\s*\{[^}]*width: 2\.35rem;[^}]*height: 2\.35rem;/);
+  assert.match(styles, /@media print[\s\S]*?\.calendar-print-view\s*\{\s*display: block !important/);
+  assert.match(styles, /@page\s*\{\s*size: portrait;/);
+  assert.match(styles, /\.calendar-print-day\s*\{\s*margin-top:/);
+  assert.match(styles, /\.calendar-print-logo\s*\{\s*display: block;[\s\S]*?width: 2\.15in/);
+  assert.match(styles, /\.calendar-print-heading\s*\{[^}]*flex: 0 0 100%;[^}]*width: 100%;[^}]*background: #fff/);
+  assert.match(styles, /body\.print-cabin-calendar \.calendar-print-heading\s*\{[^}]*justify-content: space-between/);
+  assert.match(styles, /body\.print-cabin-calendar \.calendar-navigation\s*\{\s*display: none !important;/);
+  assert.doesNotMatch(styles, /calendar-print-cabin-group/);
+  assert.doesNotMatch(printCabinTableSource, /appendCabinRow|calendar-print-cabin-group/);
+  assert.match(printCabinTableSource, /for \(const width of \['18%', '18%', '44%', '20%'\]\)/);
+  assert.match(styles, /calendar-print-table tr\.calendar-print-cabin-separator td\s*\{[^}]*border-top: 1px solid #555 !important[^}]*padding-top: \.45rem/);
+  assert.match(cabinPdf, /drawCabinSeparator/);
+  assert.match(cabinPdf, /CABIN_SEPARATOR_HEIGHT = 12/);
+  assert.doesNotMatch(printStyles, /background-image:\s*linear-gradient/);
+  assert.doesNotMatch(printStyles, /border-bottom:\s*1px solid var\(--club-line\)/);
+  assert.match(printStyles, /\.calendar-print-table th,\s*body\.print-cabin-calendar \.calendar-print-table td\s*\{[^}]*border: 0 !important/);
+  assert.match(printStyles, /body\.print-cabin-calendar \.calendar-print-table tr\s*\{[^}]*border: 0 !important/);
+  assert.match(printCabinTableSource, /for \(const value of \[\s*isNewCabin \? cabin : '',\s*period,/);
+});
+
+test('cabin print table lists each cabin once per section and groups by date', () => {
+  const table = setupPrintCabinTable([
+    {
+      start: '2026-11-25T08:00:00Z', end: '2026-11-25T09:00:00Z', resource_name: 'Kabine 1',
+      event_type: 'training', event_type_name: 'Training', team_name: 'U13', title: 'Training', status: 'confirmed',
+    },
+    {
+      start: '2026-11-24T22:30:00Z', end: '2026-11-25T00:15:00Z', resource_name: 'Kabine 2',
+      event_type: 'match', event_type_name: 'Spiel', team_name: null, title: 'Übernachtung', status: 'pending',
+    },
+    {
+      start: '2026-11-24T13:00:00Z', end: '2026-11-24T14:30:00Z', resource_name: 'Kabine 2',
+      event_type: 'match', event_type_name: 'Spiel', team_name: 'U17', title: 'Heimspiel', status: 'confirmed',
+    },
+    {
+      start: '2026-11-24T15:00:00Z', end: '2026-11-24T16:00:00Z', resource_name: 'Kabine 1',
+      event_type: 'training', event_type_name: 'Training', team_name: 'U19', title: 'Training', status: 'confirmed',
+    },
+  ]);
+  table.render();
+  assert.deepEqual(table.days(), [
+    {
+      heading: 'Dienstag, 24.11.2026',
+      tableChildren: ['colgroup', 'tbody'],
+      tableLayout: 'fixed',
+      columnWidths: ['18%', '18%', '44%', '20%'],
+      separatorRows: [1],
+      rows: [
+        ['Kabine 1', '16:00–17:00', 'U19 – Training', 'Training'],
+        ['Kabine 2', '14:00–15:30', 'U17 – Heimspiel', 'Spiel'],
+        ['', 'Dienstag, 24.11.2026 23:30 – Mittwoch, 25.11.2026 01:15', 'Übernachtung', 'Spiel'],
+      ],
+    },
+    {
+      heading: 'Mittwoch, 25.11.2026',
+      tableChildren: ['colgroup', 'tbody'],
+      tableLayout: 'fixed',
+      columnWidths: ['18%', '18%', '44%', '20%'],
+      separatorRows: [],
+      rows: [
+        ['Kabine 1', '09:00–10:00', 'U13 – Training', 'Training'],
+      ],
+    },
+  ]);
+
+  const emptyTable = setupPrintCabinTable([]);
+  emptyTable.render();
+  assert.equal(emptyTable.emptyMessage(), 'Keine Kabinenbelegungen im gewählten Zeitraum.');
 });
 
 test('weekly series show interval, weekdays and the end date', () => {

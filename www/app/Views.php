@@ -143,6 +143,13 @@ final class Views
                 $isTrainer,
             )
             : '';
+        $printButton = $user !== null
+            ? '<button class="btn btn-outline-secondary calendar-print-button" id="calendar-print" type="button" data-calendar-print aria-label="Kabinenbelegung als PDF herunterladen" title="Kabinenbelegung als PDF herunterladen" hidden><svg class="calendar-print-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v5h5M9 12h7M9 15h7M9 18h5"/></svg></button>'
+            : '';
+        $printView = $user !== null
+            ? '<section class="calendar-print-view" data-calendar-print-view aria-label="Kabinenbelegung">'
+                . '<div data-calendar-print-days></div></section>'
+            : '';
 
         $bookingDialog = $user === null ? '' : self::bookingDialog($user, $csrf, $eventTypes);
         $detailsDialog = self::eventDialog($user, $csrf);
@@ -190,6 +197,7 @@ final class Views
 <section class="calendar-toolbar calendar-heading-toolbar">
   <div class="calendar-actions" id="calendar-actions">
     ' . $createButton . '
+    ' . $printButton . '
   <details class="calendar-actions-menu" id="calendar-actions-menu">
     <summary class="btn btn-outline-secondary" aria-label="Kalender und Ansicht einstellen" title="Kalender und Ansicht einstellen">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -218,6 +226,7 @@ final class Views
     </div>
   </details>
   </div>
+  <h1 class="calendar-print-heading"><img class="calendar-print-logo" src="/assets/images/vfl-fussball-logo-print.png" alt="VfL Kaufering Fußball 1948"><span>Kabinenbelegung</span></h1>
   <div class="calendar-navigation" role="group" aria-label="Kalenderdatum">
   <button id="calendar-prev" class="btn btn-outline-secondary" type="button" aria-label="Zurück">‹</button>
   <button id="calendar-date-picker" class="calendar-date-button" type="button" aria-haspopup="dialog" aria-label="Datum im Kalender auswählen">
@@ -251,6 +260,7 @@ final class Views
     <span class="legend-recurring"><span aria-hidden="true">↻</span> Regeltermin</span>
   </div>
 </section>
+' . $printView . '
 </div>
 ' . $dashboardResizer . $dashboard . '
 </div>

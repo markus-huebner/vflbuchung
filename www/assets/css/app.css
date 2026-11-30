@@ -239,7 +239,8 @@ body {
 }
 
 .calendar-actions-menu > summary,
-.booking-create-menu > summary {
+.booking-create-menu > summary,
+.calendar-print-button {
   display: grid;
   width: 2.35rem;
   height: 2.35rem;
@@ -562,7 +563,7 @@ body {
   z-index: 1;
   overflow: hidden;
   padding: .25rem .35rem;
-  color: var(--event-text-color, #fff);
+  color: var(--club-navy);
   font-size: .72rem;
   text-align: left;
   white-space: normal;
@@ -570,36 +571,19 @@ body {
 
 .booking-training {
   --event-color: var(--booking-training);
-  background-color: var(--event-color) !important;
-  border-color: var(--event-color) !important;
 }
 
 .booking-match {
   --event-color: var(--booking-match);
-  background-color: var(--event-color) !important;
-  border-color: var(--event-color) !important;
 }
 
 .booking-external {
   --event-color: var(--booking-external);
-  background-color: var(--event-color) !important;
-  border-color: var(--event-color) !important;
 }
 
 .booking-bus {
   --event-color: var(--booking-bus);
   --event-text-color: #000000;
-  background-color: var(--event-color) !important;
-  border-color: var(--event-color) !important;
-}
-
-.booking-card {
-  background-color: var(--event-color, var(--booking-training)) !important;
-  border-color: var(--event-color, var(--booking-training)) !important;
-}
-
-.booking-pending {
-  background-color: color-mix(in srgb, var(--event-color) 40%, white) !important;
 }
 
 .booking-card {
@@ -609,10 +593,14 @@ body {
   width: 100%;
   border: 1px solid var(--event-color, var(--club-blue));
   border-radius: .35rem;
-  background: var(--event-color, var(--club-blue));
-  color: var(--event-text-color, #fff);
+  background-color: color-mix(in srgb, var(--event-color, var(--club-blue)) 25%, white);
+  color: var(--club-navy);
   cursor: pointer;
   text-align: left;
+}
+
+.booking-card.booking-pending {
+  background-color: color-mix(in srgb, var(--event-color, var(--club-blue)) 12%, white);
 }
 
 .booking-card-recurring .booking-category {
@@ -2017,4 +2005,155 @@ dialog::backdrop {
     white-space: normal;
   }
 
+}
+
+.calendar-print-heading {
+  display: none;
+}
+
+.calendar-print-view {
+  display: none;
+}
+
+.calendar-print-icon {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+@media print {
+  @page {
+    size: portrait;
+    margin: 10mm;
+  }
+
+  body.print-cabin-calendar {
+    background: #fff !important;
+    color: #000;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.print-cabin-calendar > .navbar-club,
+  body.print-cabin-calendar .calendar-actions,
+  body.print-cabin-calendar .calendar-dashboard-resizer,
+  body.print-cabin-calendar .calendar-dashboard-panel,
+  body.print-cabin-calendar dialog,
+  body.print-cabin-calendar #app-message,
+  body.print-cabin-calendar [data-calendar-view]:not([data-calendar-view="cabin"]) {
+    display: none !important;
+  }
+
+  body.print-cabin-calendar .calendar-navigation {
+    display: none !important;
+  }
+
+  body.print-cabin-calendar .page-shell {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  body.print-cabin-calendar .calendar-dashboard-layout {
+    display: block;
+  }
+
+  body.print-cabin-calendar .calendar-main-content {
+    width: 100%;
+    min-width: 0;
+  }
+
+  body.print-cabin-calendar .calendar-heading-toolbar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    margin-bottom: .75rem;
+  }
+
+  body.print-cabin-calendar .calendar-print-heading {
+    display: flex;
+    flex: 0 0 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0;
+    padding: .45rem .7rem;
+    color: #000;
+    background: #fff !important;
+    border-bottom: 3px solid var(--club-red);
+    font-size: 18pt;
+  }
+
+  body.print-cabin-calendar .calendar-print-logo {
+    display: block;
+    width: 2.15in;
+    max-height: .35in;
+    object-fit: contain;
+  }
+
+  body.print-cabin-calendar .calendar-frame {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  body.print-cabin-calendar .calendar-frame,
+  body.print-cabin-calendar .calendar-legend {
+    display: none !important;
+  }
+
+  body.print-cabin-calendar .calendar-print-view {
+    display: block !important;
+  }
+
+  body.print-cabin-calendar .calendar-print-table {
+    width: 100%;
+    font-size: 9pt;
+    border-collapse: collapse;
+    margin-bottom: 0;
+  }
+
+  body.print-cabin-calendar .calendar-print-table th,
+  body.print-cabin-calendar .calendar-print-table td {
+    padding: .3rem .5rem;
+    border: 0 !important;
+  }
+
+  body.print-cabin-calendar .calendar-print-day {
+    margin-top: 1.25rem;
+  }
+
+  body.print-cabin-calendar .calendar-print-date {
+    margin: 0 0 .5rem;
+    padding: .35rem .55rem;
+    color: var(--club-navy);
+    background: var(--club-surface) !important;
+    border-left: 4px solid var(--club-red);
+    font-size: 12pt;
+    font-weight: 700;
+    break-after: avoid;
+  }
+
+  body.print-cabin-calendar .calendar-print-table td {
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  body.print-cabin-calendar .calendar-print-table tr.calendar-print-cabin-separator td {
+    border-top: 1px solid #555 !important;
+    padding-top: .45rem;
+  }
+
+  body.print-cabin-calendar .calendar-print-table tr {
+    break-inside: avoid;
+    border: 0 !important;
+  }
 }
