@@ -150,9 +150,9 @@ final class CabinCalendarPdf
         $start = $booking['start'];
         $end = $booking['end'];
         $period = $start->format('Y-m-d') === $end->format('Y-m-d')
-            ? $start->format('H:i') . '–' . $end->format('H:i')
+            ? $start->format('H:i') . ' - ' . $end->format('H:i')
             : self::formatDate($start) . ' ' . $start->format('H:i')
-                . ' – ' . self::formatDate($end) . ' ' . $end->format('H:i');
+                . ' - ' . self::formatDate($end) . ' ' . $end->format('H:i');
 
         $event = $booking['event'];
         $title = (string) ($event['title'] ?? '');
