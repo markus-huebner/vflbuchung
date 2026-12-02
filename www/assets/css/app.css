@@ -1207,14 +1207,15 @@ dialog::backdrop {
 }
 
 .pitch-choice-group {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: block;
 }
 
 .cabin-choice-group {
   display: block;
 }
 
-.cabin-rows {
+.cabin-rows,
+.pitch-rows {
   display: grid;
   gap: .5rem;
   margin-bottom: .5rem;
@@ -1226,8 +1227,15 @@ dialog::backdrop {
   gap: .5rem;
 }
 
+.pitch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+}
+
 @media (max-width: 600px) {
-  .cabin-row {
+  .cabin-row,
+  .pitch-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }

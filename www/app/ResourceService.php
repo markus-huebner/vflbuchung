@@ -17,7 +17,7 @@ final class ResourceService
         $sql = 'SELECT r.id, rc.code AS type, rc.name AS category_name, r.category_id, r.name, r.is_active, r.is_standard_cabin
                 FROM resources r
                 JOIN resource_categories rc ON rc.id = r.category_id';
-        $sql .= ' WHERE r.is_booking_cabin = 0';
+        $sql .= ' WHERE r.is_booking_cabin = 0 AND r.is_booking_pitch = 0';
         if (!$includeInactive) {
             $sql .= ' AND r.is_active = 1';
         }
@@ -46,10 +46,11 @@ final class ResourceService
                 'SELECT COALESCE(MAX(sort_order), -1) + 1 FROM resources WHERE category_id = :category_id'
             );
             $nextOrder->execute(['category_id' => $categoryId]);
-            if ($type === 'cabin') {
+            if ($type === 'cabin' || $type === 'pitch') {
+                $bookingFlag = $type === 'cabin' ? 'is_booking_cabin' : 'is_booking_pitch';
                 $promote = $this->pdo->prepare(
-                    'UPDATE resources SET is_booking_cabin = 0, sort_order = :sort_order, is_standard_cabin = :is_standard_cabin
-                     WHERE category_id = :category_id AND name = :name AND is_booking_cabin = 1'
+                    "UPDATE resources SET {$bookingFlag} = 0, sort_order = :sort_order, is_standard_cabin = :is_standard_cabin
+                     WHERE category_id = :category_id AND name = :name AND {$bookingFlag} = 1"
                 );
                 $promote->execute([
                     'category_id' => $categoryId,
@@ -130,7 +131,7 @@ final class ResourceService
         $this->pdo->beginTransaction();
         try {
             $current = $this->pdo->prepare(
-                'SELECT id FROM resources WHERE category_id = :category_id AND is_booking_cabin = 0 ORDER BY id FOR UPDATE'
+                'SELECT id FROM resources WHERE category_id = :category_id AND is_booking_cabin = 0 AND is_booking_pitch = 0 ORDER BY id FOR UPDATE'
             );
             $current->execute(['category_id' => $categoryId]);
             $currentIds = array_map('intval', $current->fetchAll(PDO::FETCH_COLUMN));

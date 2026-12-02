@@ -1018,7 +1018,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 
         return $header . '<p id="resource-order-status" class="small text-secondary" role="status" aria-live="polite">'
             . 'Ziehe eine Ressource am Griff, um die Reihenfolge innerhalb ihrer Kategorie zu ändern. '
-            . 'Für Plätze und Fahrzeuge gilt die Reihenfolge auch im Kalender; Kabinen werden dort alphabetisch sortiert.</p>' . $resourceSections
+            . 'Die Reihenfolge gilt auch im Kalender; freie Platz- und Kabinennamen folgen alphabetisch.</p>' . $resourceSections
             . self::resourceEditDialog($csrf, $categoryField) . self::resourceDeleteDialog($csrf, $categoryField);
     }
 

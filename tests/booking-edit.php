@@ -1011,4 +1011,52 @@ fails(static fn() => $service->editOccurrence($cabinSeries[0], editData($cabinSe
 check(count($service->editableOccurrence($cabinSeries[0], $admin)['cabins_detail']) === 2, 'Invalid edits must not remove cabin rows.');
 $service->editOccurrence($cabinSeries[0], editData($cabinSeries[0], ['cabin_rows_present' => '1']), $admin);
 check($service->editableOccurrence($cabinSeries[0], $admin)['cabins_detail'] === [], 'Removing every row must clear the cabins.');
+
+$pitchRows = [
+    ['id' => (string) $resources['pitch'][0], 'name' => 'pitch0'],
+    ['id' => 'custom', 'name' => 'Turnierplatz'],
+];
+$pitchSeries = createBooking('2042-01-03', [
+    'pitch_rows' => $pitchRows, 'frequency' => 'weekly', 'limit_type' => 'count', 'count' => 2,
+]);
+$pitchDetails = $service->editableOccurrence($pitchSeries[0], $admin);
+$customPitches = array_values(array_filter($pitchDetails['resources'],
+    static fn(array $resource): bool => $resource['type'] === 'pitch' && $resource['name'] === 'Turnierplatz'));
+check(count($customPitches) === 1, 'The edit dialog must include the temporary pitch.');
+$customPitchId = (int) $customPitches[0]['id'];
+$resourceService = new App\ResourceService($pdo);
+check(!in_array('Turnierplatz', array_column($resourceService->all(), 'name'), true),
+    'A temporary pitch must not appear in the permanent choices.');
+$resourceService->reorder('pitch', $resources['pitch']);
+$pitchEvents = $service->events('2042-01-03T00:00:00+01:00', '2042-01-04T00:00:00+01:00', 'pitch', false);
+check(in_array($customPitchId, array_map('intval', array_column($pitchEvents, 'resource_id')), true),
+    'Temporary pitches must appear in calendar events.');
+$again = createBooking('2042-01-03', ['pitch_rows' => [['id' => 'custom', 'name' => 'Turnierplatz']]]);
+check($service->editableOccurrence($again[0], $admin)['resource_ids'] === [$customPitchId],
+    'Bookings with the same temporary name must share a pitch.');
+fails(fn() => createBooking('2042-01-04', ['pitch_rows' => [['id' => 'custom', 'name' => 'Trainerplatz']]], $actors['trainer']),
+    'nur vorhandene Plätze');
+fails(fn() => createBooking('2042-01-04', ['resource_ids' => [$customPitchId]], $actors['trainer']), 'nur vorhandene Plätze');
+fails(fn() => createBooking('2042-01-04', ['pitch_rows' => [['id' => (string) $customPitchId, 'name' => 'Turnierplatz']]], $actors['trainer']),
+    'nur vorhandene Plätze');
+$trainerRequest = createBooking('2042-01-06', [], $actors['trainer'])[0];
+fails(fn() => $service->editPendingRequest($trainerRequest, $requestEditData($trainerRequest, $actors['trainer'], [
+    'pitch_rows' => [['id' => (string) $customPitchId, 'name' => 'Turnierplatz']],
+]), $actors['trainer']), 'nur vorhandene Plätze');
+check($service->editablePendingRequest($trainerRequest, $actors['trainer'])['resource_ids'] === [$resources['pitch'][0]],
+    'A rejected request edit must leave the original pitch unchanged.');
+fails(fn() => createBooking('2042-01-04', ['pitch_rows' => [$pitchRows[0], $pitchRows[0]]]), 'nur einmal');
+fails(fn() => createBooking('2042-01-04', ['pitch_rows' => [$pitchRows[1], $pitchRows[1]]]), 'nur einmal');
+fails(fn() => createBooking('2042-01-04', ['pitch_rows_present' => '1']), 'mindestens einen Platz');
+check((int) $pdo->query("SELECT COUNT(*) FROM resources WHERE name = 'Trainerplatz'")->fetchColumn() === 0,
+    'Rejected requests must not create temporary pitches.');
+$service->editOccurrence($pitchSeries[0], editData($pitchSeries[0], [
+    'pitch_rows' => [['id' => (string) $customPitchId, 'name' => 'Turnierplatz']],
+], 'all'), $admin);
+check($service->editableOccurrence($pitchSeries[1], $admin)['resource_ids'] === [$customPitchId],
+    'A series edit must retain the selected temporary pitch.');
+$resourceService->save('pitch', 'Turnierplatz');
+check(in_array('Turnierplatz', array_column($resourceService->all(), 'name'), true),
+    'Adding a configured pitch with the same name must promote the temporary pitch.');
+createBooking('2042-01-05', ['resource_ids' => [$customPitchId]], $actors['trainer']);
 echo "Full booking editing checks passed.\n";

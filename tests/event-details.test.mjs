@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { calendarCabins, calendarPitches, sortCabins } from '../www/assets/js/cabin-resources.mjs';
+import { createSuggestionPicker } from '../www/assets/js/suggestion-picker.mjs';
 
 const source = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
@@ -519,13 +521,18 @@ test('custom cabins from calendar events appear only for the current cabin view'
   const calendarResourcesSource = source.slice(source.indexOf('function calendarResources()'), source.indexOf('function renderResourceDay('));
   const state = {
     resourceType: 'cabin',
+    view: 'day',
+    date: new Date(2041, 0, 3, 12),
     resources: [{ id: 1, type: 'cabin', name: 'Kabine 1' }],
-    events: [{ resource_id: 1, resource_name: 'Kabine 1' }, { resource_id: 9, resource_name: 'Gäste' }],
+    events: [
+      { resource_id: 1, resource_name: 'Kabine 1', start: new Date(2041, 0, 3, 10).toISOString(), end: new Date(2041, 0, 3, 11).toISOString() },
+      { resource_id: 9, resource_name: 'Gäste', start: new Date(2041, 0, 3, 10).toISOString(), end: new Date(2041, 0, 3, 11).toISOString() },
+    ],
   };
-  const context = vm.createContext({ state });
+  const context = vm.createContext({ state, calendarCabins, calendarPitches });
   vm.runInContext(calendarResourcesSource, context);
   assert.deepEqual(Array.from(context.calendarResources(), item => item.name), ['Kabine 1', 'Gäste']);
-  state.resourceType = 'pitch';
+  state.resourceType = 'bus';
   assert.equal(context.calendarResources().length, 0);
 });
 
@@ -749,7 +756,7 @@ test('booking type edit button opens the dialog with the selected type values', 
   assert.equal(trainerRequestableField.checked, true);
 });
 
-test('pitch choices have three columns and cabins combine suggestions and free text', () => {
+test('pitch and cabin choices combine suggestions and free text', () => {
   const choicesSource = source.slice(
     source.indexOf('function renderResourceChoices('),
     source.indexOf('function updateBookingFields('),
@@ -759,10 +766,13 @@ test('pitch choices have three columns and cabins combine suggestions and free t
   assert.match(choicesSource, /'Plätze \(mindestens einer\)'/);
   assert.doesNotMatch(choicesSource, /Plätze \(mindestens einen auswählen\)/);
   assert.doesNotMatch(choicesSource, /Eine Platzbuchung braucht mindestens einen Platz/);
-  assert.match(styles, /\.pitch-choice-group\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/s);
+  assert.match(styles, /\.pitch-choice-group\s*\{[^}]*display:\s*block;/s);
+  assert.match(choicesSource, /Platz hinzufügen/);
+  assert.match(choicesSource, /name\.readOnly = trainer/);
+  assert.match(choicesSource, /pitch_rows\[\$\{index\}\]\[name\]/);
   assert.match(choicesSource, /Kabine hinzufügen/);
   assert.match(choicesSource, /createSuggestionPicker\(name, cabins\.map/);
-  assert.match(choicesSource, /createSuggestionPicker\(label, \['Heim', 'Gast'\]/);
+  assert.match(choicesSource, /createSuggestionPicker\(label, \['Heim', 'Gast', 'Schiedsrichter'\]/);
   assert.match(choicesSource, /Kabine auswählen oder eingeben/);
   assert.match(choicesSource, /cabin_rows\[\$\{index\}\]\[label\]/);
 });
@@ -773,7 +783,7 @@ test('vehicle resource choices use two columns with single selection', () => {
     source.indexOf('function updateBookingFields('),
   );
   assert.match(choicesSource, /group\.classList\.add\('bus-choice-group'\)/);
-  assert.match(choicesSource, /createResourceChip\([\s\S]*?isBus,\s*\)/);
+  assert.match(choicesSource, /createResourceChip\([\s\S]*?isBus,?\s*\)/);
   assert.match(choicesSource, /const initiallySelected = editingBooking \|\| editingRequest\s*\?\s*selectedIds\.has\(Number\(resource\.id\)\)\s*:\s*resources\.length === 1;/);
   assert.match(styles, /\.bus-choice-group\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/s);
   assert.match(source, /function createResourceChip\(resource, fieldName, initiallySelected = false, singleSelect = false\)/);
@@ -1065,6 +1075,7 @@ test('cabin choices are available only for staff reviewing pitch requests', () =
   const renderSource = source.slice(source.indexOf('function renderResourceChoices()'), source.indexOf('function updateBookingFields()'));
   const createElement = () => ({
     children: [], className: '', classList: { add() {} },
+    setAttribute() {},
     append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
     addEventListener() {},
@@ -1076,9 +1087,11 @@ test('cabin choices are available only for staff reviewing pitch requests', () =
   };
   const context = vm.createContext({
     bookingForm, editingBooking: null, editingRequest: null,
-    state: { resources: [{ id: 1, type: 'pitch' }, { id: 2, type: 'cabin' }] },
+    state: { resources: [{ id: 1, type: 'pitch', name: 'Platz' }, { id: 2, type: 'cabin', name: 'Kabine' }] },
     document: { querySelector: () => target, createElement },
     createResourceChip: (resource, fieldName) => ({ resource, fieldName }),
+    sortCabins: resources => [...resources],
+    createSuggestionPicker: input => input,
   });
   vm.runInContext(renderSource, context);
   for (const [request, expected] of [
@@ -1093,6 +1106,46 @@ test('cabin choices are available only for staff reviewing pitch requests', () =
   context.editingRequest = { can_approve: true, resource_ids: [] };
   context.renderResourceChoices();
   assert.equal(target.children.some(child => child.className.includes('cabin-choice-group')), false);
+});
+
+test('pitch suggestions follow the management order for trainers and managers', () => {
+  const renderSource = source.slice(source.indexOf('function renderResourceChoices()'), source.indexOf('function updateBookingFields()'));
+  const document = {
+    createElement() {
+      return {
+        ownerDocument: document, children: [], className: '', classList: { add() {} },
+        listeners: {}, setAttribute() {}, focus() {},
+        append(...children) { this.children.push(...children); },
+        replaceChildren() { this.children = []; },
+        addEventListener(type, callback) { this.listeners[type] = callback; },
+      };
+    },
+    querySelector: () => target,
+  };
+  const target = document.createElement('div');
+  const bookingForm = {
+    dataset: { allowCabins: 'false' },
+    elements: { event_type: { value: 'training' }, resource_mode: { value: 'pitch' } },
+  };
+  const resources = [
+    { id: 2, type: 'pitch', name: 'Platz 2' },
+    { id: 3, type: 'cabin', name: 'Kabine 1' },
+    { id: 1, type: 'pitch', name: 'Platz 1' },
+  ];
+  const context = vm.createContext({
+    bookingForm, editingBooking: null, editingRequest: null,
+    state: { resources }, document, sortCabins, createSuggestionPicker,
+  });
+  vm.runInContext(renderSource, context);
+  for (const role of ['trainer', 'manager']) {
+    bookingForm.dataset.userRole = role;
+    context.renderResourceChoices();
+    const rows = target.children[0].children.find(child => child.className === 'pitch-rows');
+    const picker = rows.children[0].children[1];
+    picker.children[1].listeners.click();
+    assert.equal(picker.children[2].hidden, false);
+    assert.deepEqual(picker.children[2].children.map(option => option.textContent), ['Platz 2', 'Platz 1']);
+  }
 });
 
 test('admin management links stay inside the role-gated settings menu', () => {

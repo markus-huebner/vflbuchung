@@ -16,7 +16,7 @@ import {
 } from './calendar-layout.mjs';
 import { initTimePicker } from './time-picker.mjs';
 import { createSuggestionPicker } from './suggestion-picker.mjs';
-import { calendarCabins, sortCabins } from './cabin-resources.mjs';
+import { calendarCabins, calendarPitches, sortCabins } from './cabin-resources.mjs';
 import { initUserSearch } from './user-search.mjs';
 
 const state = {
@@ -454,14 +454,16 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
 }
 
 function calendarResources() {
-  if (state.resourceType === 'cabin') {
+  if (state.resourceType === 'cabin' || state.resourceType === 'pitch') {
     const start = state.view === 'day' ? state.date : weekStart(state.date);
     const days = Array.from({ length: state.view === 'day' ? 1 : 7 }, (_, index) => {
       const date = new Date(start);
       date.setDate(date.getDate() + index);
       return date;
     });
-    return calendarCabins(state.resources, state.events, days);
+    return state.resourceType === 'cabin'
+      ? calendarCabins(state.resources, state.events, days)
+      : calendarPitches(state.resources, state.events, days);
   }
   return state.resources.filter((resource) => resource.type === state.resourceType);
 }
@@ -900,21 +902,71 @@ function renderResourceChoices() {
     group.append(empty);
   }
 
-  resources.forEach((resource) => {
-    const card = document.createElement('div');
-    card.className = `resource-card resource-card-${resource.type}`;
-    const initiallySelected = editingBooking || editingRequest
-      ? selectedIds.has(Number(resource.id))
-      : resources.length === 1;
-    card.append(createResourceChip(
-      resource,
-      'resource_ids[]',
-      initiallySelected,
-      isBus,
-    ));
-
-    group.append(card);
-  });
+  if (mode === 'pitch') {
+    const suggested = state.resources.filter(resource => resource.type === 'pitch');
+    const existing = (editingBooking || editingRequest)?.resources?.filter(resource => resource.type === 'pitch') || [];
+    const known = [...suggested, ...existing.filter(resource => !suggested.some(item => Number(item.id) === Number(resource.id)))];
+    const trainer = bookingForm.dataset.userRole === 'trainer';
+    const marker = document.createElement('input');
+    marker.type = 'hidden';
+    marker.name = 'pitch_rows_present';
+    marker.value = '1';
+    const rows = document.createElement('div');
+    rows.className = 'pitch-rows';
+    let nextRow = 0;
+    const addRow = (resource = null) => {
+      const index = nextRow++;
+      const row = document.createElement('div');
+      row.className = 'pitch-row';
+      const id = document.createElement('input');
+      id.type = 'hidden';
+      id.name = `pitch_rows[${index}][id]`;
+      const name = document.createElement('input');
+      name.className = 'form-control';
+      name.name = `pitch_rows[${index}][name]`;
+      name.placeholder = trainer ? 'Platz auswählen' : 'Platz auswählen oder eingeben';
+      name.setAttribute('aria-label', name.placeholder);
+      name.maxLength = 120;
+      name.required = true;
+      name.readOnly = trainer;
+      name.value = resource?.name || '';
+      const syncPitchId = () => {
+        const pitch = known.find(item => item.name === name.value.trim());
+        id.value = pitch ? String(pitch.id) : (trainer ? '' : 'custom');
+      };
+      name.addEventListener('input', syncPitchId);
+      name.addEventListener('change', syncPitchId);
+      syncPitchId();
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn btn-outline-danger';
+      remove.textContent = 'Entfernen';
+      remove.addEventListener('click', () => row.remove());
+      row.append(id, createSuggestionPicker(name, suggested.map(pitch => pitch.name), {
+        id: `booking-pitch-name-${index}-menu`, label: 'Vorhandene Plätze auswählen',
+      }), remove);
+      rows.append(row);
+    };
+    const selected = existing.filter(resource => selectedIds.has(Number(resource.id)));
+    if (selected.length) selected.forEach(addRow);
+    else addRow(!editingBooking && !editingRequest && suggested.length === 1 ? suggested[0] : null);
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'btn btn-outline-secondary';
+    add.textContent = 'Platz hinzufügen';
+    add.addEventListener('click', () => addRow());
+    group.append(marker, rows, add);
+  } else {
+    resources.forEach((resource) => {
+      const card = document.createElement('div');
+      card.className = `resource-card resource-card-${resource.type}`;
+      const initiallySelected = editingBooking || editingRequest
+        ? selectedIds.has(Number(resource.id))
+        : resources.length === 1;
+      card.append(createResourceChip(resource, 'resource_ids[]', initiallySelected, isBus));
+      group.append(card);
+    });
+  }
   if (mode === 'pitch' && allowCabins) {
     const cabins = sortCabins(state.resources.filter((resource) => resource.type === 'cabin'));
     const cabinGroup = document.createElement('fieldset');
@@ -1085,11 +1137,16 @@ async function submitBooking(event) {
   syncCombinedTitle(bookingForm, editing && ['training', 'match'].includes(eventType));
   const selectedResource = resourceType === 'bus'
     ? bookingForm.querySelector('[data-resource-choice][data-resource-kind="bus"][aria-pressed="true"]')
-    : bookingForm.querySelector(`[data-resource-choice][data-resource-kind="${resourceType}"][aria-pressed="true"]`);
+    : bookingForm.querySelector('.pitch-row');
   if (!selectedResource) {
     bookingError(resourceType === 'pitch'
       ? 'Wähle mindestens einen Platz aus.'
       : 'Wähle ein Fahrzeug aus.', 'danger');
+    return;
+  }
+  if (resourceType === 'pitch' && bookingForm.dataset.userRole === 'trainer'
+    && [...bookingForm.querySelectorAll('.pitch-row input[type="hidden"]')].some(input => !input.value)) {
+    bookingError('Bitte wähle für jede Zeile einen vorhandenen Platz aus.', 'danger');
     return;
   }
   if (isRequestEdit && !approveRequest

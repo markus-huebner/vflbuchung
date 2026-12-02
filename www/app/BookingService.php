@@ -25,7 +25,7 @@ final class BookingService
     public function create(array $data, array $actor): array
     {
         [
-            'resource_mode' => $resourceMode, 'resource_ids' => $resourceIds,
+            'resource_mode' => $resourceMode, 'resource_ids' => $resourceIds, 'pitch_rows' => $pitchRows,
             'cabin_ids' => $cabinIds, 'cabin_rows' => $cabinRows, 'start' => $start, 'end' => $end,
             'rule' => $recurrenceRule, 'details' => $groupData,
         ] = $this->validateBookingInput($data, $actor);
@@ -36,6 +36,9 @@ final class BookingService
 
         $this->pdo->beginTransaction();
         try {
+            if ($resourceMode === 'pitch') {
+                $resourceIds = $this->resolvePitchRows($pitchRows);
+            }
             $cabinLabels = $this->resolveCabinRows($cabinRows);
             $cabinIds = array_keys($cabinLabels);
             $this->lockResources(array_merge($resourceIds, $cabinIds));
@@ -44,6 +47,7 @@ final class BookingService
             if (count($lockedResourceTypes) !== 1 || $lockedResourceTypes[0] !== $resourceMode) {
                 throw new RuntimeException('Die Ressource wurde während der Buchung geändert. Bitte versuche es erneut.');
             }
+            $this->ensureTrainerPitchChoices($lockedResources, $actor);
             if ($cabinIds !== []) {
                 $this->loadActiveResources($cabinIds, true);
             }
@@ -1170,6 +1174,9 @@ final class BookingService
         $approved = 0;
         $approvalGroupId = null;
         try {
+            if ($input['resource_mode'] === 'pitch') {
+                $input['resource_ids'] = $this->resolvePitchRows($input['pitch_rows']);
+            }
             $cabinLabels = $this->resolveCabinRows($input['cabin_rows']);
             $input['cabin_ids'] = array_keys($cabinLabels);
             $groupId = (int) $target['group_id'];
@@ -1244,7 +1251,8 @@ final class BookingService
                 }
             }
             $this->lockOccurrenceResources($selected, array_merge($input['resource_ids'], $input['cabin_ids']));
-            $this->loadActiveResources(array_merge($input['resource_ids'], $input['cabin_ids']), true);
+            $lockedResources = $this->loadActiveResources(array_merge($input['resource_ids'], $input['cabin_ids']), true);
+            $this->ensureTrainerPitchChoices($lockedResources, $actor);
             [$schedule, $ruleChanged] = $this->editedSchedule($target, $selected, $input, $requestEdit, true);
             $splitPendingRequest = false;
             if ($requestEdit && $scope === 'all') {
@@ -1390,15 +1398,16 @@ final class BookingService
         if (!$isBus && $actor['role'] === 'trainer' && !$this->bookingTypes->isTrainerRequestable($eventType)) {
             throw new RuntimeException('Trainer dürfen für diese Buchungsart keine Anfragen stellen.');
         }
-        if (!is_array($data['resource_ids'] ?? null)) {
+        $resourceInput = $data['resource_ids'] ?? [];
+        if (!is_array($resourceInput)) {
             throw new RuntimeException('Bitte wähle die zu buchenden Ressourcen aus.');
         }
-        $resourceIds = $this->normalizeIds($data['resource_ids']);
-        if ($resourceIds === []) {
-            throw new RuntimeException(match ($resourceMode) {
-                'pitch' => 'Wähle mindestens einen Platz aus.',
-                default => 'Wähle ein Fahrzeug aus.',
-            });
+        $pitchRows = $resourceMode === 'pitch' ? $this->validatePitchRows($data, $resourceInput, $actor) : [];
+        $resourceIds = $resourceMode === 'pitch'
+            ? array_values(array_filter(array_column($pitchRows, 'id'), static fn($id): bool => $id !== null))
+            : $this->normalizeIds($resourceInput);
+        if (($resourceMode === 'pitch' && $pitchRows === []) || ($isBus && $resourceIds === [])) {
+            throw new RuntimeException($isBus ? 'Wähle ein Fahrzeug aus.' : 'Wähle mindestens einen Platz aus.');
         }
         if ($isBus && count($resourceIds) !== 1) {
             throw new RuntimeException('Eine Busbuchung kann genau einen Bus enthalten.');
@@ -1411,9 +1420,13 @@ final class BookingService
         if ($actor['role'] === 'trainer' && $cabinRows !== []) {
             throw new RuntimeException('Buchungsanfragen können keine Kabinen belegen.');
         }
-        $types = array_values(array_unique(array_column($this->loadActiveResources($resourceIds), 'type')));
-        if ($types !== [$resourceMode]) {
-            throw new RuntimeException('Die ausgewählten Ressourcen passen nicht zur Buchungsart.');
+        if ($resourceIds !== []) {
+            $selectedResources = $this->loadActiveResources($resourceIds);
+            $types = array_values(array_unique(array_column($selectedResources, 'type')));
+            if ($types !== [$resourceMode]) {
+                throw new RuntimeException('Die ausgewählten Ressourcen passen nicht zur Buchungsart.');
+            }
+            $this->ensureTrainerPitchChoices($selectedResources, $actor);
         }
         $start = Recurrence::parseLocalDateTime((string) ($data['starts_at'] ?? ''));
         $end = Recurrence::parseLocalDateTime((string) ($data['ends_at'] ?? ''));
@@ -1427,6 +1440,7 @@ final class BookingService
         return [
             'resource_mode' => $resourceMode,
             'resource_ids' => $resourceIds,
+            'pitch_rows' => $pitchRows,
             'cabin_ids' => array_column($cabinRows, 'id'),
             'cabin_rows' => $cabinRows,
             'start' => $start,
@@ -1553,17 +1567,25 @@ final class BookingService
 
     private function resolveCabinRows(array $rows): array
     {
-        $labels = [];
+        return $this->resolveBookingRows($rows, 'cabin');
+    }
+
+    private function resolveBookingRows(array $rows, string $type): array
+    {
+        $resolved = [];
+        $isCabin = $type === 'cabin';
         $customRows = array_filter($rows, static fn(array $row): bool => $row['id'] === null);
         if ($customRows !== []) {
-            $category = $this->pdo->query("SELECT id FROM resource_categories WHERE code = 'cabin' FOR UPDATE");
+            $category = $this->pdo->prepare('SELECT id FROM resource_categories WHERE code = ? FOR UPDATE');
+            $category->execute([$type]);
             $categoryId = $category->fetchColumn();
             if ($categoryId === false) {
-                throw new RuntimeException('Die Kabinenkategorie wurde nicht gefunden.');
+                throw new RuntimeException($isCabin ? 'Die Kabinenkategorie wurde nicht gefunden.' : 'Die Platzkategorie wurde nicht gefunden.');
             }
             $find = $this->pdo->prepare('SELECT id, is_active FROM resources WHERE category_id = ? AND name = ?');
+            $flag = $isCabin ? 'is_booking_cabin' : 'is_booking_pitch';
             $insert = $this->pdo->prepare(
-                'INSERT INTO resources (category_id, name, is_booking_cabin) VALUES (?, ?, 1)'
+                "INSERT INTO resources (category_id, name, {$flag}) VALUES (?, ?, 1)"
             );
         }
         foreach ($rows as $row) {
@@ -1575,24 +1597,85 @@ final class BookingService
                     $insert->execute([$categoryId, $row['name']]);
                     $id = (int) $this->pdo->lastInsertId();
                 } elseif (!(bool) $resource['is_active']) {
-                    throw new RuntimeException('Eine Kabine mit diesem Namen ist deaktiviert.');
+                    throw new RuntimeException($isCabin
+                        ? 'Eine Kabine mit diesem Namen ist deaktiviert.'
+                        : 'Ein Platz mit diesem Namen ist deaktiviert.');
                 } else {
                     $id = (int) $resource['id'];
                 }
             }
-            if (array_key_exists($id, $labels)) {
-                throw new RuntimeException('Eine Kabine darf pro Buchung nur einmal ausgewählt werden.');
+            if (array_key_exists($id, $resolved)) {
+                throw new RuntimeException($isCabin
+                    ? 'Eine Kabine darf pro Buchung nur einmal ausgewählt werden.'
+                    : 'Ein Platz darf pro Buchung nur einmal ausgewählt werden.');
             }
-            $labels[$id] = $row['label'];
+            $resolved[$id] = $row['label'] ?? null;
         }
-        return $labels;
+        return $resolved;
+    }
+
+    private function validatePitchRows(array $data, array $legacyIds, array $actor): array
+    {
+        $rows = $data['pitch_rows'] ?? (isset($data['pitch_rows_present']) ? [] : null);
+        if ($rows === null) {
+            return array_map(static fn(int $id): array => ['id' => $id, 'name' => null],
+                $this->normalizeIds($legacyIds));
+        }
+        if (!is_array($rows)) {
+            throw new RuntimeException('Die Platzauswahl ist ungültig.');
+        }
+        $result = [];
+        $ids = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || !is_string($row['id'] ?? null) || !is_string($row['name'] ?? '')) {
+                throw new RuntimeException('Die Platzauswahl ist ungültig.');
+            }
+            if ($row['id'] === 'custom') {
+                $name = trim($row['name'] ?? '');
+                if ($actor['role'] === 'trainer') {
+                    throw new RuntimeException('Trainer können nur vorhandene Plätze auswählen.');
+                }
+                if ($name === '' || mb_strlen($name) > 120 || preg_match('/[^\s\p{Z}]/u', $name) !== 1) {
+                    throw new RuntimeException('Ein Platzname muss zwischen 1 und 120 Zeichen lang sein.');
+                }
+                $result[] = ['id' => null, 'name' => $name];
+            } else {
+                $id = filter_var($row['id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($id === false) {
+                    throw new RuntimeException('Bitte wähle für jede Zeile einen Platz aus.');
+                }
+                $ids[] = $id;
+                $result[] = ['id' => $id, 'name' => null];
+            }
+        }
+        if (count($ids) !== count(array_unique($ids))) {
+            throw new RuntimeException('Ein Platz darf pro Buchung nur einmal ausgewählt werden.');
+        }
+        return $result;
+    }
+
+    private function resolvePitchRows(array $rows): array
+    {
+        return array_keys($this->resolveBookingRows($rows, 'pitch'));
+    }
+
+    private function ensureTrainerPitchChoices(array $resources, array $actor): void
+    {
+        if ($actor['role'] !== 'trainer') {
+            return;
+        }
+        foreach ($resources as $resource) {
+            if ($resource['type'] === 'pitch' && (bool) $resource['is_booking_pitch']) {
+                throw new RuntimeException('Trainer können nur vorhandene Plätze auswählen.');
+            }
+        }
     }
 
     private function loadActiveResources(array $ids, bool $forUpdate = false): array
     {
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
         $statement = $this->pdo->prepare(
-            "SELECT r.id, rc.code AS type, r.name
+            "SELECT r.id, rc.code AS type, r.name, r.is_booking_pitch
              FROM resources r
              JOIN resource_categories rc ON rc.id = r.category_id
              WHERE r.is_active = 1 AND r.id IN ({$placeholders})"

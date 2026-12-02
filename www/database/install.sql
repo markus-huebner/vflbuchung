@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS resources (
     name VARCHAR(120) NOT NULL,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     is_booking_cabin TINYINT(1) NOT NULL DEFAULT 0,
+    is_booking_pitch TINYINT(1) NOT NULL DEFAULT 0,
     is_standard_cabin TINYINT(1) NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),

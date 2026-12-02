@@ -97,6 +97,7 @@ final class DatabaseSetup
 
         foreach ([
             ['resources', 'is_booking_cabin', 'TINYINT(1) NOT NULL DEFAULT 0'],
+            ['resources', 'is_booking_pitch', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_standard_cabin', 'TINYINT(1) NOT NULL DEFAULT 1'],
             ['booking_cabin_assignments', 'label', 'VARCHAR(500) NULL'],
         ] as [$table, $column, $definition]) {

@@ -380,6 +380,31 @@ try {
         await waitFor(`document.querySelector('#booking-dialog').open && !document.querySelector('#booking-create-menu').open`);
         assert.equal(await evaluate(`document.querySelector('#booking-form').elements.resource_mode.value`), mode);
         assert.equal(await evaluate(`Boolean(document.activeElement.closest('#booking-dialog'))`), true);
+        if (mode === 'pitch') {
+          const pitchFields = await evaluate(`(() => {
+            const form = document.querySelector('#booking-form');
+            const row = form.querySelector('.pitch-row');
+            const input = row.querySelector('[name$="[name]"]');
+            const picker = input.closest('.suggestion-input-wrap');
+            picker.querySelector('.suggestion-picker-trigger').click();
+            const option = picker.querySelector('[role="menu"] button');
+            option.click();
+            const selected = new FormData(form).get('pitch_rows[0][id]');
+            return [input.readOnly, /^\\d+$/.test(selected), input.value === option.textContent];
+          })()`);
+          assert.deepEqual(pitchFields, [role === 'trainer', true, true]);
+          if (role !== 'trainer') {
+            const customPitch = await evaluate(`(() => {
+              const form = document.querySelector('#booking-form');
+              Array.from(form.querySelectorAll('button')).find(button => button.textContent === 'Platz hinzufügen').click();
+              const input = form.querySelectorAll('.pitch-row [name$="[name]"]')[1];
+              input.value = 'Turnierplatz';
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+              return new FormData(form).get('pitch_rows[1][id]');
+            })()`);
+            assert.equal(customPitch, 'custom');
+          }
+        }
         if (mode === 'pitch' && ['manager', 'admin'].includes(role)) {
           const cabinFields = await evaluate(`(() => {
             const form = document.querySelector('#booking-form');
@@ -501,10 +526,11 @@ try {
         const DEFAULT_DAY_START_HOUR = 9;
         const DEFAULT_DAY_END_HOUR = 21;
         const layoutDayEvents = () => [];
+        const calendarPitches = resources => resources.filter(resource => resource.type === 'pitch');
         let resourceHeadingObserver;
         const names = ['Platz 1 Süd', 'Platz 1 Nord', 'Platz 2', 'Platz 3', 'Platz 4 Ost', 'Platz 4 West', 'Platz 5'];
         const state = {
-          resourceType: '${resourceType}', events: [], showFullDay: false,
+          resourceType: '${resourceType}', view: 'day', date: new Date(), events: [], showFullDay: false,
           resources: names.map((name, id) => ({ name, id, type: '${resourceType}' })),
         };
         const previousFontSize = document.documentElement.style.fontSize;
