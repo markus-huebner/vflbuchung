@@ -371,7 +371,7 @@ final class CabinCalendarPdf
         $title = $team === '' ? $title : ($title === '' ? $team : $team . ' – ' . $title);
         $label = trim((string) ($event['cabin_label'] ?? ''));
         if ($label !== '') {
-            $title = $title === '' ? $label : $title . ' – ' . $label;
+            $title = $title === '' ? $label : $title . ' - ' . $label;
         }
         $type = (string) ($event['event_type_name'] ?? '');
         if ($type === '') {

@@ -110,6 +110,7 @@ Als Trainer prüfst du im Dialog Kategorie, Mannschaft oder Hinweis, Datum, Uhrz
 - Wähle ein Datum, Beginn und Ende. Neue Buchungen starten mit 90 Minuten Dauer. Platzbuchungen müssen am selben Tag enden.
 - Wähle mindestens einen Platz. Pro Platz gibt es eine Zeile; die Schaltfläche am rechten Rand zeigt vorhandene Plätze in der Reihenfolge der Platzverwaltung. Verwalter und Admins können alternativ einen Platznamen direkt eingeben. Solche zusätzlichen Namen gelten nur für die Buchung und erscheinen im betreffenden Zeitraum im Platzplan, aber nicht dauerhaft in der Vorschlagsliste. Trainer wählen ausschließlich aus der Vorschlagsliste. Konfigurierte aktive Plätze erscheinen immer im Kalender.
 - Verwalter und Admins können zusätzlich über **Kabine hinzufügen** pro Kabine eine Zeile anlegen. Die Schaltfläche am rechten Rand des Kabinenfelds zeigt vorhandene Kabinen alphabetisch; alternativ tippe einen Namen direkt ein. Gib optional einen öffentlichen Belegungstext ein, etwa einen Vereinsnamen, oder wähle über die Schaltfläche am rechten Rand **Heim**, **Gast** oder **Schiedsrichter**. Zusätzliche Kabinennamen gelten nur für die Buchung und erscheinen im betreffenden Zeitraum im Kabinenplan, aber nicht dauerhaft in der Vorschlagsliste. Überschneidungen bleiben erlaubt. Traineranfragen können keine Kabinen belegen.
+- Über das Papierkorb-Symbol am Ende einer Platz- oder Kabinenzeile entfernst du diese Zeile aus der Auswahl.
 - Optional kannst du eine interne Notiz ergänzen. Sie ist nicht öffentlich sichtbar.
 
 ### 4.2 Angaben bei einer Fahrzeugbuchung

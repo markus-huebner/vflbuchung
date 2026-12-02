@@ -1148,6 +1148,49 @@ test('pitch suggestions follow the management order for trainers and managers', 
   }
 });
 
+test('pitch and cabin rows have accessible trash buttons that remove only their row', () => {
+  const renderSource = source.slice(source.indexOf('function renderResourceChoices()'), source.indexOf('function updateBookingFields()'));
+  const createElement = () => ({
+    children: [], attributes: {}, className: '', classList: { add() {} }, listeners: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    append(...children) { children.forEach(child => { child.parentElement = this; }); this.children.push(...children); },
+    replaceChildren() { this.children = []; },
+    addEventListener(type, callback) { this.listeners[type] = callback; },
+    remove() { this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1); },
+  });
+  const target = createElement();
+  const pitch = { id: 1, type: 'pitch', name: 'Platz 1' };
+  const cabin = { id: 2, type: 'cabin', name: 'Kabine 1' };
+  const context = vm.createContext({
+    bookingForm: {
+      dataset: { allowCabins: 'true', userRole: 'manager' },
+      elements: { event_type: { value: 'training' }, resource_mode: { value: 'pitch' } },
+    },
+    editingBooking: { resources: [pitch], resource_ids: [1], cabins_detail: [cabin] },
+    editingRequest: null,
+    state: { resources: [pitch, cabin] },
+    document: { querySelector: () => target, createElement },
+    sortCabins, createSuggestionPicker: input => input,
+  });
+  vm.runInContext(renderSource, context);
+  context.renderResourceChoices();
+  const pitchRows = target.children[0].children.find(child => child.className === 'pitch-rows');
+  const cabinRows = target.children[1].children.find(child => child.className === 'cabin-rows');
+  for (const [rows, otherRows, label] of [
+    [pitchRows, cabinRows, 'Platz entfernen'],
+    [cabinRows, pitchRows, 'Kabine entfernen'],
+  ]) {
+    const button = rows.children[0].children.at(-1);
+    assert.equal(button.type, 'button');
+    assert.equal(button.attributes['aria-label'], label);
+    assert.equal(button.title, label);
+    assert.match(button.innerHTML, /<svg aria-hidden="true"[^>]*>.*<path/);
+    button.listeners.click();
+    assert.equal(rows.children.length, 0);
+    if (label === 'Platz entfernen') assert.equal(otherRows.children.length, 1);
+  }
+});
+
 test('admin management links stay inside the role-gated settings menu', () => {
   const layoutSource = views.slice(
     views.indexOf('public static function layout('),

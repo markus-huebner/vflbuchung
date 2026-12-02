@@ -870,6 +870,16 @@ function renderResourceChoices() {
   const target = document.querySelector('#resource-choices');
   if (!target) return;
   target.replaceChildren();
+  const createRemoveButton = (row, label) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-outline-danger resource-row-remove';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg>';
+    button.addEventListener('click', () => row.remove());
+    return button;
+  };
   const type = bookingForm?.elements.event_type?.value || 'training';
 
   const isBus = type === 'bus';
@@ -937,11 +947,7 @@ function renderResourceChoices() {
       name.addEventListener('input', syncPitchId);
       name.addEventListener('change', syncPitchId);
       syncPitchId();
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn btn-outline-danger';
-      remove.textContent = 'Entfernen';
-      remove.addEventListener('click', () => row.remove());
+      const remove = createRemoveButton(row, 'Platz entfernen');
       row.append(id, createSuggestionPicker(name, suggested.map(pitch => pitch.name), {
         id: `booking-pitch-name-${index}-menu`, label: 'Vorhandene Plätze auswählen',
       }), remove);
@@ -1011,11 +1017,7 @@ function renderResourceChoices() {
       label.setAttribute('aria-label', 'Text zur Kabinenbelegung');
       label.maxLength = 500;
       label.value = existing?.label || '';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn btn-outline-danger';
-      remove.textContent = 'Entfernen';
-      remove.addEventListener('click', () => row.remove());
+      const remove = createRemoveButton(row, 'Kabine entfernen');
       row.append(
         id,
         createSuggestionPicker(name, cabins.map((cabin) => cabin.name), {

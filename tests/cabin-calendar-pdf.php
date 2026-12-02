@@ -84,6 +84,13 @@ checkPdf(pageCount(CabinCalendarPdf::render([...$four, eventFor(8, 'Kabine 2')],
     'Each occupied cabin needs its own page.');
 $standardPdf = CabinCalendarPdf::render($four);
 checkPdf(pageCount($standardPdf) === 1, 'The default standard export must remain available.');
+$labeledEvent = eventFor(8);
+$labeledEvent['team_name'] = '';
+$literalEvent = $labeledEvent;
+$literalEvent['title'] .= ' - ' . $literalEvent['cabin_label'];
+$literalEvent['cabin_label'] = '';
+checkPdf(CabinCalendarPdf::render([$labeledEvent]) === CabinCalendarPdf::render([$literalEvent]),
+    'The standard PDF must display a simple hyphen between the booking title and cabin text.');
 $standardImage = pdfImage($standardPdf);
 $standardDate = imagecolorsforindex($standardImage, imagecolorat($standardImage, 200, 270));
 $standardAccent = imagecolorsforindex($standardImage, imagecolorat($standardImage, 102, 270));
