@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('booking-edit.php', 'booking-cancel.php')]
+    [ValidateSet('booking-edit.php', 'booking-cancel.php', 'cabin-standard.php')]
     [string]$TestFile = 'booking-edit.php'
 )
 

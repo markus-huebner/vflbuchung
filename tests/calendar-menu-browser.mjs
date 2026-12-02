@@ -358,6 +358,13 @@ try {
     await command('Page.reload');
     await waitFor(`document.querySelector('[data-calendar-resource="cabin"]:checked') && !document.querySelector('[data-calendar-view="cabin"]').hidden && document.querySelector('#cabin-day .resource-time-axis')`);
     assert.equal(await evaluate(`document.querySelector('[data-calendar-legend="cabin"]').hidden`), false);
+    if (role !== 'public') {
+      await evaluate(`document.querySelector('[data-calendar-print]').click()`);
+      assert.equal(await evaluate(`document.querySelector('#cabin-pdf-dialog').open`), true);
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-cabin-pdf-format]'), button => button.dataset.cabinPdfFormat)`), ['standard', 'tournament']);
+      await evaluate(`document.querySelector('[data-cabin-pdf-close]').click()`);
+      assert.equal(await evaluate(`document.querySelector('#cabin-pdf-dialog').open`), false);
+    }
     await open();
     await evaluate(`document.querySelector('[data-calendar-resource="bus"]').click()`);
     await waitFor(`!document.querySelector('[data-calendar-view="bus"]').hidden && !document.querySelector('#calendar-actions-menu').open`);
@@ -373,6 +380,34 @@ try {
         await waitFor(`document.querySelector('#booking-dialog').open && !document.querySelector('#booking-create-menu').open`);
         assert.equal(await evaluate(`document.querySelector('#booking-form').elements.resource_mode.value`), mode);
         assert.equal(await evaluate(`Boolean(document.activeElement.closest('#booking-dialog'))`), true);
+        if (mode === 'pitch' && ['manager', 'admin'].includes(role)) {
+          const cabinFields = await evaluate(`(() => {
+            const form = document.querySelector('#booking-form');
+            const add = Array.from(form.querySelectorAll('button')).find(button => button.textContent === 'Kabine hinzufügen');
+            add.click();
+            add.click();
+            const rows = form.querySelectorAll('.cabin-row');
+            const first = rows[0].querySelector('[name$="[name]"]');
+            const namePicker = first.closest('.suggestion-input-wrap');
+            namePicker.querySelector('.suggestion-picker-trigger').click();
+            const nameMenuOpen = !namePicker.querySelector('[role="menu"]').hidden;
+            namePicker.querySelector('[role="menu"] button').click();
+            const firstLabel = rows[0].querySelector('[name$="[label]"]');
+            const labelPicker = firstLabel.closest('.suggestion-input-wrap');
+            labelPicker.querySelector('.suggestion-picker-trigger').click();
+            const labels = Array.from(labelPicker.querySelectorAll('[role="menu"] button'), button => button.textContent);
+            labelPicker.querySelector('[role="menu"] button').click();
+            const second = rows[1].querySelector('[name$="[name]"]');
+            second.value = 'Gästekabine';
+            second.dispatchEvent(new Event('input'));
+            rows[1].querySelector('[name$="[label]"]').value = 'Gast';
+            const data = new FormData(form);
+            return [rows.length, nameMenuOpen, labels, /^\\d+$/.test(data.get('cabin_rows[0][id]')),
+              data.get('cabin_rows[0][label]'), data.get('cabin_rows[1][id]'),
+              data.get('cabin_rows[1][name]'), data.get('cabin_rows[1][label]')];
+          })()`);
+          assert.deepEqual(cabinFields, [2, true, ['Heim', 'Gast', 'Schiedsrichter'], true, 'Heim', 'custom', 'Gästekabine', 'Gast']);
+        }
         await evaluate(`document.querySelector('#booking-dialog').close()`);
       }
     }
@@ -429,7 +464,7 @@ try {
     console.log(`${role}: separate plus/calendar menus, radio switching, booking choices and phone/desktop widths passed.`);
   }
   const appSource = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
-  const daySource = appSource.slice(appSource.indexOf('function renderResourceDay('), appSource.indexOf('function renderResourceWeek('));
+  const daySource = appSource.slice(appSource.indexOf('function calendarResources('), appSource.indexOf('function renderResourceWeek('));
   for (const width of [320, 390, 1200]) {
     await resize(width);
     for (const type of ['pitch', 'cabin', 'bus']) {

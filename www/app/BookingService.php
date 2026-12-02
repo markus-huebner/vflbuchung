@@ -26,7 +26,7 @@ final class BookingService
     {
         [
             'resource_mode' => $resourceMode, 'resource_ids' => $resourceIds,
-            'cabin_ids' => $cabinIds, 'start' => $start, 'end' => $end,
+            'cabin_ids' => $cabinIds, 'cabin_rows' => $cabinRows, 'start' => $start, 'end' => $end,
             'rule' => $recurrenceRule, 'details' => $groupData,
         ] = $this->validateBookingInput($data, $actor);
         $isTrainer = $actor['role'] === 'trainer';
@@ -36,6 +36,8 @@ final class BookingService
 
         $this->pdo->beginTransaction();
         try {
+            $cabinLabels = $this->resolveCabinRows($cabinRows);
+            $cabinIds = array_keys($cabinLabels);
             $this->lockResources(array_merge($resourceIds, $cabinIds));
             $lockedResources = $this->loadActiveResources($resourceIds, true);
             $lockedResourceTypes = array_values(array_unique(array_column($lockedResources, 'type')));
@@ -74,8 +76,8 @@ final class BookingService
                  VALUES (:occurrence_id, :resource_id, :status)'
             );
             $insertCabin = $this->pdo->prepare(
-                'INSERT INTO booking_cabin_assignments (occurrence_id, cabin_id)
-                 VALUES (:occurrence_id, :cabin_id)'
+                'INSERT INTO booking_cabin_assignments (occurrence_id, cabin_id, label)
+                 VALUES (:occurrence_id, :cabin_id, :label)'
             );
             $occurrenceNo = 0;
             $firstOccurrenceId = 0;
@@ -105,6 +107,7 @@ final class BookingService
                     $insertCabin->execute([
                         'occurrence_id' => $occurrenceId,
                         'cabin_id' => $cabinId,
+                        'label' => $cabinLabels[$cabinId],
                     ]);
                 }
             }
@@ -159,7 +162,7 @@ final class BookingService
                            o.event_type, o.title, o.team_name,
                            o.starts_at, o.ends_at{$detailFields}{$privateFields},
                            NULL AS parent_resource_name, NULL AS cabin_id, 0 AS is_attached_cabin,
-                           NULL AS cabins
+                           NULL AS cabins, NULL AS cabin_label
                     FROM booking_resource_assignments a
                     JOIN booking_occurrences o ON o.id = a.occurrence_id
                     JOIN booking_groups g ON g.id = o.group_id
@@ -173,7 +176,7 @@ final class BookingService
                            o.event_type, o.title, o.team_name,
                            o.starts_at, o.ends_at{$detailFields}{$privateFields},
                            NULL AS parent_resource_name, c.id AS cabin_id, 1 AS is_attached_cabin,
-                           c.name AS cabins
+                           c.name AS cabins, bca.label AS cabin_label
                     FROM booking_cabin_assignments bca
                     JOIN booking_occurrences o ON o.id = bca.occurrence_id
                     JOIN (
@@ -210,7 +213,7 @@ final class BookingService
                         (SELECT GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ')
                          FROM booking_cabin_assignments bca
                          JOIN resources c ON c.id = bca.cabin_id
-                         WHERE bca.occurrence_id = o.id) AS cabins
+                         WHERE bca.occurrence_id = o.id) AS cabins, NULL AS cabin_label
                  FROM booking_resource_assignments a
                  JOIN booking_occurrences o ON o.id = a.occurrence_id
                  JOIN booking_groups g ON g.id = o.group_id
@@ -930,11 +933,11 @@ final class BookingService
             throw new RuntimeException('Kabinen können nur zusammen mit einem Platz gebucht werden.');
         }
         $cabins = $this->pdo->prepare(
-            "SELECT r.id, r.name, rc.code AS type, r.is_active
+            "SELECT r.id, r.name, rc.code AS type, r.is_active, r.is_booking_cabin, bca.label
              FROM booking_cabin_assignments bca
              JOIN resources r ON r.id = bca.cabin_id
              JOIN resource_categories rc ON rc.id = r.category_id
-             WHERE bca.occurrence_id = :id ORDER BY r.sort_order, r.id"
+             WHERE bca.occurrence_id = :id ORDER BY r.name, r.id"
         );
         $cabins->execute(['id' => $occurrenceId]);
         $assignedCabins = $cabins->fetchAll();
@@ -946,6 +949,12 @@ final class BookingService
             'resource_mode' => $assigned[0]['type'],
             'resource_ids' => array_map('intval', array_column($assigned, 'id')),
             'cabin_ids' => array_map('intval', array_column($assignedCabins, 'id')),
+            'cabins_detail' => array_map(static fn(array $cabin): array => [
+                'id' => (int) $cabin['id'],
+                'name' => $cabin['name'],
+                'is_custom' => (bool) $cabin['is_booking_cabin'],
+                'label' => $cabin['label'],
+            ], $assignedCabins),
             'resources' => array_merge($assigned, $assignedCabins),
             'title' => $row['title'],
             'team_name' => $row['team_name'],
@@ -1031,6 +1040,107 @@ final class BookingService
         return $this->editOccurrenceData($occurrenceId, $data, $actor, true, $approve);
     }
 
+    public function previewRecurrence(array $data, array $actor): string
+    {
+        $start = Recurrence::parseLocalDateTime((string) ($data['starts_at'] ?? ''));
+        $end = Recurrence::parseLocalDateTime((string) ($data['ends_at'] ?? ''));
+        if ($end <= $start || $start->format('Y-m-d') !== $end->format('Y-m-d')) {
+            throw new RuntimeException('Bitte gib einen gültigen Beginn und ein gültiges Ende am selben Tag an.');
+        }
+        $input = ['start' => $start, 'end' => $end, 'rule' => $this->recurrenceRule($data, false, $start)];
+        $id = $data['occurrence_id'] ?? '';
+        if ($id === '') {
+            $schedule = Recurrence::generate($start, $end, $input['rule']);
+        } else {
+            $occurrenceId = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($occurrenceId === false) {
+                throw new RuntimeException('Die Buchung ist ungültig.');
+            }
+            $scope = (string) ($data['scope'] ?? 'one');
+            if (!in_array($scope, ['one', 'future', 'all'], true)) {
+                throw new RuntimeException('Änderungsumfang ungültig.');
+            }
+            $requestEdit = ($data['mode'] ?? '') === 'request-edit';
+            $target = $this->occurrenceDetails($occurrenceId);
+            if ($requestEdit) {
+                $isStaff = in_array($actor['role'], ['admin', 'manager'], true);
+                if ($target === null || $target['status'] !== 'pending'
+                    || (!$isStaff && ($actor['role'] !== 'trainer'
+                        || (int) $target['requested_by'] !== (int) $actor['id']))) {
+                    throw new RuntimeException('Die offene Buchungsanfrage wurde nicht gefunden.');
+                }
+            } elseif (!in_array($actor['role'], ['admin', 'manager'], true)
+                || $target === null || $target['status'] !== 'confirmed') {
+                throw new RuntimeException('Der bestätigte Termin wurde nicht gefunden.');
+            }
+            $selected = $this->occurrencesForScope(
+                (int) $target['group_id'], $occurrenceId, $scope, !$requestEdit, false, $requestEdit
+            );
+            [$schedule] = $this->editedSchedule($target, $selected, $input, $requestEdit, false);
+        }
+
+        $last = max(array_map(static fn(array $occurrence): \DateTimeImmutable => $occurrence['start'], $schedule));
+        return $last->format('Y-m-d');
+    }
+
+    private function editedSchedule(array $target, array $selected, array &$input, bool $requestEdit, bool $forUpdate): array
+    {
+        $oldRule = $target['recurrence_rule'] === null ? null
+            : $this->recurrenceRule(json_decode($target['recurrence_rule'], true, 512, JSON_THROW_ON_ERROR));
+        if ($oldRule !== null && $oldRule['limit_type'] === 'count') {
+            $oldRule['count'] = count($selected);
+        }
+        if (($oldRule['frequency'] ?? null) === 'weekly'
+            && ($input['rule']['frequency'] ?? null) === 'weekly') {
+            $originalStart = Recurrence::fromDatabase($target['starts_at'])
+                ->setTimezone(new DateTimeZone('Europe/Berlin'));
+            $oldWeekdays = $oldRule['weekdays'] ?: [
+                ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][(int) $originalStart->format('N') - 1],
+            ];
+            $oldRule['weekdays'] = $oldWeekdays;
+            $oldParameters = $oldRule;
+            $newParameters = $input['rule'];
+            unset($oldParameters['weekdays'], $newParameters['weekdays']);
+            if ($oldParameters === $newParameters) {
+                $codes = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+                $shiftDays = (int) $originalStart->setTime(0, 0)
+                    ->diff($input['start']->setTime(0, 0))->format('%r%a');
+                $shiftedDays = array_map(
+                    static fn(string $day): string => $codes[(array_search($day, $codes, true) + $shiftDays % 7 + 7) % 7],
+                    $oldWeekdays
+                );
+                sort($shiftedDays);
+                $input['rule']['weekdays'] = $shiftedDays;
+                $oldRule['weekdays'] = $shiftedDays;
+            }
+        }
+        $ruleChanged = $oldRule !== $input['rule'];
+        $shift = Recurrence::fromDatabase($target['starts_at'])
+            ->setTimezone(new DateTimeZone('Europe/Berlin'))->diff($input['start']);
+        $duration = $input['end']->getTimestamp() - $input['start']->getTimestamp();
+        $schedule = [];
+        foreach ($selected as $id) {
+            $row = $this->occurrenceDetails($id, $forUpdate);
+            if ($row === null || $row['status'] !== ($requestEdit ? 'pending' : 'confirmed')) {
+                throw new RuntimeException('Ein Termin der Buchung wurde inzwischen geändert.');
+            }
+            $start = Recurrence::fromDatabase($row['starts_at'])
+                ->setTimezone(new DateTimeZone('Europe/Berlin'))->add($shift);
+            $end = $start->modify('+' . $duration . ' seconds');
+            if ($start->format('Y-m-d') !== $end->format('Y-m-d')) {
+                throw new RuntimeException('Buchungen müssen am selben Tag enden.');
+            }
+            $schedule[] = ['start' => $start, 'end' => $end];
+        }
+        if ($schedule === []) {
+            throw new RuntimeException('Für den Änderungsumfang wurden keine Termine gefunden.');
+        }
+        if ($ruleChanged) {
+            $schedule = Recurrence::generate($schedule[0]['start'], $schedule[0]['end'], $input['rule']);
+        }
+        return [$schedule, $ruleChanged];
+    }
+
     private function editOccurrenceData(
         int $occurrenceId, array $data, array $actor, bool $requestEdit, bool $approve
     ): array {
@@ -1053,13 +1163,15 @@ final class BookingService
         }
 
         $input = $this->validateBookingInput($data, $actor, (string) $target['event_type']);
-        if ($requestEdit && !$approve && $input['cabin_ids'] !== []) {
+        if ($requestEdit && !$approve && $input['cabin_rows'] !== []) {
             throw new RuntimeException('Buchungsanfragen können keine Kabinen belegen.');
         }
         $this->pdo->beginTransaction();
         $approved = 0;
         $approvalGroupId = null;
         try {
+            $cabinLabels = $this->resolveCabinRows($input['cabin_rows']);
+            $input['cabin_ids'] = array_keys($cabinLabels);
             $groupId = (int) $target['group_id'];
             $this->pdo->prepare('SELECT id FROM booking_groups WHERE id = :id FOR UPDATE')
                 ->execute(['id' => $groupId]);
@@ -1133,56 +1245,7 @@ final class BookingService
             }
             $this->lockOccurrenceResources($selected, array_merge($input['resource_ids'], $input['cabin_ids']));
             $this->loadActiveResources(array_merge($input['resource_ids'], $input['cabin_ids']), true);
-            $oldRule = $target['recurrence_rule'] === null ? null
-                : $this->recurrenceRule(json_decode($target['recurrence_rule'], true, 512, JSON_THROW_ON_ERROR));
-            if ($oldRule !== null && $oldRule['limit_type'] === 'count') {
-                $oldRule['count'] = count($selected);
-            }
-            if (($oldRule['frequency'] ?? null) === 'weekly'
-                && ($input['rule']['frequency'] ?? null) === 'weekly') {
-                $originalStart = Recurrence::fromDatabase($target['starts_at'])
-                    ->setTimezone(new DateTimeZone('Europe/Berlin'));
-                $oldWeekdays = $oldRule['weekdays'] ?: [
-                    ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][(int) $originalStart->format('N') - 1],
-                ];
-                $oldRule['weekdays'] = $oldWeekdays;
-                $oldParameters = $oldRule;
-                $newParameters = $input['rule'];
-                unset($oldParameters['weekdays'], $newParameters['weekdays']);
-                if ($oldParameters === $newParameters) {
-                    $codes = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
-                    $shiftDays = (int) $originalStart->setTime(0, 0)
-                        ->diff($input['start']->setTime(0, 0))->format('%r%a');
-                    $shiftedDays = array_map(
-                        static fn(string $day): string => $codes[(array_search($day, $codes, true) + $shiftDays % 7 + 7) % 7],
-                        $oldWeekdays
-                    );
-                    sort($shiftedDays);
-                    $input['rule']['weekdays'] = $shiftedDays;
-                    $oldRule['weekdays'] = $shiftedDays;
-                }
-            }
-            $ruleChanged = $oldRule !== $input['rule'];
-            $shift = Recurrence::fromDatabase($target['starts_at'])
-                ->setTimezone(new DateTimeZone('Europe/Berlin'))->diff($input['start']);
-            $duration = $input['end']->getTimestamp() - $input['start']->getTimestamp();
-            $schedule = [];
-            foreach ($selected as $id) {
-                $row = $this->occurrenceDetails($id, true);
-                if ($row === null || $row['status'] !== $expectedStatus) {
-                    throw new RuntimeException('Ein Termin der Buchung wurde inzwischen geändert.');
-                }
-                $start = Recurrence::fromDatabase($row['starts_at'])
-                    ->setTimezone(new DateTimeZone('Europe/Berlin'))->add($shift);
-                $end = $start->modify('+' . $duration . ' seconds');
-                if ($start->format('Y-m-d') !== $end->format('Y-m-d')) {
-                    throw new RuntimeException('Buchungen müssen am selben Tag enden.');
-                }
-                $schedule[] = ['start' => $start, 'end' => $end];
-            }
-            if ($ruleChanged) {
-                $schedule = Recurrence::generate($schedule[0]['start'], $schedule[0]['end'], $input['rule']);
-            }
+            [$schedule, $ruleChanged] = $this->editedSchedule($target, $selected, $input, $requestEdit, true);
             $splitPendingRequest = false;
             if ($requestEdit && $scope === 'all') {
                 $confirmedCount = $this->pdo->prepare(
@@ -1255,7 +1318,7 @@ final class BookingService
                     continue;
                 }
                 $this->replaceResourceAssignments($id, $resourcesForOccurrence, $expectedStatus, $requestEdit);
-                $this->replaceCabinAssignments($id, $requestEdit && !$approve ? [] : $input['cabin_ids']);
+                $this->replaceCabinAssignments($id, $requestEdit && !$approve ? [] : $cabinLabels);
                 if ($requestEdit) {
                     $this->refreshOccurrenceStatus($id);
                 }
@@ -1344,7 +1407,8 @@ final class BookingService
         if (!is_array($cabinInput)) {
             throw new RuntimeException('Die Kabinenauswahl ist ungültig.');
         }
-        if ($actor['role'] === 'trainer' && $this->normalizeIds($cabinInput) !== []) {
+        $cabinRows = $this->validateCabinRows($data, $cabinInput, $resourceMode === 'pitch');
+        if ($actor['role'] === 'trainer' && $cabinRows !== []) {
             throw new RuntimeException('Buchungsanfragen können keine Kabinen belegen.');
         }
         $types = array_values(array_unique(array_column($this->loadActiveResources($resourceIds), 'type')));
@@ -1363,7 +1427,8 @@ final class BookingService
         return [
             'resource_mode' => $resourceMode,
             'resource_ids' => $resourceIds,
-            'cabin_ids' => $this->validateCabins($cabinInput, $resourceMode === 'pitch'),
+            'cabin_ids' => array_column($cabinRows, 'id'),
+            'cabin_rows' => $cabinRows,
             'start' => $start,
             'end' => $end,
             'rule' => $this->recurrenceRule($data, $isBus, $start),
@@ -1443,6 +1508,84 @@ final class BookingService
         }
 
         return $validIds;
+    }
+
+    private function validateCabinRows(array $data, array $legacyIds, bool $allow): array
+    {
+        $rows = $data['cabin_rows'] ?? (isset($data['cabin_rows_present']) ? [] : null);
+        if ($rows === null) {
+            return array_map(static fn(int $id): array => ['id' => $id, 'name' => null, 'label' => null],
+                $this->validateCabins($legacyIds, $allow));
+        }
+        if (!is_array($rows) || !$allow && $rows !== []) {
+            throw new RuntimeException('Die Kabinenauswahl ist ungültig.');
+        }
+        $result = [];
+        $ids = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || !is_string($row['id'] ?? null)
+                || !is_string($row['name'] ?? '') || !is_string($row['label'] ?? '')) {
+                throw new RuntimeException('Die Kabinenauswahl ist ungültig.');
+            }
+            $id = $row['id'];
+            $name = trim($row['name'] ?? '');
+            $label = $this->optionalText($row['label'] ?? '', 500);
+            if ($id === 'custom') {
+                if ($name === '' || mb_strlen($name) > 120 || preg_match('/[^\s\p{Z}]/u', $name) !== 1) {
+                    throw new RuntimeException('Ein Kabinenname muss zwischen 1 und 120 Zeichen lang sein.');
+                }
+                $result[] = ['id' => null, 'name' => $name, 'label' => $label];
+            } else {
+                $validId = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($validId === false) {
+                    throw new RuntimeException('Bitte wähle für jede Zeile eine Kabine aus.');
+                }
+                $ids[] = $validId;
+                $result[] = ['id' => $validId, 'name' => null, 'label' => $label];
+            }
+        }
+        if (count($ids) !== count(array_unique($ids))) {
+            throw new RuntimeException('Eine Kabine darf pro Buchung nur einmal ausgewählt werden.');
+        }
+        $this->validateCabins($ids, $allow);
+        return $result;
+    }
+
+    private function resolveCabinRows(array $rows): array
+    {
+        $labels = [];
+        $customRows = array_filter($rows, static fn(array $row): bool => $row['id'] === null);
+        if ($customRows !== []) {
+            $category = $this->pdo->query("SELECT id FROM resource_categories WHERE code = 'cabin' FOR UPDATE");
+            $categoryId = $category->fetchColumn();
+            if ($categoryId === false) {
+                throw new RuntimeException('Die Kabinenkategorie wurde nicht gefunden.');
+            }
+            $find = $this->pdo->prepare('SELECT id, is_active FROM resources WHERE category_id = ? AND name = ?');
+            $insert = $this->pdo->prepare(
+                'INSERT INTO resources (category_id, name, is_booking_cabin) VALUES (?, ?, 1)'
+            );
+        }
+        foreach ($rows as $row) {
+            $id = $row['id'];
+            if ($id === null) {
+                $find->execute([$categoryId, $row['name']]);
+                $resource = $find->fetch();
+                if ($resource === false) {
+                    $insert->execute([$categoryId, $row['name']]);
+                    $id = (int) $this->pdo->lastInsertId();
+                } elseif (!(bool) $resource['is_active']) {
+                    throw new RuntimeException('Eine Kabine mit diesem Namen ist deaktiviert.');
+                } else {
+                    $id = (int) $resource['id'];
+                }
+            }
+            if (array_key_exists($id, $labels)) {
+                throw new RuntimeException('Eine Kabine darf pro Buchung nur einmal ausgewählt werden.');
+            }
+            $labels[$id] = $row['label'];
+        }
+        return $labels;
     }
 
     private function loadActiveResources(array $ids, bool $forUpdate = false): array
@@ -1561,17 +1704,17 @@ final class BookingService
         }
     }
 
-    private function replaceCabinAssignments(int $occurrenceId, array $cabinIds): void
+    private function replaceCabinAssignments(int $occurrenceId, array $cabinLabels): void
     {
         $this->pdo->prepare(
             'DELETE FROM booking_cabin_assignments WHERE occurrence_id = :occurrence_id'
         )->execute(['occurrence_id' => $occurrenceId]);
         $insert = $this->pdo->prepare(
-            'INSERT INTO booking_cabin_assignments (occurrence_id, cabin_id)
-             VALUES (:occurrence_id, :cabin_id)'
+            'INSERT INTO booking_cabin_assignments (occurrence_id, cabin_id, label)
+             VALUES (:occurrence_id, :cabin_id, :label)'
         );
-        foreach ($cabinIds as $cabinId) {
-            $insert->execute(['occurrence_id' => $occurrenceId, 'cabin_id' => $cabinId]);
+        foreach ($cabinLabels as $cabinId => $label) {
+            $insert->execute(['occurrence_id' => $occurrenceId, 'cabin_id' => $cabinId, 'label' => $label]);
         }
     }
 

@@ -14,11 +14,12 @@ final class ResourceService
 
     public function all(bool $includeInactive = false): array
     {
-        $sql = 'SELECT r.id, rc.code AS type, rc.name AS category_name, r.category_id, r.name, r.is_active
+        $sql = 'SELECT r.id, rc.code AS type, rc.name AS category_name, r.category_id, r.name, r.is_active, r.is_standard_cabin
                 FROM resources r
                 JOIN resource_categories rc ON rc.id = r.category_id';
+        $sql .= ' WHERE r.is_booking_cabin = 0';
         if (!$includeInactive) {
-            $sql .= ' WHERE r.is_active = 1';
+            $sql .= ' AND r.is_active = 1';
         }
         $sql .= ' ORDER BY rc.sort_order, r.sort_order, r.name';
 
@@ -32,7 +33,7 @@ final class ResourceService
         )->fetchAll();
     }
 
-    public function save(string $type, string $name, ?int $id = null): void
+    public function save(string $type, string $name, ?int $id = null, ?bool $standardCabin = null): void
     {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 120) {
@@ -45,14 +46,31 @@ final class ResourceService
                 'SELECT COALESCE(MAX(sort_order), -1) + 1 FROM resources WHERE category_id = :category_id'
             );
             $nextOrder->execute(['category_id' => $categoryId]);
+            if ($type === 'cabin') {
+                $promote = $this->pdo->prepare(
+                    'UPDATE resources SET is_booking_cabin = 0, sort_order = :sort_order, is_standard_cabin = :is_standard_cabin
+                     WHERE category_id = :category_id AND name = :name AND is_booking_cabin = 1'
+                );
+                $promote->execute([
+                    'category_id' => $categoryId,
+                    'sort_order' => $nextOrder->fetchColumn(),
+                    'name' => $name,
+                    'is_standard_cabin' => ($standardCabin ?? true) ? 1 : 0,
+                ]);
+                if ($promote->rowCount() > 0) {
+                    return;
+                }
+                $nextOrder->execute(['category_id' => $categoryId]);
+            }
             $statement = $this->pdo->prepare(
-                'INSERT INTO resources (category_id, sort_order, name)
-                 VALUES (:category_id, :sort_order, :name)'
+                'INSERT INTO resources (category_id, sort_order, name, is_standard_cabin)
+                 VALUES (:category_id, :sort_order, :name, :is_standard_cabin)'
             );
             $statement->execute([
                 'category_id' => $categoryId,
                 'sort_order' => $nextOrder->fetchColumn(),
                 'name' => $name,
+                'is_standard_cabin' => ($standardCabin ?? true) ? 1 : 0,
             ]);
             return;
         }
@@ -76,10 +94,15 @@ final class ResourceService
                 throw new RuntimeException('Die Kategorie einer Ressource kann nach dem Anlegen nicht mehr geändert werden.');
             }
 
-            $update = $this->pdo->prepare(
-                'UPDATE resources SET name = :name WHERE id = :id'
-            );
-            $update->execute(['name' => $name, 'id' => $id]);
+            if ($resource['type'] === 'cabin' && $standardCabin !== null) {
+                $update = $this->pdo->prepare(
+                    'UPDATE resources SET name = :name, is_standard_cabin = :is_standard_cabin WHERE id = :id'
+                );
+                $update->execute(['name' => $name, 'is_standard_cabin' => $standardCabin ? 1 : 0, 'id' => $id]);
+            } else {
+                $update = $this->pdo->prepare('UPDATE resources SET name = :name WHERE id = :id');
+                $update->execute(['name' => $name, 'id' => $id]);
+            }
             $this->pdo->commit();
         } catch (\Throwable $exception) {
             if ($this->pdo->inTransaction()) {
@@ -107,7 +130,7 @@ final class ResourceService
         $this->pdo->beginTransaction();
         try {
             $current = $this->pdo->prepare(
-                'SELECT id FROM resources WHERE category_id = :category_id ORDER BY id FOR UPDATE'
+                'SELECT id FROM resources WHERE category_id = :category_id AND is_booking_cabin = 0 ORDER BY id FOR UPDATE'
             );
             $current->execute(['category_id' => $categoryId]);
             $currentIds = array_map('intval', $current->fetchAll(PDO::FETCH_COLUMN));

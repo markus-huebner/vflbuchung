@@ -2,6 +2,7 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 import '../css/app.css';
 
 import { initBookingDates } from './booking-dates.mjs';
+import { initRecurrencePreview } from './recurrence-preview.mjs';
 import { initDeletePeriod } from './delete-period.mjs';
 import { initCalendarActionsMenu, syncCalendarActionsMenu } from './calendar-actions.mjs';
 import { initCalendarScrollChaining, initCalendarSwipeNavigation, shiftCalendarDate } from './calendar-navigation.mjs';
@@ -14,6 +15,8 @@ import {
   layoutDayEvents,
 } from './calendar-layout.mjs';
 import { initTimePicker } from './time-picker.mjs';
+import { createSuggestionPicker } from './suggestion-picker.mjs';
+import { calendarCabins, sortCabins } from './cabin-resources.mjs';
 import { initUserSearch } from './user-search.mjs';
 
 const state = {
@@ -68,6 +71,7 @@ let pendingScopeAction = null;
 let resourceHeadingObserver = null;
 let calendarDateHighlightTimer = null;
 let calendarResizeFrame = null;
+let recurrencePreview = null;
 
 function announce(message, kind = 'info') {
   if (!messageBox || kind === 'success') return;
@@ -356,7 +360,7 @@ function renderPrintCabinTable() {
     const type = event.event_type_name
       || bookingTypeInfo(event.event_type)?.name
       || (event.event_type === 'bus' ? 'Fahrzeug' : event.event_type || 'Belegung');
-    const title = [event.team_name, event.title || event.display_title].filter(Boolean).join(' – ');
+    const title = [event.team_name, event.title || event.display_title, event.cabin_label].filter(Boolean).join(' – ');
     const row = document.createElement('tr');
     if (cabinChanged) row.className = 'calendar-print-cabin-separator';
     for (const value of [
@@ -425,7 +429,10 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
     event.status === 'pending' ? 'Anfrage' : '',
   ].filter(Boolean).join(' · ');
   category.hidden = !category.textContent;
-  wrapper.querySelector('strong').textContent = [event.team_name, event.title || event.display_title].filter(Boolean).join(' – ');
+  wrapper.querySelector('strong').textContent = [
+    event.team_name, event.title || event.display_title,
+    state.resourceType === 'cabin' ? event.cabin_label : '',
+  ].filter(Boolean).join(' – ');
   wrapper.querySelector('.booking-time').textContent = visibleRange?.allDay
     ? 'Ganztägig'
     : `${formatTime(visibleRange?.start || event.start)}–${formatTime(visibleRange?.end || event.end)}`;
@@ -446,13 +453,26 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   wrapper.setAttribute('aria-label', wrapper.title);
 }
 
+function calendarResources() {
+  if (state.resourceType === 'cabin') {
+    const start = state.view === 'day' ? state.date : weekStart(state.date);
+    const days = Array.from({ length: state.view === 'day' ? 1 : 7 }, (_, index) => {
+      const date = new Date(start);
+      date.setDate(date.getDate() + index);
+      return date;
+    });
+    return calendarCabins(state.resources, state.events, days);
+  }
+  return state.resources.filter((resource) => resource.type === state.resourceType);
+}
+
 function renderResourceDay(hourHeight = DAY_HOUR_HEIGHT) {
   const target = document.querySelector(`#${state.resourceType}-day`);
   if (!target) return;
   resourceHeadingObserver?.disconnect();
   target.replaceChildren();
 
-  const resources = state.resources.filter((resource) => resource.type === state.resourceType);
+  const resources = calendarResources();
   const grid = document.createElement('div');
   grid.className = 'resource-day-grid';
   grid.style.setProperty('--resource-count', Math.max(resources.length, 1));
@@ -562,7 +582,7 @@ function renderResourceWeek() {
     date.setDate(date.getDate() + index);
     return date;
   });
-  const resources = state.resources.filter((resource) => resource.type === state.resourceType);
+  const resources = calendarResources();
   const table = document.createElement('table');
   table.className = 'table table-bordered table-sm resource-week-table';
   const columns = document.createElement('colgroup');
@@ -668,7 +688,10 @@ function showEvent(event) {
     });
   };
   const hasValue = value => Boolean(String(value || '').trim());
-  set('[data-event-title]', [event.team_name, event.title || event.display_title].filter(Boolean).join(' – '));
+  set('[data-event-title]', [
+    event.team_name, event.title || event.display_title,
+    state.resourceType === 'cabin' ? event.cabin_label : '',
+  ].filter(Boolean).join(' – '));
   set('[data-event-resources]', event.resource_names || event.resource_name);
   const resourceLabel = detailsDialog.querySelector('[data-event-resource-label]');
   if (resourceLabel) {
@@ -858,7 +881,6 @@ function renderResourceChoices() {
   }
   const resources = available.filter((resource) => resource.type === resourceType);
   const selectedIds = new Set(editingBooking?.resource_ids || editingRequest?.resource_ids || []);
-  const cabinIds = new Set(editingBooking?.cabin_ids || []);
   const allowCabins = bookingForm?.dataset.allowCabins === 'true' && (!editingRequest || editingRequest.can_approve);
   const group = document.createElement('fieldset');
   group.className = 'resource-choice-group';
@@ -894,23 +916,73 @@ function renderResourceChoices() {
     group.append(card);
   });
   if (mode === 'pitch' && allowCabins) {
-    const cabins = available.filter((resource) => resource.type === 'cabin');
+    const cabins = sortCabins(state.resources.filter((resource) => resource.type === 'cabin'));
     const cabinGroup = document.createElement('fieldset');
     cabinGroup.className = 'resource-choice-group cabin-choice-group';
     const cabinLegend = document.createElement('legend');
     cabinLegend.className = 'form-label';
     cabinLegend.textContent = 'Kabinen (optional)';
     cabinGroup.append(cabinLegend);
-    if (cabins.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'small text-secondary mb-0';
-      empty.textContent = 'Es sind keine aktiven Kabinen vorhanden.';
-      cabinGroup.append(empty);
-    } else {
-      cabins.forEach((cabin) => {
-        cabinGroup.append(createResourceChip(cabin, 'cabin_ids[]', cabinIds.has(Number(cabin.id))));
-      });
-    }
+    const marker = document.createElement('input');
+    marker.type = 'hidden';
+    marker.name = 'cabin_rows_present';
+    marker.value = '1';
+    const rows = document.createElement('div');
+    rows.className = 'cabin-rows';
+    let nextRow = 0;
+    const addRow = (existing = null) => {
+      const index = nextRow++;
+      const row = document.createElement('div');
+      row.className = 'cabin-row';
+      const id = document.createElement('input');
+      id.type = 'hidden';
+      id.name = `cabin_rows[${index}][id]`;
+      const name = document.createElement('input');
+      name.className = 'form-control';
+      name.name = `cabin_rows[${index}][name]`;
+      name.placeholder = 'Kabine auswählen oder eingeben';
+      name.setAttribute('aria-label', 'Kabine auswählen oder eingeben');
+      name.maxLength = 120;
+      name.required = true;
+      name.value = existing?.name || '';
+      const syncCabinId = () => {
+        const cabin = cabins.find((item) => item.name === name.value.trim());
+        id.value = cabin ? String(cabin.id) : 'custom';
+      };
+      name.addEventListener('input', syncCabinId);
+      name.addEventListener('change', syncCabinId);
+      syncCabinId();
+      const label = document.createElement('input');
+      label.className = 'form-control';
+      label.name = `cabin_rows[${index}][label]`;
+      label.placeholder = 'Belegung, z. B. Verein, Heim oder Gast';
+      label.setAttribute('aria-label', 'Text zur Kabinenbelegung');
+      label.maxLength = 500;
+      label.value = existing?.label || '';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn btn-outline-danger';
+      remove.textContent = 'Entfernen';
+      remove.addEventListener('click', () => row.remove());
+      row.append(
+        id,
+        createSuggestionPicker(name, cabins.map((cabin) => cabin.name), {
+          id: `booking-cabin-name-${index}-menu`, label: 'Vorhandene Kabinen auswählen',
+        }),
+        createSuggestionPicker(label, ['Heim', 'Gast', 'Schiedsrichter'], {
+          id: `booking-cabin-label-${index}-menu`, label: 'Belegungsvorschlag auswählen',
+        }),
+        remove,
+      );
+      rows.append(row);
+    };
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'btn btn-outline-secondary';
+    add.textContent = 'Kabine hinzufügen';
+    add.addEventListener('click', () => addRow());
+    (editingBooking?.cabins_detail || []).forEach(addRow);
+    cabinGroup.append(marker, rows, add);
     target.append(group, cabinGroup);
   } else {
     target.append(group);
@@ -985,6 +1057,7 @@ function updateRecurrenceFields() {
   document.querySelectorAll('[data-recurrence-limit]').forEach((element) => {
     element.hidden = element.dataset.recurrenceLimit !== limitType;
   });
+  recurrencePreview?.update();
 }
 
 function bookingError(message = '', kind = 'danger') {
@@ -1020,7 +1093,7 @@ async function submitBooking(event) {
     return;
   }
   if (isRequestEdit && !approveRequest
-    && bookingForm.querySelector('[data-resource-choice][data-resource-kind="cabin"][aria-pressed="true"]')) {
+    && bookingForm.querySelector('.cabin-row')) {
     bookingError('Kabinen können nur beim Freigeben zugeordnet werden.', 'danger');
     return;
   }
@@ -1476,6 +1549,7 @@ function initControls() {
     if (button) void showRequestInCalendar(button);
   });
   const bookingDates = bookingForm ? initBookingDates(bookingForm) : null;
+  recurrencePreview = bookingForm ? initRecurrencePreview(bookingForm) : null;
   if (bookingForm) initRequiredNonWhitespace(bookingForm);
   const datePicker = initDatePicker();
   initTimePicker();
@@ -1491,6 +1565,15 @@ function initControls() {
     });
   });
   initResourceOrdering();
+  const resourceCreateType = document.querySelector('[data-resource-create-type]');
+  const resourceCreateStandard = document.querySelector('[data-resource-create-standard]');
+  const syncCreateStandard = () => {
+    if (resourceCreateType && resourceCreateStandard) {
+      resourceCreateStandard.hidden = resourceCreateType.value !== 'cabin';
+    }
+  };
+  resourceCreateType?.addEventListener('change', syncCreateStandard);
+  syncCreateStandard();
   const resourceDeleteDialog = document.querySelector('#resource-delete-dialog');
   document.querySelectorAll('[data-resource-delete]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1508,9 +1591,13 @@ function initControls() {
     button.addEventListener('click', () => {
       const idField = resourceEditForm?.querySelector('[name="id"]');
       const nameField = resourceEditForm?.querySelector('[name="name"]');
-      if (!resourceEditDialog || !idField || !nameField) return;
+      const standardGroup = resourceEditForm?.querySelector('[data-resource-edit-standard]');
+      const standardField = resourceEditForm?.querySelector('#resource-edit-standard');
+      if (!resourceEditDialog || !idField || !nameField || !standardGroup || !standardField) return;
       idField.value = button.dataset.resourceId;
       nameField.value = button.dataset.resourceName;
+      standardGroup.hidden = button.dataset.resourceType !== 'cabin';
+      standardField.checked = button.dataset.standardCabin === '1';
       resourceEditDialog.showModal();
     });
   });
@@ -1572,14 +1659,25 @@ function initControls() {
   });
   const resourceOptions = [...document.querySelectorAll('[data-calendar-resource]')];
   const viewControls = document.querySelector('#calendar-view-controls');
+  const cabinPdfDialog = document.querySelector('#cabin-pdf-dialog');
   document.querySelector('[data-calendar-print]')?.addEventListener('click', () => {
-    const { start, end } = rangeForView();
-    const params = new URLSearchParams({
-      pdf: 'cabin-calendar',
-      start: start.toISOString(),
-      end: end.toISOString(),
+    cabinPdfDialog?.showModal();
+  });
+  cabinPdfDialog?.querySelectorAll('[data-cabin-pdf-close]').forEach((button) => {
+    button.addEventListener('click', () => cabinPdfDialog.close());
+  });
+  cabinPdfDialog?.querySelectorAll('[data-cabin-pdf-format]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const { start, end } = rangeForView();
+      const params = new URLSearchParams({
+        pdf: 'cabin-calendar',
+        format: button.dataset.cabinPdfFormat,
+        start: start.toISOString(),
+        end: end.toISOString(),
+      });
+      cabinPdfDialog.close();
+      window.location.assign(`/?${params.toString()}`);
     });
-    window.location.assign(`/?${params.toString()}`);
   });
   resourceOptions.forEach((option) => {
     option.addEventListener('change', async () => {

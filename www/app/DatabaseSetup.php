@@ -95,6 +95,22 @@ final class DatabaseSetup
             return;
         }
 
+        foreach ([
+            ['resources', 'is_booking_cabin', 'TINYINT(1) NOT NULL DEFAULT 0'],
+            ['resources', 'is_standard_cabin', 'TINYINT(1) NOT NULL DEFAULT 1'],
+            ['booking_cabin_assignments', 'label', 'VARCHAR(500) NULL'],
+        ] as [$table, $column, $definition]) {
+            if ($this->hasTable($table) && !$this->hasColumn($table, $column)) {
+                try {
+                    $this->pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$definition}");
+                } catch (PDOException $exception) {
+                    if (($exception->errorInfo[1] ?? null) !== 1060 || !$this->hasColumn($table, $column)) {
+                        throw $exception;
+                    }
+                }
+            }
+        }
+
         $this->pdo->exec(
             "CREATE TABLE IF NOT EXISTS registration_requests (
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

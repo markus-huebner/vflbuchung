@@ -225,6 +225,10 @@ final class Application
         if ($duration <= 0 || $duration > 8 * 24 * 60 * 60) {
             throw new \InvalidArgumentException('Der PDF-Zeitraum muss höchstens eine Woche umfassen.');
         }
+        $format = $_GET['format'] ?? 'standard';
+        if (!is_string($format) || !in_array($format, ['standard', 'tournament'], true)) {
+            throw new \InvalidArgumentException('Das PDF-Format ist ungültig.');
+        }
 
         $events = $this->bookings->events(
             $start->format(DATE_ATOM),
@@ -233,10 +237,11 @@ final class Application
             false,
             false
         );
-        $pdf = CabinCalendarPdf::render($events);
+        $pdf = CabinCalendarPdf::render($events, $format, $start, $end);
         $localStart = $start->setTimezone(new \DateTimeZone('Europe/Berlin'));
         header('Content-Type: application/pdf');
-        header('Content-Disposition: attachment; filename="kabinenbelegung-' . $localStart->format('Y-m-d') . '.pdf"');
+        header('Content-Disposition: attachment; filename="kabinenbelegung-'
+            . ($format === 'tournament' ? 'turnier-' : '') . $localStart->format('Y-m-d') . '.pdf"');
         header('Content-Length: ' . strlen($pdf));
         echo $pdf;
     }
@@ -291,8 +296,15 @@ final class Application
                     'type' => $resource['type'],
                     'category_name' => $resource['category_name'],
                     'name' => $resource['name'],
+                    'is_standard_cabin' => (bool) $resource['is_standard_cabin'],
                 ], $resources),
             ], JSON_THROW_ON_ERROR);
+            return;
+        }
+
+        if ($api === 'recurrence-preview' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $actor = $this->requireRole(['admin', 'manager', 'trainer']);
+            echo json_encode(['last_date' => $this->bookings->previewRecurrence($_GET, $actor)], JSON_THROW_ON_ERROR);
             return;
         }
 
@@ -619,10 +631,15 @@ final class Application
             case 'resource-save':
                 $this->requireRole(['admin']);
                 $resourceId = trim((string) ($_POST['id'] ?? ''));
+                $standardCabin = $_POST['is_standard_cabin'] ?? null;
+                if ($standardCabin !== null && (!is_string($standardCabin) || !in_array($standardCabin, ['0', '1'], true))) {
+                    throw new RuntimeException('Die Standard-Kennzeichnung ist ungültig.');
+                }
                 $this->resources->save(
                     (string) ($_POST['type'] ?? ''),
                     (string) ($_POST['name'] ?? ''),
-                    $resourceId === '' ? null : $this->positiveId($resourceId)
+                    $resourceId === '' ? null : $this->positiveId($resourceId),
+                    $standardCabin === null ? null : $standardCabin === '1'
                 );
                 $_SESSION['_flash'] = [
                     'type' => 'success',

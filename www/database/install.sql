@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS resources (
     sort_order INT UNSIGNED NOT NULL DEFAULT 0,
     name VARCHAR(120) NOT NULL,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_booking_cabin TINYINT(1) NOT NULL DEFAULT 0,
+    is_standard_cabin TINYINT(1) NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_resources_category_name (category_id, name),
@@ -189,6 +191,7 @@ CREATE TABLE IF NOT EXISTS booking_resource_assignments (
 CREATE TABLE IF NOT EXISTS booking_cabin_assignments (
     occurrence_id BIGINT UNSIGNED NOT NULL,
     cabin_id BIGINT UNSIGNED NOT NULL,
+    label VARCHAR(500) NULL,
     PRIMARY KEY (occurrence_id, cabin_id),
     KEY idx_booking_cabins_cabin (cabin_id),
     CONSTRAINT fk_booking_cabins_occurrence FOREIGN KEY (occurrence_id)

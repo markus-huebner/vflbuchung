@@ -170,6 +170,10 @@ $rescheduleIds = $service->pendingSeriesAssignmentIds($seriesToReschedule[0], $m
 $service->approve([$rescheduleIds[0]], $manager);
 $original->execute([$rescheduleIds[0]]);
 $beforeReschedule = $original->fetch();
+$pendingPreview = $requestEditData($seriesToReschedule[1], $actors['trainer'], ['count' => 4], 'all');
+$pendingPreview['mode'] = 'request-edit';
+check($service->previewRecurrence($pendingPreview, $actors['trainer']) === '2034-03-05',
+    'Request previews must calculate the remaining pending series and ignore decided occurrences.');
 $service->editPendingRequest($seriesToReschedule[1], $requestEditData(
     $seriesToReschedule[1], $actors['trainer'], ['count' => 4], 'all'
 ), $actors['trainer']);
@@ -177,6 +181,13 @@ $original->execute([$rescheduleIds[0]]);
 check($original->fetch() === $beforeReschedule, 'Changing the recurrence must preserve decided occurrences.');
 check(count($service->pendingSeriesAssignmentIds($seriesToReschedule[1], $actors['trainer'])) === 4,
     'Changing recurrence must regenerate the open part of the series.');
+$pendingEnd = $pdo->prepare(
+    "SELECT MAX(starts_at) FROM booking_occurrences WHERE group_id = (SELECT group_id FROM booking_occurrences WHERE id = ?)
+     AND status = 'pending'"
+);
+$pendingEnd->execute([$seriesToReschedule[1]]);
+check(Recurrence::fromDatabase($pendingEnd->fetchColumn())->setTimezone(new DateTimeZone('Europe/Berlin'))->format('Y-m-d')
+    === '2034-03-05', 'The saved request must match the preview.');
 
 $seriesToReduce = createBooking('2034-04-01', [
     'resource_ids' => [$resources['pitch'][0], $resources['pitch'][1]],
@@ -548,6 +559,34 @@ check(
 check((int) $pdo->query('SELECT COUNT(*) FROM booking_overrides')->fetchColumn() === 0, 'Double bookings no longer require conflict overrides.');
 
 $series = createBooking('2031-05-01', ['frequency' => 'daily', 'limit_type' => 'count', 'count' => 3]);
+check($service->previewRecurrence([
+    'starts_at' => '2032-01-31T10:00', 'ends_at' => '2032-01-31T11:30',
+    'frequency' => 'monthly', 'interval' => 1, 'limit_type' => 'count', 'count' => 3,
+], $admin) === '2032-05-31', 'Preview must skip months without the start day.');
+check($service->previewRecurrence([
+    'starts_at' => '2031-05-01T10:00', 'ends_at' => '2031-05-01T11:30',
+    'frequency' => 'weekly', 'interval' => 1, 'limit_type' => 'until', 'until' => '2031-05-17',
+], $admin) === '2031-05-15', 'Preview must show the last occurrence, not simply the end date.');
+$previewData = editData($series[1], [], 'all');
+$previewData['mode'] = 'edit';
+check($service->previewRecurrence($previewData, $admin) === '2031-05-03',
+    'An unchanged series must use the actual last occurrence when editing from its middle.');
+fails(fn() => $service->previewRecurrence($previewData, $actors['trainer']), 'nicht gefunden');
+$changedPreview = array_replace($previewData, ['frequency' => 'weekly', 'count' => 4]);
+check($service->previewRecurrence($changedPreview, $manager) === '2031-05-16',
+    'A changed rule must use the first occurrence of the selected scope as its anchor.');
+$exceptionSeries = createBooking('2031-05-10', ['frequency' => 'daily', 'limit_type' => 'count', 'count' => 3]);
+$service->editOccurrence($exceptionSeries[2], editData($exceptionSeries[2], [
+    'starts_at' => '2031-05-16T10:00', 'ends_at' => '2031-05-16T11:30',
+]), $manager);
+$exceptionPreview = editData($exceptionSeries[0], [], 'all');
+$exceptionPreview['mode'] = 'edit';
+check($service->previewRecurrence($exceptionPreview, $admin) === '2031-05-16',
+    'Preview must preserve moved occurrences when the rule is unchanged.');
+$exceptionPreview['scope'] = 'one';
+$exceptionPreview['count'] = 1;
+check($service->previewRecurrence($exceptionPreview, $admin) === '2031-05-10',
+    'Preview must respect the selected scope.');
 foreach ($service->events('2031-05-01', '2031-05-04', 'pitch', false) as $event) {
     check(
         $event['recurrence_rule'] === $service->editableOccurrence($event['occurrence_id'], $admin)['recurrence_rule'],
@@ -931,4 +970,45 @@ check((int) $cabinCheck->fetchColumn() === 0, 'Remove cabins of deleted occurren
 check((int) $pdo->query(
     'SELECT COUNT(*) FROM booking_groups g WHERE NOT EXISTS (SELECT 1 FROM booking_occurrences o WHERE o.group_id = g.id)'
 )->fetchColumn() === 0, 'Period deletion must not leave empty booking groups.');
+
+$cabinRows = [
+    ['id' => (string) $resources['cabin'][0], 'name' => '', 'label' => 'Heim'],
+    ['id' => 'custom', 'name' => 'Gästekabine', 'label' => 'Gastverein'],
+];
+$cabinSeries = createBooking('2041-01-03', [
+    'cabin_rows' => $cabinRows, 'frequency' => 'weekly', 'limit_type' => 'count', 'count' => 2,
+]);
+$details = $service->editableOccurrence($cabinSeries[0], $admin);
+check(count($details['cabins_detail']) === 2, 'The editor must return both cabin rows.');
+$customDetails = array_values(array_filter($details['cabins_detail'], static fn(array $c): bool => $c['is_custom']));
+check(count($customDetails) === 1 && $customDetails[0]['label'] === 'Gastverein', 'Preserve custom names and labels.');
+$events = $service->events('2041-01-03T00:00:00+01:00', '2041-01-04T00:00:00+01:00', 'cabin', false);
+$theseEvents = array_values(array_filter($events, static fn(array $event): bool => $event['occurrence_id'] === $cabinSeries[0]));
+check(count($theseEvents) === 2 && in_array('Gastverein', array_column($theseEvents, 'cabin_label'), true)
+    && in_array('Heim', array_column($theseEvents, 'cabin_label'), true), 'Expose each cabin label in the public calendar.');
+$visibleResources = (new App\ResourceService($pdo))->all();
+check(!in_array('Gästekabine', array_column($visibleResources, 'name'), true), 'Custom names must not enter the permanent resource list.');
+(new App\ResourceService($pdo))->reorder('cabin', $resources['cabin']);
+$overlap = createBooking('2041-01-03', ['cabin_rows' => [
+    ['id' => 'custom', 'name' => 'Gästekabine', 'label' => 'Andere Mannschaft'],
+]]);
+$overlapDetails = $service->editableOccurrence($overlap[0], $admin);
+check($overlapDetails['cabins_detail'][0]['id'] === $customDetails[0]['id'],
+    'Overlapping custom cabin bookings must use the same calendar column.');
+$pdfRow = (new ReflectionMethod(App\CabinCalendarPdf::class, 'bookingValues'))->invoke(null, [
+    'start' => new DateTimeImmutable('2041-01-03T10:00:00+01:00'),
+    'end' => new DateTimeImmutable('2041-01-03T11:00:00+01:00'),
+    'cabin' => 'Gästekabine', 'event' => ['title' => 'Spiel', 'cabin_label' => 'Gastverein'],
+]);
+check(str_contains($pdfRow[2], 'Gastverein'), 'The cabin PDF must include the cabin-specific label.');
+$cabinRows[1]['label'] = 'Gäste neu';
+$service->editOccurrence($cabinSeries[0], editData($cabinSeries[0], ['cabin_rows' => $cabinRows], 'all'), $admin);
+check(in_array('Gäste neu', array_column($service->editableOccurrence($cabinSeries[1], $admin)['cabins_detail'], 'label'), true),
+    'Series edits must preserve each cabin label.');
+fails(static fn() => $service->editOccurrence($cabinSeries[0], editData($cabinSeries[0], [
+    'cabin_rows' => [$cabinRows[0], $cabinRows[0]],
+]), $admin), 'nur einmal');
+check(count($service->editableOccurrence($cabinSeries[0], $admin)['cabins_detail']) === 2, 'Invalid edits must not remove cabin rows.');
+$service->editOccurrence($cabinSeries[0], editData($cabinSeries[0], ['cabin_rows_present' => '1']), $admin);
+check($service->editableOccurrence($cabinSeries[0], $admin)['cabins_detail'] === [], 'Removing every row must clear the cabins.');
 echo "Full booking editing checks passed.\n";

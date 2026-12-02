@@ -24,9 +24,22 @@ final class CabinCalendarPdf
     private const BODY_ROW_PADDING = 26;
     private const FONT_SCALE = 2.0833333333;
     private const FONT_PATH = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
+    private const BOLD_FONT_PATH = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
+    private const TOURNAMENT_MAX_BOOKINGS = 4;
+    private const TOURNAMENT_DATE_TOP = 300;
+    private const TOURNAMENT_MIN_FONT_SIZE = 40;
+    private const TOURNAMENT_MAX_FONT_SIZE = 74;
 
-    public static function render(array $events): string
+    public static function render(
+        array $events,
+        string $format = 'standard',
+        ?DateTimeImmutable $rangeStart = null,
+        ?DateTimeImmutable $rangeEnd = null
+    ): string
     {
+        if (!in_array($format, ['standard', 'tournament'], true)) {
+            throw new InvalidArgumentException('Das PDF-Format ist ungültig.');
+        }
         if (!extension_loaded('gd') || !function_exists('imagettftext')) {
             throw new RuntimeException('Der PDF-Export benötigt die GD-Erweiterung mit FreeType.');
         }
@@ -37,6 +50,13 @@ final class CabinCalendarPdf
         $logoPath = dirname(__DIR__) . '/assets/images/vfl-fussball-logo-print.png';
         if (!is_file($logoPath)) {
             throw new RuntimeException('Das Logo für den PDF-Export ist nicht verfügbar.');
+        }
+
+        if ($format === 'tournament') {
+            if (!is_file(self::BOLD_FONT_PATH)) {
+                throw new RuntimeException('Die Schriftart für den Turnier-PDF-Export ist nicht verfügbar.');
+            }
+            return self::renderTournament($events, $rangeStart, $rangeEnd, $logoPath);
         }
 
         $groups = self::groupEvents($events);
@@ -97,6 +117,194 @@ final class CabinCalendarPdf
         imagedestroy($page);
 
         return self::createPdf($pages);
+    }
+
+    private static function renderTournament(
+        array $events,
+        ?DateTimeImmutable $rangeStart,
+        ?DateTimeImmutable $rangeEnd,
+        string $logoPath
+    ): string {
+        $groups = self::groupTournamentEvents($events, $rangeStart, $rangeEnd);
+        $pages = [];
+        foreach ($groups as $day) {
+            foreach ($day['cabins'] as $cabin => $bookings) {
+                $header = self::tournamentHeaderLayout($cabin);
+                $offset = 0;
+                while ($offset < count($bookings)) {
+                    $count = min(self::TOURNAMENT_MAX_BOOKINGS, count($bookings) - $offset);
+                    $layout = null;
+                    while ($count > 0 && $layout === null) {
+                        $layout = self::tournamentBookingLayout(
+                            array_slice($bookings, $offset, $count),
+                            self::CONTENT_BOTTOM - $header['bottom']
+                        );
+                        if ($layout === null) {
+                            $count--;
+                        }
+                    }
+                    if ($layout === null) {
+                        throw new InvalidArgumentException(
+                            'Ein Belegungstext ist für die Turnierausgabe zu lang. Bitte kürze ihn.'
+                        );
+                    }
+                    $page = self::createPage();
+                    self::drawTournamentPage($page, $day['label'], $header, $layout, $logoPath);
+                    self::capturePage($page, $pages);
+                    imagedestroy($page);
+                    $offset += $count;
+                }
+            }
+        }
+        if ($pages === []) {
+            $page = self::createPage();
+            $cursorY = self::drawPageHeader($page, $logoPath);
+            $lines = self::wrapText(
+                'KEINE KABINENBELEGUNGEN IM GEWÄHLTEN ZEITRAUM.',
+                self::PAGE_WIDTH - 2 * self::MARGIN,
+                40,
+                self::BOLD_FONT_PATH
+            );
+            foreach ($lines as $index => $line) {
+                self::drawCenteredText($page, $line, $cursorY + 70 + $index * 70, 40,
+                    self::textColor($page), self::BOLD_FONT_PATH);
+            }
+            self::capturePage($page, $pages);
+            imagedestroy($page);
+        }
+        return self::createPdf($pages);
+    }
+
+    private static function groupTournamentEvents(
+        array $events,
+        ?DateTimeImmutable $rangeStart,
+        ?DateTimeImmutable $rangeEnd
+    ): array {
+        $timezone = new DateTimeZone('Europe/Berlin');
+        $rangeStart = $rangeStart?->setTimezone($timezone);
+        $rangeEnd = $rangeEnd?->setTimezone($timezone);
+        $groups = [];
+        foreach (self::groupEvents($events) as $day) {
+            foreach ($day['cabins'] as $cabin => $bookings) {
+                foreach ($bookings as $booking) {
+                    $start = $booking['start'];
+                    $end = $booking['end'];
+                    if ($rangeStart !== null && $start < $rangeStart) {
+                        $start = $rangeStart;
+                    }
+                    if ($rangeEnd !== null && $end > $rangeEnd) {
+                        $end = $rangeEnd;
+                    }
+                    while ($start < $end) {
+                        $nextDay = $start->setTime(0, 0)->modify('+1 day');
+                        $segmentEnd = $end < $nextDay ? $end : $nextDay;
+                        $dateKey = $start->format('Y-m-d');
+                        $groups[$dateKey] ??= ['label' => self::formatDate($start), 'cabins' => []];
+                        $segment = $booking;
+                        $segment['start'] = $start;
+                        $segment['end'] = $segmentEnd;
+                        $groups[$dateKey]['cabins'][$cabin][] = $segment;
+                        $start = $segmentEnd;
+                    }
+                }
+            }
+        }
+        ksort($groups);
+        foreach ($groups as &$day) {
+            uksort($day['cabins'], 'strnatcasecmp');
+            foreach ($day['cabins'] as &$bookings) {
+                usort($bookings, static fn(array $a, array $b): int => $a['start'] <=> $b['start']);
+            }
+            unset($bookings);
+        }
+        unset($day);
+        return $groups;
+    }
+
+    private static function tournamentHeaderLayout(string $cabin): array
+    {
+        $name = mb_strtoupper(trim($cabin), 'UTF-8');
+        for ($size = 64; $size >= self::TOURNAMENT_MIN_FONT_SIZE; $size -= 2) {
+            $lines = self::wrapText($name, self::PAGE_WIDTH - 2 * self::MARGIN, $size, self::BOLD_FONT_PATH);
+            $lineHeight = (int) ceil($size * 1.65);
+            $bottom = 460 + count($lines) * $lineHeight + 30;
+            if ($bottom <= 900) {
+                return ['lines' => $lines, 'font_size' => $size, 'line_height' => $lineHeight, 'bottom' => $bottom];
+            }
+        }
+        throw new InvalidArgumentException('Der Kabinenname ist für die Turnierausgabe zu lang.');
+    }
+
+    private static function tournamentBookingLayout(array $bookings, int $availableHeight): ?array
+    {
+        $width = self::PAGE_WIDTH - 2 * self::MARGIN - 24;
+        for ($size = self::TOURNAMENT_MAX_FONT_SIZE; $size >= self::TOURNAMENT_MIN_FONT_SIZE; $size -= 2) {
+            $lineHeight = (int) ceil($size * 1.65);
+            $timeSize = (int) round($size * 0.6);
+            $timeLineHeight = (int) ceil($timeSize * 1.65);
+            $rows = [];
+            $usedHeight = 0;
+            foreach ($bookings as $booking) {
+                $event = $booking['event'];
+                $title = trim(implode(' – ', array_filter([
+                    trim((string) ($event['team_name'] ?? '')),
+                    trim((string) ($event['title'] ?? $event['display_title'] ?? '')),
+                ], static fn(string $value): bool => $value !== '')));
+                $time = $booking['start']->format('H:i') . ' - ' . $booking['end']->format('H:i') . ' UHR';
+                $titleLines = self::wrapText(mb_strtoupper($title, 'UTF-8'), $width, $size);
+                $label = trim((string) ($event['cabin_label'] ?? ''));
+                $labelLines = $label === '' ? []
+                    : self::wrapText(mb_strtoupper($label, 'UTF-8'), $width, $size);
+                $height = (count($titleLines) + count($labelLines)) * $lineHeight + $timeLineHeight + 30;
+                $rows[] = [
+                    'title_lines' => $titleLines, 'time' => $time,
+                    'label_lines' => $labelLines, 'height' => $height,
+                ];
+                $usedHeight += $height;
+            }
+            if ($usedHeight <= $availableHeight) {
+                return [
+                    'rows' => $rows, 'font_size' => $size, 'line_height' => $lineHeight,
+                    'time_font_size' => $timeSize, 'time_line_height' => $timeLineHeight,
+                    'used_height' => $usedHeight,
+                ];
+            }
+        }
+        return null;
+    }
+
+    private static function drawTournamentPage(
+        GdImage $page, string $date, array $header, array $layout, string $logoPath
+    ): void
+    {
+        $color = self::textColor($page);
+        self::drawPageHeader($page, $logoPath);
+        self::drawDateHeading($page, $date, self::TOURNAMENT_DATE_TOP, true, false);
+        foreach ($header['lines'] as $index => $line) {
+            self::drawCenteredText($page, $line, 460 + $index * $header['line_height'],
+                $header['font_size'], $color, self::BOLD_FONT_PATH);
+        }
+        $extra = (self::CONTENT_BOTTOM - $header['bottom'] - $layout['used_height']) / count($layout['rows']);
+        $y = (float) $header['bottom'];
+        foreach ($layout['rows'] as $row) {
+            $baseline = $y + $extra / 4 + 15 + $layout['line_height'] * 0.8;
+            foreach ($row['title_lines'] as $index => $line) {
+                self::drawCenteredText($page, $line,
+                    (int) round($baseline + $index * $layout['line_height']),
+                    $layout['font_size'], $color);
+            }
+            $timeBaseline = $baseline + count($row['title_lines']) * $layout['line_height']
+                - $layout['line_height'] * 0.8 + $layout['time_line_height'] * 0.8;
+            self::drawCenteredText($page, $row['time'],
+                (int) round($timeBaseline), $layout['time_font_size'], $color);
+            $labelBaseline = $timeBaseline + $layout['time_line_height'] * 0.2 + $layout['line_height'] * 0.8;
+            foreach ($row['label_lines'] as $index => $line) {
+                self::drawCenteredText($page, $line,
+                    (int) round($labelBaseline + $index * $layout['line_height']),
+                    $layout['font_size'], $color);
+            }
+            $y += $row['height'] + $extra;
+        }
     }
 
     private static function groupEvents(array $events): array
@@ -161,6 +369,10 @@ final class CabinCalendarPdf
         }
         $team = trim((string) ($event['team_name'] ?? ''));
         $title = $team === '' ? $title : ($title === '' ? $team : $team . ' – ' . $title);
+        $label = trim((string) ($event['cabin_label'] ?? ''));
+        if ($label !== '') {
+            $title = $title === '' ? $label : $title . ' – ' . $label;
+        }
         $type = (string) ($event['event_type_name'] ?? '');
         if ($type === '') {
             $type = (string) ($event['event_type'] ?? 'Belegung');
@@ -238,17 +450,22 @@ final class CabinCalendarPdf
         return 250;
     }
 
-    private static function drawDateHeading(GdImage $page, string $label, int $y): int
+    private static function drawDateHeading(
+        GdImage $page, string $label, int $y, bool $centered = false, bool $background = true
+    ): int
     {
-        $right = self::PAGE_WIDTH - self::MARGIN;
-        $lightGray = imagecolorallocate($page, 245, 246, 244);
-        $red = imagecolorallocate($page, 225, 20, 27);
-        imagefilledrectangle($page, self::MARGIN, $y, $right, $y + 58, $lightGray);
-        imagefilledrectangle($page, self::MARGIN, $y, self::MARGIN + 6, $y + 58, $red);
+        if ($background) {
+            $right = self::PAGE_WIDTH - self::MARGIN;
+            $lightGray = imagecolorallocate($page, 245, 246, 244);
+            $red = imagecolorallocate($page, 225, 20, 27);
+            imagefilledrectangle($page, self::MARGIN, $y, $right, $y + 58, $lightGray);
+            imagefilledrectangle($page, self::MARGIN, $y, self::MARGIN + 6, $y + 58, $red);
+        }
         self::drawText(
             $page,
             $label,
-            self::MARGIN + 22,
+            $centered ? (int) round((self::PAGE_WIDTH - self::textWidth($label, (int) round(12 * self::FONT_SCALE))) / 2)
+                : self::MARGIN + 22,
             $y + 41,
             (int) round(12 * self::FONT_SCALE),
             self::textColor($page)
@@ -312,7 +529,7 @@ final class CabinCalendarPdf
         }
     }
 
-    private static function wrapText(string $text, int $maxWidth, int $fontSize): array
+    private static function wrapText(string $text, int $maxWidth, int $fontSize, string $fontPath = self::FONT_PATH): array
     {
         $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
         if ($text === '') {
@@ -327,7 +544,7 @@ final class CabinCalendarPdf
         $line = '';
         foreach ($words as $word) {
             $candidate = $line === '' ? $word : $line . ' ' . $word;
-            if (self::textWidth($candidate, $fontSize) <= $maxWidth) {
+            if (self::textWidth($candidate, $fontSize, $fontPath) <= $maxWidth) {
                 $line = $candidate;
                 continue;
             }
@@ -335,7 +552,7 @@ final class CabinCalendarPdf
                 $lines[] = $line;
                 $line = '';
             }
-            if (self::textWidth($word, $fontSize) <= $maxWidth) {
+            if (self::textWidth($word, $fontSize, $fontPath) <= $maxWidth) {
                 $line = $word;
                 continue;
             }
@@ -343,7 +560,7 @@ final class CabinCalendarPdf
             $characters = mb_str_split($word, 1, 'UTF-8');
             foreach ($characters as $character) {
                 $candidate = $line . $character;
-                if ($line !== '' && self::textWidth($candidate, $fontSize) > $maxWidth) {
+                if ($line !== '' && self::textWidth($candidate, $fontSize, $fontPath) > $maxWidth) {
                     $lines[] = $line;
                     $line = $character;
                 } else {
@@ -358,12 +575,12 @@ final class CabinCalendarPdf
         return $lines;
     }
 
-    private static function textWidth(string $text, int $fontSize): int
+    private static function textWidth(string $text, int $fontSize, string $fontPath = self::FONT_PATH): int
     {
         if ($text === '') {
             return 0;
         }
-        $box = imagettfbbox($fontSize, 0, self::FONT_PATH, $text);
+        $box = imagettfbbox($fontSize, 0, $fontPath, $text);
         if ($box === false) {
             throw new RuntimeException('Ein Text konnte nicht für den PDF-Export vermessen werden.');
         }
@@ -377,14 +594,27 @@ final class CabinCalendarPdf
         int $x,
         int $y,
         int $fontSize,
-        int $color
+        int $color,
+        string $fontPath = self::FONT_PATH
     ): void {
         if ($text === '') {
             return;
         }
-        if (imagettftext($page, $fontSize, 0, $x, $y, $color, self::FONT_PATH, $text) === false) {
+        if (imagettftext($page, $fontSize, 0, $x, $y, $color, $fontPath, $text) === false) {
             throw new RuntimeException('Ein Text konnte nicht in das PDF geschrieben werden.');
         }
+    }
+
+    private static function drawCenteredText(
+        GdImage $page,
+        string $text,
+        int $y,
+        int $fontSize,
+        int $color,
+        string $fontPath = self::FONT_PATH
+    ): void {
+        self::drawText($page, $text, (int) round((self::PAGE_WIDTH - self::textWidth($text, $fontSize, $fontPath)) / 2),
+            $y, $fontSize, $color, $fontPath);
     }
 
     private static function textColor(GdImage $page): int

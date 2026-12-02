@@ -300,7 +300,7 @@ function setupBookingSubmission({ kind = 'booking-edit', success = true, request
     },
     reportValidity: () => true,
     querySelector: selector => selector === '[data-booking-submit]' ? submit
-      : selector.includes('data-resource-kind="cabin"') ? null : {},
+      : selector === '.cabin-row' ? null : {},
   };
   const dialog = new EventTarget();
   dialog.open = true;
@@ -505,11 +505,28 @@ test('cabin calendar cards hide the occupied cabin label and always show the boo
     event_type: 'bus',
     resource_type: 'cabin',
     resource_name: 'Kabine 1',
+    cabin_label: 'Gastverein',
   });
   assert.equal(card.text('.booking-cabin'), '');
   assert.equal(card.hidden('.booking-cabin'), true);
   assert.equal(card.text('.booking-category'), 'Fahrzeug');
   assert.equal(card.hidden('.booking-category'), false);
+  assert.match(card.text('strong'), /Gastverein/);
+  assert.match(card.description(), /Gastverein/);
+});
+
+test('custom cabins from calendar events appear only for the current cabin view', () => {
+  const calendarResourcesSource = source.slice(source.indexOf('function calendarResources()'), source.indexOf('function renderResourceDay('));
+  const state = {
+    resourceType: 'cabin',
+    resources: [{ id: 1, type: 'cabin', name: 'Kabine 1' }],
+    events: [{ resource_id: 1, resource_name: 'Kabine 1' }, { resource_id: 9, resource_name: 'Gäste' }],
+  };
+  const context = vm.createContext({ state });
+  vm.runInContext(calendarResourcesSource, context);
+  assert.deepEqual(Array.from(context.calendarResources(), item => item.name), ['Kabine 1', 'Gäste']);
+  state.resourceType = 'pitch';
+  assert.equal(context.calendarResources().length, 0);
 });
 
 test('compact cards retain category and recurrence information in accessible descriptions', () => {
@@ -732,7 +749,7 @@ test('booking type edit button opens the dialog with the selected type values', 
   assert.equal(trainerRequestableField.checked, true);
 });
 
-test('pitch and cabin resource choices have three columns and concise wording', () => {
+test('pitch choices have three columns and cabins combine suggestions and free text', () => {
   const choicesSource = source.slice(
     source.indexOf('function renderResourceChoices('),
     source.indexOf('function updateBookingFields('),
@@ -742,7 +759,12 @@ test('pitch and cabin resource choices have three columns and concise wording', 
   assert.match(choicesSource, /'Plätze \(mindestens einer\)'/);
   assert.doesNotMatch(choicesSource, /Plätze \(mindestens einen auswählen\)/);
   assert.doesNotMatch(choicesSource, /Eine Platzbuchung braucht mindestens einen Platz/);
-  assert.match(styles, /\.pitch-choice-group,\s*\.cabin-choice-group\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/s);
+  assert.match(styles, /\.pitch-choice-group\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/s);
+  assert.match(choicesSource, /Kabine hinzufügen/);
+  assert.match(choicesSource, /createSuggestionPicker\(name, cabins\.map/);
+  assert.match(choicesSource, /createSuggestionPicker\(label, \['Heim', 'Gast'\]/);
+  assert.match(choicesSource, /Kabine auswählen oder eingeben/);
+  assert.match(choicesSource, /cabin_rows\[\$\{index\}\]\[label\]/);
 });
 
 test('vehicle resource choices use two columns with single selection', () => {
@@ -1045,6 +1067,7 @@ test('cabin choices are available only for staff reviewing pitch requests', () =
     children: [], className: '', classList: { add() {} },
     append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
+    addEventListener() {},
   });
   const target = createElement();
   const bookingForm = {
@@ -1298,7 +1321,9 @@ test('cabin calendar downloads a PDF with the cabin print layout', () => {
   assert.match(source, /state\.resourceType === 'cabin' && Boolean\(printButton\)/);
   assert.match(source, /data-calendar-print[\s\S]*?pdf: 'cabin-calendar'[\s\S]*?start: start\.toISOString\(\)[\s\S]*?end: end\.toISOString\(\)/);
   assert.doesNotMatch(source, /data-calendar-print[^\n]*window\.print\(\)/);
-  assert.match(application, /sendCabinCalendarPdf\(\)[\s\S]*?CabinCalendarPdf::render\(\$events\)/);
+  assert.match(application, /sendCabinCalendarPdf\(\)[\s\S]*?CabinCalendarPdf::render\(\$events, \$format, \$start, \$end\)/);
+  assert.match(views, /data-cabin-pdf-format="standard"[\s\S]*data-cabin-pdf-format="tournament"/);
+  assert.match(source, /format: button\.dataset\.cabinPdfFormat/);
   assert.ok(application.includes("header('Content-Type: application/pdf')"));
   assert.match(cabinPdf, /extension_loaded\('gd'\)/);
   assert.match(cabinPdf, /imagejpeg\(\$page, null, 90\)/);
@@ -1344,7 +1369,7 @@ test('cabin print table lists each cabin once per section and groups by date', (
     },
     {
       start: '2026-11-24T13:00:00Z', end: '2026-11-24T14:30:00Z', resource_name: 'Kabine 2',
-      event_type: 'match', event_type_name: 'Spiel', team_name: 'U17', title: 'Heimspiel', status: 'confirmed',
+      event_type: 'match', event_type_name: 'Spiel', team_name: 'U17', title: 'Heimspiel', cabin_label: 'Heim', status: 'confirmed',
     },
     {
       start: '2026-11-24T15:00:00Z', end: '2026-11-24T16:00:00Z', resource_name: 'Kabine 1',
@@ -1361,7 +1386,7 @@ test('cabin print table lists each cabin once per section and groups by date', (
       separatorRows: [1],
       rows: [
         ['Kabine 1', '16:00–17:00', 'U19 – Training', 'Training'],
-        ['Kabine 2', '14:00–15:30', 'U17 – Heimspiel', 'Spiel'],
+        ['Kabine 2', '14:00–15:30', 'U17 – Heimspiel – Heim', 'Spiel'],
         ['', 'Dienstag, 24.11.2026 23:30 – Mittwoch, 25.11.2026 01:15', 'Übernachtung', 'Spiel'],
       ],
     },

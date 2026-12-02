@@ -60,6 +60,7 @@ Die öffentliche Ansicht ist schreibgeschützt: Es gibt dort keine Anfrageübers
 ### Kalender auswählen und navigieren
 
 - Im Burger-Menü wechselst du zwischen **Platzbelegung**, **Kabinenbelegung** und **Fahrzeugkalender**. Nach einer Auswahl schließt sich das Menü automatisch. Direkte Links zu den Ansichten stehen in der [README](../../README.md#direktlinks-zu-den-belegungsansichten).
+- Angemeldete Benutzer können in der Kabinenansicht über die PDF-Schaltfläche zwischen **Standard** und **Turnier** wählen. Die Turnierausgabe enthält für jeden Tag und jede belegte Kabine eine eigene A4-Seite. Im Kopf stehen das Logo links und „Kabinenbelegung“ rechts; das Datum darunter ist mittig und nicht farbig hinterlegt. Pro Belegung stehen Hinweistext, Uhrzeit und Kabinentext mittig untereinander; die Uhrzeit erscheint deutlich kleiner als die beiden Texte. Bis zu vier Belegungen passen auf eine Seite; weitere oder besonders lange Einträge werden auf zusätzliche Seiten verteilt. Der gewählte Tages- beziehungsweise Wochenzeitraum wird übernommen.
 - Ein Klick auf das Vereinslogo oder den Anwendungsnamen führt jederzeit zur Platzbelegung zurück.
 - Im selben Menü wählst du auf Handy und Desktop per Radiobutton zwischen **Tag** und **Woche**. **Ganzen Tag anzeigen** bleibt eine Checkbox und ist nur in der Tagesansicht aktiv.
 - Angemeldet öffnet der separate **+**-Button die Auswahl für neue Platz- oder Fahrzeugeinträge. Trainer stellen darüber Buchungsanfragen, Verwalter und Admins legen Buchungen an.
@@ -107,7 +108,7 @@ Als Trainer prüfst du im Dialog Kategorie, Mannschaft oder Hinweis, Datum, Uhrz
 - Wähle eine Kategorie: **Training** oder **Spiel**. Verwalter und Admins können außerdem **Extern** auswählen.
 - **Mannschaft / Hinweis** ist erforderlich.
 - Wähle ein Datum, Beginn und Ende. Neue Buchungen starten mit 90 Minuten Dauer. Platzbuchungen müssen am selben Tag enden.
-- Wähle mindestens einen Platz. Verwalter und Admins können zusätzlich Kabinen für den gesamten Buchungstermin zuordnen. Traineranfragen können keine Kabinen belegen.
+- Wähle mindestens einen Platz. Verwalter und Admins können zusätzlich über **Kabine hinzufügen** pro Kabine eine Zeile anlegen. Die Schaltfläche am rechten Rand des Kabinenfelds zeigt vorhandene Kabinen alphabetisch; alternativ tippe einen Namen direkt ein. Gib optional einen öffentlichen Belegungstext ein, etwa einen Vereinsnamen, oder wähle über die Schaltfläche am rechten Rand **Heim**, **Gast** oder **Schiedsrichter**. Zusätzliche Kabinennamen gelten nur für die Buchung und erscheinen im betreffenden Zeitraum im Kabinenplan, aber nicht dauerhaft in der Vorschlagsliste. Überschneidungen bleiben erlaubt. Traineranfragen können keine Kabinen belegen.
 - Optional kannst du eine interne Notiz ergänzen. Sie ist nicht öffentlich sichtbar.
 
 ### 4.2 Angaben bei einer Fahrzeugbuchung
@@ -116,7 +117,7 @@ Wähle das Fahrzeug und gib **Mannschaft / Hinweis** und den Zeitraum ein. Die b
 
 ### 4.3 Wiederholungen
 
-Bei einer Platzbelegung kannst du eine Wiederholung festlegen: täglich, wöchentlich, monatlich oder jährlich. Daneben bestimmst du das Intervall, beispielsweise alle zwei Wochen; bei wöchentlicher Wiederholung erscheint anschließend der Wochentag des ausgewählten Datums. In der nächsten Zeile wählst du, ob die Serie an einem Enddatum oder nach einer Anzahl von Terminen endet. Bei älteren Serien mit mehreren Wochentagen bleiben diese erhalten, solange die Wiederholungsregel nicht geändert wird. Eine Serie ist auf höchstens 5.000 Termine begrenzt.
+Bei einer Platzbelegung kannst du eine Wiederholung festlegen: täglich, wöchentlich, monatlich oder jährlich. Daneben bestimmst du das Intervall, beispielsweise alle zwei Wochen; bei wöchentlicher Wiederholung erscheint anschließend der Wochentag des ausgewählten Datums. In der nächsten Zeile wählst du, ob die Serie an einem Enddatum oder nach einer Anzahl von Terminen endet. Das schreibgeschützte Feld **Letzter Termin** zeigt das berechnete Datum; beim Bearbeiten bezieht es sich auf den gewählten Änderungsumfang und berücksichtigt vorhandene Ausnahmen. Bei älteren Serien mit mehreren Wochentagen bleiben diese erhalten, solange die Wiederholungsregel nicht geändert wird. Eine Serie ist auf höchstens 5.000 Termine begrenzt.
 
 ## Kapitel 5: Anfrage durch Verwalter prüfen und freigeben
 
@@ -187,7 +188,8 @@ Jeder angemeldete Benutzer kann über **Mein Profil** den eigenen Vor- und Nachn
 ### Ressourcenverwaltung
 
 - Die Einstellungen enthalten für Plätze, Fahrzeuge und Kabinen jeweils einen eigenen Menüpunkt. Über **+** legst du eine Ressource in der ausgewählten Kategorie an; bestehende Ressourcen kannst du umbenennen, deaktivieren oder wieder aktivieren.
-- Ressourcen innerhalb ihrer Kategorie per Drag-and-drop sortieren. Der gesamte umrandete Kategorieabschnitt ist ein gültiger Ablagebereich; außerhalb wird die Änderung verworfen. Der Sortiergriff kann auch mit den Pfeiltasten bedient werden.
+- Kabinen können beim Anlegen oder Bearbeiten als **Standardkabine** markiert werden. Aktive Standardkabinen erscheinen immer im Kabinenplan; andere nur bei Belegung am angezeigten Tag beziehungsweise in der angezeigten Woche. Bisherige Kabinen sind zunächst Standardkabinen.
+- Ressourcen innerhalb ihrer Kategorie per Drag-and-drop sortieren. Der gesamte umrandete Kategorieabschnitt ist ein gültiger Ablagebereich; außerhalb wird die Änderung verworfen. Der Sortiergriff kann auch mit den Pfeiltasten bedient werden. Im Kabinenplan und bei der Kabinenauswahl gilt stattdessen die alphabetische Reihenfolge.
 - Beim Löschen einer Ressource werden auch Buchungen entfernt, die sie verwenden. Prüfe deshalb vor dem Löschen, ob die Ressource noch benötigt wird.
 
 Der Ressourcentyp einer bereits verwendeten Ressource kann nicht geändert werden.

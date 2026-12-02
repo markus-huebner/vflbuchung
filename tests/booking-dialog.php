@@ -201,7 +201,7 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
         "$role: Frequency, interval and weekday must share a row in that order, with the interval initially hidden."
     );
     check(
-        $xpath->query($form . '//*[@data-recurrence-options]/div[contains(@class, "row")][./div[1][contains(@class, "col-sm-4")]//*[@id="limit-type"]][./div[2][contains(@class, "col-sm-4")]//*[@id="until"]][./div[3][contains(@class, "col-sm-4")]//*[@id="count"]]')->length === 1,
+        $xpath->query($form . '//*[@data-recurrence-options]/div[contains(@class, "row")][./div[1][contains(@class, "col-sm-4")]//*[@id="limit-type"]][./div[2][contains(@class, "col-sm-4")]//*[@id="until"]][./div[3][contains(@class, "col-sm-4")]//*[@id="count"]][./div[4][contains(@class, "col-sm-4")]//*[@id="recurrence-last-date"][@readonly]]')->length === 1,
         "$role: The series end selector and its fields must share a separate row."
     );
     check(

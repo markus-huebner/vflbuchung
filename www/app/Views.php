@@ -150,6 +150,18 @@ final class Views
             ? '<section class="calendar-print-view" data-calendar-print-view aria-label="Kabinenbelegung">'
                 . '<div data-calendar-print-days></div></section>'
             : '';
+        $printDialog = $user !== null
+            ? '<dialog id="cabin-pdf-dialog" aria-labelledby="cabin-pdf-title">'
+                . '<div class="dialog-header"><h2 class="h5 mb-0" id="cabin-pdf-title">PDF-Format wählen</h2>'
+                . '<button type="button" class="btn-close" aria-label="Schließen" data-cabin-pdf-close></button></div>'
+                . '<div class="dialog-body"><p>Wähle die Ausgabe für den angezeigten Zeitraum.</p>'
+                . '<div class="d-flex flex-wrap gap-2">'
+                . '<button type="button" class="btn btn-outline-primary" data-cabin-pdf-format="standard">Standard</button>'
+                . '<button type="button" class="btn btn-outline-primary" data-cabin-pdf-format="tournament">Turnier</button>'
+                . '</div><p class="small text-secondary mt-3 mb-0">Turnier: pro Tag und Kabine bis zu vier Belegungen je Seite in großer Schrift.</p></div>'
+                . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-cabin-pdf-close>Abbrechen</button></div>'
+                . '</dialog>'
+            : '';
 
         $bookingDialog = $user === null ? '' : self::bookingDialog($user, $csrf, $eventTypes);
         $detailsDialog = self::eventDialog($user, $csrf);
@@ -264,7 +276,7 @@ final class Views
 </div>
 ' . $dashboardResizer . $dashboard . '
 </div>
-' . $bookingDialog . $detailsDialog . self::recurrenceScopeDialog();
+' . $printDialog . $bookingDialog . $detailsDialog . self::recurrenceScopeDialog();
     }
 
     private static function deletePeriodDialog(string $csrf): string
@@ -354,6 +366,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             <div class="col-sm-4"><label class="form-label" for="limit-type">Serie beenden nach</label><select class="form-select" id="limit-type" name="limit_type"><option value="until">Enddatum</option><option value="count">Anzahl Termine</option></select></div>
             <div class="col-sm-4" data-recurrence-limit="until"><label class="form-label" for="until">Enddatum</label><input class="form-control" id="until" name="until" type="date"></div>
             <div class="col-sm-4" data-recurrence-limit="count" hidden><label class="form-label" for="count">Anzahl</label><input class="form-control" id="count" name="count" type="number" min="1" max="5000" value="10"></div>
+            <div class="col-sm-4"><label class="form-label" for="recurrence-last-date">Letzter Termin</label><input class="form-control" id="recurrence-last-date" type="text" readonly aria-describedby="recurrence-preview-status"><div id="recurrence-preview-status" class="form-text" role="status" aria-live="polite"></div></div>
           </div>
         </div>
         <p class="small text-secondary mt-2 mb-0" data-edit-only hidden>Eine geänderte Wiederholung baut die Termine im gewählten Änderungsumfang neu auf. Nicht mehr enthaltene Termine werden entfernt.</p>
@@ -943,7 +956,9 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . '<td class="resource-name-cell" data-label="Name"><span><button type="button" class="resource-drag-handle" data-resource-drag-handle draggable="true" '
                     . 'aria-label="Ressource verschieben: ' . Security::escape($resource['name']) . '" '
                     . 'title="Ziehen oder mit den Pfeiltasten verschieben">↕</button> '
-                    . Security::escape($resource['name']) . '</span></td><td data-label="Status">'
+                    . Security::escape($resource['name'])
+                    . ($code === 'cabin' && (bool) ($resource['is_standard_cabin'] ?? true) ? ' <span class="badge text-bg-secondary">Standard</span>' : '')
+                    . '</span></td><td data-label="Status">'
                     . ($active ? 'Aktiv' : 'Deaktiviert') . '</td><td class="resource-actions-cell" data-label="Aktionen"><div class="d-flex flex-wrap gap-2">'
                     . '<form method="post" action="/?action=resource-active"><input type="hidden" name="_csrf" value="'
                     . Security::escape($csrf) . '">' . $categoryField . '<input type="hidden" name="id" value="' . (int) $resource['id']
@@ -952,7 +967,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . ($active ? 'Deaktivieren' : 'Aktivieren') . '</button></form>'
                     . '<button type="button" class="btn btn-sm btn-outline-secondary" data-resource-edit'
                     . ' data-resource-id="' . (int) $resource['id'] . '" data-resource-name="'
-                    . Security::escape($resource['name']) . '">Bearbeiten</button>'
+                    . Security::escape($resource['name']) . '" data-resource-type="' . Security::escape($code)
+                    . '" data-standard-cabin="' . ((bool) ($resource['is_standard_cabin'] ?? true) ? '1' : '0') . '">Bearbeiten</button>'
                     . '<button type="button" class="btn btn-sm btn-outline-danger" data-resource-delete'
                     . ' data-resource-id="' . (int) $resource['id'] . '" data-resource-name="'
                     . Security::escape($resource['name']) . '">Löschen</button></div></td></tr>';
@@ -988,16 +1004,21 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . ($selectedCategory !== ''
                     ? '<input type="hidden" name="type" value="' . Security::escape($selectedCategory) . '">'
                     : '<div class="mb-3"><label class="form-label">Kategorie</label>'
-                        . '<select class="form-select" name="type">' . $categoryOptions . '</select></div>')
+                        . '<select class="form-select" name="type" data-resource-create-type>' . $categoryOptions . '</select></div>')
                 . '<div class="mb-3"><label class="form-label">Name</label><input class="form-control" '
-                . 'name="name" maxlength="120" required></div><button class="btn btn-success" type="submit">'
+                . 'name="name" maxlength="120" required></div>'
+                . '<div class="form-check mb-3" data-resource-create-standard' . ($selectedCategory === 'cabin' ? '' : ' hidden') . '>'
+                . '<input type="hidden" name="is_standard_cabin" value="0">'
+                . '<input class="form-check-input" type="checkbox" name="is_standard_cabin" value="1" id="resource-create-standard" checked>'
+                . '<label class="form-check-label" for="resource-create-standard">Standardkabine</label></div>'
+                . '<button class="btn btn-success" type="submit">'
                 . 'Anlegen</button></form><p class="small text-secondary mt-3 mb-0">Ressourcen können deaktiviert '
                 . 'oder gelöscht werden. Beim Löschen werden auch die verknüpften Buchungen entfernt.</p></section>';
         }
 
         return $header . '<p id="resource-order-status" class="small text-secondary" role="status" aria-live="polite">'
             . 'Ziehe eine Ressource am Griff, um die Reihenfolge innerhalb ihrer Kategorie zu ändern. '
-            . 'Die Reihenfolge gilt auch im Kalender.</p>' . $resourceSections
+            . 'Für Plätze und Fahrzeuge gilt die Reihenfolge auch im Kalender; Kabinen werden dort alphabetisch sortiert.</p>' . $resourceSections
             . self::resourceEditDialog($csrf, $categoryField) . self::resourceDeleteDialog($csrf, $categoryField);
     }
 
@@ -1010,7 +1031,12 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="dialog-body"><input type="hidden" name="_csrf" value="'
             . Security::escape($csrf) . '">' . $categoryField . '<input type="hidden" name="id">'
             . '<label class="form-label" for="resource-edit-name">Name</label><input class="form-control" '
-            . 'id="resource-edit-name" name="name" maxlength="120" required></div><div class="dialog-footer">'
+            . 'id="resource-edit-name" name="name" maxlength="120" required>'
+            . '<div class="form-check mt-3" data-resource-edit-standard hidden>'
+            . '<input type="hidden" name="is_standard_cabin" value="0">'
+            . '<input class="form-check-input" type="checkbox" name="is_standard_cabin" value="1" id="resource-edit-standard">'
+            . '<label class="form-check-label" for="resource-edit-standard">Standardkabine</label></div>'
+            . '</div><div class="dialog-footer">'
             . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button type="submit" class="btn btn-success">Speichern</button></div></form></dialog>';
     }

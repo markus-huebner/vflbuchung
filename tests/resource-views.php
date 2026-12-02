@@ -47,9 +47,18 @@ checkResourceView(
 );
 checkResourceView(!str_contains($html, 'Ressourcenaktionen') && !str_contains($html, 'resource-category-filter'), 'The old menu and filter must be removed.');
 checkResourceView(str_contains($html, 'id="resource-edit-dialog"') && str_contains($html, 'id="resource-delete-dialog"'), 'Resource dialogs must remain available.');
+$cabinHtml = Views::resources([
+    ['id' => 3, 'type' => 'cabin', 'name' => 'Standard', 'is_active' => 1, 'is_standard_cabin' => 1],
+    ['id' => 4, 'type' => 'cabin', 'name' => 'Optional', 'is_active' => 1, 'is_standard_cabin' => 0],
+], $categories, 'csrf-token', '', '', 'cabin');
+checkResourceView(str_contains($cabinHtml, 'data-resource-type="cabin" data-standard-cabin="1"')
+    && str_contains($cabinHtml, 'data-resource-type="cabin" data-standard-cabin="0"')
+    && str_contains($cabinHtml, 'id="resource-edit-standard"'), 'Cabin editing must expose the standard flag.');
+checkResourceView(str_contains($cabinHtml, 'text-bg-secondary">Standard</span>'), 'Standard cabins must be identifiable.');
 
 $create = Views::resources([], $categories, 'csrf-token', '', 'create');
 checkResourceView(str_contains($create, '<h2 class="h5 mb-0">Ressource anlegen</h2>'), 'The general creation form needs a generic heading.');
+checkResourceView(str_contains($create, 'id="resource-create-standard" checked'), 'New cabins must default to standard.');
 foreach ($categories as $category) {
     checkResourceView(str_contains($create, '<option value="' . $category['code'] . '">' . $category['name'] . '</option>'), 'The creation form must retain every category.');
 }
