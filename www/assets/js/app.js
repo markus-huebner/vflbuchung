@@ -1021,6 +1021,7 @@ function renderResourceChoices() {
       name.name = `pitch_rows[${index}][name]`;
       name.placeholder = trainer ? 'Platz auswählen' : 'Platz auswählen oder eingeben';
       name.setAttribute('aria-label', name.placeholder);
+      name.setAttribute('autocomplete', 'off');
       name.maxLength = 120;
       name.required = true;
       name.readOnly = trainer;
@@ -1085,6 +1086,7 @@ function renderResourceChoices() {
       name.name = `cabin_rows[${index}][name]`;
       name.placeholder = 'Kabine auswählen oder eingeben';
       name.setAttribute('aria-label', 'Kabine auswählen oder eingeben');
+      name.setAttribute('autocomplete', 'off');
       name.maxLength = 120;
       name.required = true;
       name.value = existing?.name || '';
@@ -1100,6 +1102,7 @@ function renderResourceChoices() {
       label.name = `cabin_rows[${index}][label]`;
       label.placeholder = 'Belegung, z. B. Verein, Heim oder Gast';
       label.setAttribute('aria-label', 'Text zur Kabinenbelegung');
+      label.setAttribute('autocomplete', 'off');
       label.maxLength = 500;
       label.value = existing?.label || '';
       const remove = createRemoveButton(row, 'Kabine entfernen');

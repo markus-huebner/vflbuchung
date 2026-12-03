@@ -786,9 +786,12 @@ test('pitch and cabin choices combine suggestions and free text', () => {
   assert.match(choicesSource, /Platz hinzufügen/);
   assert.match(choicesSource, /name\.readOnly = trainer/);
   assert.match(choicesSource, /pitch_rows\[\$\{index\}\]\[name\]/);
+  assert.match(choicesSource, /name\.name = `pitch_rows\[\$\{index\}\]\[name\]`;\s*name\.placeholder = trainer \? 'Platz auswählen' : 'Platz auswählen oder eingeben';\s*name\.setAttribute\('aria-label', name\.placeholder\);\s*name\.setAttribute\('autocomplete', 'off'\)/);
   assert.match(choicesSource, /Kabine hinzufügen/);
   assert.match(choicesSource, /createSuggestionPicker\(name, cabins\.map/);
+  assert.match(choicesSource, /name\.setAttribute\('autocomplete', 'off'\)/);
   assert.match(choicesSource, /createSuggestionPicker\(label, \['Heim', 'Gast', 'Schiedsrichter'\]/);
+  assert.match(choicesSource, /label\.name = `cabin_rows\[\$\{index\}\]\[label\]`;\s*label\.placeholder = 'Belegung, z\. B\. Verein, Heim oder Gast';\s*label\.setAttribute\('aria-label', 'Text zur Kabinenbelegung'\);\s*label\.setAttribute\('autocomplete', 'off'\)/);
   assert.match(choicesSource, /Kabine auswählen oder eingeben/);
   assert.match(choicesSource, /cabin_rows\[\$\{index\}\]\[label\]/);
 });
