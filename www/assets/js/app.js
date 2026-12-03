@@ -1676,8 +1676,7 @@ function initControls() {
   document.querySelectorAll('[data-edit-user]').forEach((button) => {
     button.addEventListener('click', () => {
       const idField = userEditForm?.querySelector('[name="id"]');
-      const firstNameField = userEditForm?.querySelector('[name="first_name"]');
-      const lastNameField = userEditForm?.querySelector('[name="last_name"]');
+      const nameField = userEditForm?.querySelector('[name="name"]');
       const emailField = userEditForm?.querySelector('[name="email"]');
       const usernameField = userEditForm?.querySelector('#user-edit-username');
       const roleField = userEditForm?.querySelector('[name="role"]');
@@ -1687,12 +1686,11 @@ function initControls() {
       const selfRoleHint = userEditForm?.querySelector('#user-edit-self-role-hint');
       const selfStatusHint = userEditForm?.querySelector('#user-edit-self-status-hint');
       const passwordStatusHint = userEditForm?.querySelector('#user-edit-password-status-hint');
-      if (!userEditDialog || !idField || !firstNameField || !lastNameField
+      if (!userEditDialog || !idField || !nameField
         || !emailField || !usernameField || !roleField || !statusField || !lockedRole || !lockedStatus) return;
 
       idField.value = button.dataset.userId;
-      firstNameField.value = button.dataset.userFirstName;
-      lastNameField.value = button.dataset.userLastName;
+      nameField.value = button.dataset.userName;
       emailField.value = button.dataset.userEmail;
       usernameField.value = button.dataset.userUsername;
       roleField.value = button.dataset.userRole;
@@ -1713,7 +1711,7 @@ function initControls() {
       if (passwordStatusHint) passwordStatusHint.hidden = !requiresPassword;
       statusField.value = button.dataset.userStatus;
       userEditDialog.showModal();
-      firstNameField.focus();
+      nameField.focus();
     });
   });
   const resourceOptions = [...document.querySelectorAll('[data-calendar-resource]')];

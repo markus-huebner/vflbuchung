@@ -10,7 +10,7 @@ export function initUserSearch(root = document) {
     const user = row.querySelector('[data-edit-user]').dataset;
     return {
       row,
-      fields: [user.userFirstName, user.userLastName, user.userUsername, user.userEmail].map(normalize),
+      fields: [user.userName, user.userUsername, user.userEmail].map(normalize),
     };
   });
 

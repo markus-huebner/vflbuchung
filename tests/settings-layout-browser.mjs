@@ -9,13 +9,13 @@ import { once } from 'node:events';
 const php = `
 require '/var/www/app/www/vendor/autoload.php';
 $resource = ['id' => 1, 'type' => 'pitch', 'name' => 'Platz A', 'is_active' => 1];
-$user = ['id' => 2, 'first_name' => 'Anna', 'last_name' => 'Beispiel',
+$user = ['id' => 2, 'name' => 'Anna Beispiel',
     'email' => 'sehrlangeemailadresse@example.test', 'username' => 'anna',
     'role' => 'trainer', 'status' => 'active', 'has_password' => 1];
-$user2 = ['id' => 4, 'first_name' => 'Jörg', 'last_name' => 'Müller',
+$user2 = ['id' => 4, 'name' => 'Jörg Müller',
     'email' => null, 'username' => 'joerg', 'role' => 'manager',
     'status' => 'inactive', 'has_password' => 1];
-$registration = ['id' => 3, 'first_name' => 'Ben', 'last_name' => 'Test',
+$registration = ['id' => 3, 'name' => 'Ben Test',
     'email' => 'ben@example.test', 'username' => 'ben', 'requested_role' => 'trainer'];
 $type = ['code' => 'training', 'name' => 'Training', 'color' => 'green-medium',
     'is_active' => 1, 'trainer_requestable' => 1];

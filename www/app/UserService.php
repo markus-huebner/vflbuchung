@@ -18,8 +18,7 @@ final class UserService
     public function invite(
         string $email,
         string $username,
-        string $firstName,
-        string $lastName,
+        string $name,
         string $role
     ): void
     {
@@ -29,8 +28,7 @@ final class UserService
 
         $email = AuthService::normalizeEmail($email);
         $username = AuthService::normalizeUsername($username);
-        $firstName = AuthService::validateFirstName($firstName);
-        $lastName = AuthService::validateLastName($lastName);
+        $name = AuthService::validateName($name);
         $token = Security::randomToken();
 
         $ownsTransaction = !$this->pdo->inTransaction();
@@ -39,19 +37,18 @@ final class UserService
         }
         try {
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, first_name, last_name, role, status, invite_token_hash, invite_expires_at)
-                 VALUES (:email, :username, :first_name, :last_name, :role, 'invited', :token_hash, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY))"
+                "INSERT INTO users (email, username, name, role, status, invite_token_hash, invite_expires_at)
+                 VALUES (:email, :username, :name, :role, 'invited', :token_hash, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY))"
             );
             $statement->execute([
                 'email' => $email,
                 'username' => $username,
-                'first_name' => $firstName,
-                'last_name' => $lastName,
+                'name' => $name,
                 'role' => $role,
                 'token_hash' => Security::tokenHash($token),
             ]);
 
-            $this->sendInvitation($email, $username, $firstName, $token, false);
+            $this->sendInvitation($email, $username, $name, $token, false);
             if ($ownsTransaction) {
                 $this->pdo->commit();
             }
@@ -71,7 +68,7 @@ final class UserService
         }
     }
 
-    private function sendInvitation(string $email, string $username, string $firstName, string $token, bool $updated): void
+    private function sendInvitation(string $email, string $username, string $name, string $token, bool $updated): void
     {
         $url = rtrim($this->config->get('APP_URL'), '/') . '/?page=invite&token=' . rawurlencode($token);
         $heading = $updated ? 'Aktualisierte Einladung' : 'Einladung';
@@ -81,7 +78,7 @@ final class UserService
             $subject,
             Mailer::header($heading, 'invitation')
             . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo '
-            . Security::escape($firstName) . ',</p><p style="color:#514c48;margin:0 0 24px">'
+            . Security::escape($name) . ',</p><p style="color:#514c48;margin:0 0 24px">'
             . 'richte dein Konto über den folgenden Link ein.</p>'
             . '<div style="padding:20px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px;line-height:1.6">'
             . 'Dein Benutzername: <strong>' . Security::escape($username) . '</strong><br>'
@@ -91,17 +88,16 @@ final class UserService
             . 'text-decoration:none;font-weight:bold;border-radius:999px">Konto einrichten</a></div></td></tr>'
             . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
             . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>',
-            "Hallo {$firstName},\n\nrichte dein Konto über diesen Link ein (5 Tage gültig, einmal verwendbar):\n{$url}\n\n"
+            "Hallo {$name},\n\nrichte dein Konto über diesen Link ein (5 Tage gültig, einmal verwendbar):\n{$url}\n\n"
             . "Dein Benutzername lautet: {$username}"
         );
     }
 
-    public function register(string $email, string $username, string $firstName, string $lastName): array
+    public function register(string $email, string $username, string $name): array
     {
         $email = AuthService::normalizeEmail($email);
         $username = AuthService::normalizeUsername($username);
-        $firstName = AuthService::validateFirstName($firstName);
-        $lastName = AuthService::validateLastName($lastName);
+        $name = AuthService::validateName($name);
         $existing = $this->pdo->prepare('SELECT 1 FROM users WHERE email = :email OR username = :username LIMIT 1');
         $existing->execute(['email' => $email, 'username' => $username]);
         if ($existing->fetchColumn() !== false) {
@@ -109,12 +105,11 @@ final class UserService
         }
         try {
             $statement = $this->pdo->prepare(
-                'INSERT INTO registration_requests (email, username, first_name, last_name, requested_role)
-                 VALUES (:email, :username, :first_name, :last_name, \'trainer\')'
+                'INSERT INTO registration_requests (email, username, name, requested_role)
+                 VALUES (:email, :username, :name, \'trainer\')'
             );
             $statement->execute([
-                'email' => $email, 'username' => $username, 'first_name' => $firstName,
-                'last_name' => $lastName,
+                'email' => $email, 'username' => $username, 'name' => $name,
             ]);
         } catch (\PDOException $exception) {
             if ($exception->getCode() === '23000') {
@@ -125,7 +120,7 @@ final class UserService
 
         try {
             $admins = $this->pdo->query(
-                "SELECT id, email, first_name FROM users WHERE role = 'admin' AND status = 'active'"
+                "SELECT id, email, name FROM users WHERE role = 'admin' AND status = 'active'"
             )->fetchAll();
         } catch (\PDOException $exception) {
             error_log('Registration notification lookup failed: ' . $exception->getMessage());
@@ -136,7 +131,6 @@ final class UserService
             error_log('Registration notification failed: no active administrator found.');
             $errors[] = 'Es ist kein aktiver Administrator vorhanden.';
         }
-        $name = AuthService::fullName($firstName, $lastName);
         foreach ($admins as $admin) {
             if ($admin['email'] === null || trim((string) $admin['email']) === '') {
                 error_log('Registration notification failed: an active administrator has no email address.');
@@ -151,7 +145,7 @@ final class UserService
                      VALUES (:user_id, :token_hash, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY))'
                 )->execute(['user_id' => $admin['id'], 'token_hash' => Security::tokenHash($token)]);
                 $url = rtrim($this->config->get('APP_URL'), '/') . '/?page=registration-access&token=' . rawurlencode($token);
-                $adminName = (string) $admin['first_name'];
+                $adminName = (string) $admin['name'];
                 $this->mailer->send(
                     (string) $admin['email'],
                     'Neue Registrierungsanfrage',
@@ -185,7 +179,7 @@ final class UserService
     public function registrations(): array
     {
         return $this->pdo->query(
-            'SELECT id, email, username, first_name, last_name, requested_role, created_at
+            'SELECT id, email, username, name, requested_role, created_at
              FROM registration_requests ORDER BY created_at, id'
         )->fetchAll();
     }
@@ -239,7 +233,7 @@ final class UserService
             if ($request === false) {
                 throw new RuntimeException('Die Registrierung wurde bereits bearbeitet oder nicht gefunden.');
             }
-            $this->invite($request['email'], $request['username'], $request['first_name'], $request['last_name'], $role);
+            $this->invite($request['email'], $request['username'], $request['name'], $role);
             $this->pdo->prepare('DELETE FROM registration_requests WHERE id = :id')->execute(['id' => $id]);
             $this->pdo->commit();
         } catch (\Throwable $exception) {
@@ -261,17 +255,17 @@ final class UserService
                 throw new RuntimeException('Die Registrierung wurde bereits bearbeitet oder nicht gefunden.');
             }
 
-            $firstName = $request['first_name'];
+            $name = $request['name'];
             $this->mailer->send(
                 $request['email'],
                 'Deine Registrierungsanfrage',
                 Mailer::header('Registrierungsanfrage abgelehnt', 'registration')
                 . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo '
-                . Security::escape($firstName) . ',</p><p style="color:#514c48;margin:0">'
+                . Security::escape($name) . ',</p><p style="color:#514c48;margin:0">'
                 . 'deine Registrierungsanfrage wurde leider abgelehnt. Bei Fragen wende dich bitte an einen Verwalter oder Admin.</p></td></tr>'
                 . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
                 . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>',
-                "Hallo {$firstName},\n\ndeine Registrierungsanfrage wurde leider abgelehnt. "
+                "Hallo {$name},\n\ndeine Registrierungsanfrage wurde leider abgelehnt. "
                 . 'Bei Fragen wende dich bitte an einen Verwalter oder Admin.'
             );
             $this->pdo->prepare('DELETE FROM registration_requests WHERE id = :id')->execute(['id' => $id]);
@@ -286,8 +280,7 @@ final class UserService
 
     public function createWithoutEmail(
         string $username,
-        string $firstName,
-        string $lastName,
+        string $name,
         string $role,
         string $password,
         string $passwordConfirmation
@@ -297,8 +290,7 @@ final class UserService
         }
 
         $username = AuthService::normalizeUsername($username);
-        $firstName = AuthService::validateFirstName($firstName);
-        $lastName = AuthService::validateLastName($lastName);
+        $name = AuthService::validateName($name);
         AuthService::validatePassword($password);
         if (!hash_equals($password, $passwordConfirmation)) {
             throw new RuntimeException('Die Passwörter stimmen nicht überein.');
@@ -306,13 +298,12 @@ final class UserService
 
         try {
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, first_name, last_name, password_hash, role, status)
-                 VALUES (NULL, :username, :first_name, :last_name, :password_hash, :role, 'active')"
+                "INSERT INTO users (email, username, name, password_hash, role, status)
+                 VALUES (NULL, :username, :name, :password_hash, :role, 'active')"
             );
             $statement->execute([
                 'username' => $username,
-                'first_name' => $firstName,
-                'last_name' => $lastName,
+                'name' => $name,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
                 'role' => $role,
             ]);
@@ -366,7 +357,7 @@ final class UserService
     {
         $email = AuthService::normalizeEmail($email);
         $statement = $this->pdo->prepare(
-            "SELECT id, first_name FROM users WHERE email = :email AND status = 'active' LIMIT 1"
+            "SELECT id, name FROM users WHERE email = :email AND status = 'active' LIMIT 1"
         );
         $statement->execute(['email' => $email]);
         $user = $statement->fetch();
@@ -386,13 +377,12 @@ final class UserService
         ]);
 
         $url = rtrim($this->config->get('APP_URL'), '/') . '/?page=reset&token=' . rawurlencode($token);
-        $firstName = (string) $user['first_name'];
-        $name = Security::escape($firstName);
+        $name = (string) $user['name'];
         $this->mailer->send(
             $email,
             'Passwort zurücksetzen',
             Mailer::header('Passwort zurücksetzen', 'password')
-            . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo ' . $name . ',</p>'
+            . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo ' . Security::escape($name) . ',</p>'
             . '<p style="color:#514c48;margin:0 0 24px">über den folgenden Link kannst du ein neues Passwort festlegen.</p>'
             . '<div style="padding:20px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px;line-height:1.6">'
             . 'Der Link ist 5 Tage gültig und kann nur einmal verwendet werden. '
@@ -402,7 +392,7 @@ final class UserService
             . 'text-decoration:none;font-weight:bold;border-radius:999px">Passwort zurücksetzen</a></div></td></tr>'
             . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
             . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>',
-            "Hallo {$firstName},\n\nsetze dein Passwort über diesen Link zurück (5 Tage gültig, einmal verwendbar):\n{$url}"
+            "Hallo {$name},\n\nsetze dein Passwort über diesen Link zurück (5 Tage gültig, einmal verwendbar):\n{$url}"
             . "\n\nWenn du das Zurücksetzen nicht angefordert hast, kannst du diese E-Mail ignorieren."
         );
     }
@@ -445,16 +435,15 @@ final class UserService
     public function all(): array
     {
         return $this->pdo->query(
-            'SELECT id, email, username, first_name, last_name, role, status, created_at, password_hash IS NOT NULL AS has_password
-             FROM users ORDER BY first_name, last_name'
+            'SELECT id, email, username, name, role, status, created_at, password_hash IS NOT NULL AS has_password
+             FROM users WHERE is_initial_admin = 0 ORDER BY name, id'
         )->fetchAll();
     }
 
     public function updateDetails(
         int $id,
         string $email,
-        string $firstName,
-        string $lastName,
+        string $name,
         string $role,
         string $status,
         int $actorId
@@ -472,9 +461,8 @@ final class UserService
             throw new RuntimeException('Du kannst deine eigene Administratorrolle nicht ändern.');
         }
 
-        $email = trim($email) === '' ? null : AuthService::normalizeEmail($email);
-        $firstName = AuthService::validateFirstName($firstName);
-        $lastName = AuthService::validateLastName($lastName);
+        $email = AuthService::normalizeOptionalEmail($email);
+        $name = AuthService::validateName($name);
 
         $this->pdo->beginTransaction();
         try {
@@ -515,8 +503,7 @@ final class UserService
 
             $parameters = [
                 'email' => $email,
-                'first_name' => $firstName,
-                'last_name' => $lastName,
+                'name' => $name,
                 'role' => $role,
                 'status' => $status,
                 'id' => $id,
@@ -525,7 +512,7 @@ final class UserService
                 $token = Security::randomToken();
                 $statement = $this->pdo->prepare(
                     'UPDATE users
-                     SET email = :email, first_name = :first_name, last_name = :last_name,
+                     SET email = :email, name = :name,
                          role = :role, status = :status, invite_token_hash = :token_hash,
                          invite_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY)
                      WHERE id = :id'
@@ -533,11 +520,11 @@ final class UserService
                 $parameters['token_hash'] = Security::tokenHash($token);
                 $statement->execute($parameters);
 
-                $this->sendInvitation($email, (string) $user['username'], $firstName, $token, true);
+                $this->sendInvitation($email, (string) $user['username'], $name, $token, true);
             } else {
                 $statement = $this->pdo->prepare(
                     "UPDATE users
-                     SET email = :email, first_name = :first_name, last_name = :last_name,
+                     SET email = :email, name = :name,
                          role = :role, status = :status,
                          invite_token_hash = CASE WHEN :invite_status = 'inactive' THEN NULL ELSE invite_token_hash END,
                          invite_expires_at = CASE WHEN :invite_expiry_status = 'inactive' THEN NULL ELSE invite_expires_at END
@@ -565,22 +552,20 @@ final class UserService
         }
     }
 
-    public function updateOwnProfile(int $userId, string $email, string $firstName, string $lastName): void
+    public function updateOwnProfile(int $userId, string $email, string $name): void
     {
-        $email = trim($email) === '' ? null : AuthService::normalizeEmail($email);
-        $firstName = AuthService::validateFirstName($firstName);
-        $lastName = AuthService::validateLastName($lastName);
+        $email = AuthService::normalizeOptionalEmail($email);
+        $name = AuthService::validateName($name);
 
         try {
             $statement = $this->pdo->prepare(
                 "UPDATE users
-                 SET email = :email, first_name = :first_name, last_name = :last_name
+                 SET email = :email, name = :name
                  WHERE id = :id AND status = 'active'"
             );
             $statement->execute([
                 'email' => $email,
-                'first_name' => $firstName,
-                'last_name' => $lastName,
+                'name' => $name,
                 'id' => $userId,
             ]);
         } catch (\PDOException $exception) {

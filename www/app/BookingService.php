@@ -36,7 +36,6 @@ final class BookingService
 
         $this->pdo->beginTransaction();
         try {
-            $this->lockLegacyTournamentCode($groupData['event_type']);
             if ($resourceMode === 'pitch') {
                 $resourceIds = $this->resolvePitchRows($pitchRows);
             }
@@ -322,7 +321,7 @@ final class BookingService
                     GROUP_CONCAT(DISTINCT r.id ORDER BY r.id SEPARATOR ',') AS resource_ids,
                     GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ') AS resource_names,
                     MIN(rc.code) AS resource_type,
-                    TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS requester_name,
+                    u.name AS requester_name,
                     u.email AS requester_email,
                     GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ') AS cabins
              FROM booking_resource_assignments a
@@ -334,7 +333,7 @@ final class BookingService
              LEFT JOIN booking_cabin_assignments bca ON bca.occurrence_id = o.id
              LEFT JOIN resources c ON c.id = bca.cabin_id
              WHERE {$where}
-             GROUP BY {$requestEntryKey}, g.id, u.id, u.first_name, u.last_name, u.email
+             GROUP BY {$requestEntryKey}, g.id, u.id, u.name, u.email
              ORDER BY MAX(g.created_at) DESC, g.id DESC
              LIMIT {$pageSize} OFFSET {$offset}"
         );
@@ -807,7 +806,7 @@ final class BookingService
                             o.occurrence_no, o.event_type, o.title, o.team_name,
                             g.requested_by, o.starts_at, o.ends_at,
                             u.email AS requester_email,
-                            TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS requester_name
+                            u.name AS requester_name
                      FROM booking_resource_assignments a
                      JOIN booking_occurrences o ON o.id = a.occurrence_id
                      JOIN booking_groups g ON g.id = o.group_id
@@ -1175,7 +1174,6 @@ final class BookingService
         $approved = 0;
         $approvalGroupId = null;
         try {
-            $this->lockLegacyTournamentCode($input['details']['event_type']);
             if ($input['resource_mode'] === 'pitch') {
                 $input['resource_ids'] = $this->resolvePitchRows($input['pitch_rows']);
             }
@@ -1708,18 +1706,6 @@ final class BookingService
         $statement->fetchAll();
     }
 
-    private function lockLegacyTournamentCode(string $code): void
-    {
-        if ($code !== 'custom-turnier') {
-            return;
-        }
-        $statement = $this->pdo->prepare('SELECT code FROM booking_types WHERE code = ? FOR SHARE');
-        $statement->execute([$code]);
-        if ($statement->fetchColumn() === false) {
-            throw new RuntimeException('Die Buchungsart wurde inzwischen geändert. Bitte öffne die Buchung erneut.');
-        }
-    }
-
     private function lockOccurrenceResources(array $occurrenceIds, array $additionalResourceIds = []): void
     {
         if ($occurrenceIds === []) {
@@ -1876,7 +1862,7 @@ final class BookingService
                     o.occurrence_no,
                     o.group_id, o.event_type, o.title, o.team_name, g.requested_by, o.starts_at, o.ends_at,
                     u.email AS requester_email,
-                    TRIM(CONCAT(u.first_name, \' \', u.last_name)) AS requester_name
+                    u.name AS requester_name
              FROM booking_resource_assignments a
              JOIN booking_occurrences o ON o.id = a.occurrence_id
              JOIN booking_groups g ON g.id = o.group_id
@@ -1899,7 +1885,7 @@ final class BookingService
                     o.status, o.rejection_reason, o.created_at, o.updated_at,
                     g.recurrence_rule, g.requested_by,
                     u.email AS requester_email,
-                    TRIM(CONCAT(u.first_name, \' \', u.last_name)) AS requester_name
+                    u.name AS requester_name
              FROM booking_occurrences o
              JOIN booking_groups g ON g.id = o.group_id
              LEFT JOIN users u ON u.id = g.requested_by AND u.status = \'active\'
@@ -2018,8 +2004,7 @@ final class BookingService
             "SELECT o.id, o.event_type, o.title, o.team_name, o.private_notes, o.starts_at, o.ends_at,
                     COALESCE(bt.name, CASE WHEN o.event_type = 'bus' THEN 'Fahrzeugbuchung' ELSE 'Buchung' END) AS type_name,
                     g.recurrence_rule,
-                    TRIM(CONCAT(requester.first_name, ' ', requester.last_name)) AS requester_name,
-                    requester.first_name AS requester_first_name,
+                    requester.name AS requester_name,
                     requester.id AS requester_id,
                     requester.email AS requester_email,
                     requester.status AS requester_status,
@@ -2035,8 +2020,8 @@ final class BookingService
              LEFT JOIN resources r ON r.id = a.resource_id
              WHERE o.id = :id
              GROUP BY o.id, o.event_type, o.title, o.team_name, o.private_notes,
-                      o.starts_at, o.ends_at, bt.name, g.recurrence_rule, requester.id, requester.first_name,
-                      requester.last_name, requester.email, requester.status"
+                      o.starts_at, o.ends_at, bt.name, g.recurrence_rule, requester.id, requester.name,
+                      requester.email, requester.status"
         );
         $statement->execute(['id' => $occurrenceId]);
 
@@ -2128,7 +2113,7 @@ final class BookingService
         }
 
         $recipients = $this->pdo->query(
-            "SELECT DISTINCT id, email, first_name
+            "SELECT DISTINCT id, email, name
              FROM users
              WHERE status = 'active' AND email IS NOT NULL AND email <> ''
                AND role IN ('admin', 'manager')"
@@ -2163,7 +2148,7 @@ final class BookingService
                 $url = $this->bookingAccessUrl((int) $recipient['id'], $targetOccurrenceId);
                 $html = Mailer::header($label['heading'], $icon)
                     . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo '
-                    . Security::escape((string) $recipient['first_name']) . ',</p><p style="color:#514c48;margin:0 0 24px">'
+                    . Security::escape((string) $recipient['name']) . ',</p><p style="color:#514c48;margin:0 0 24px">'
                     . $intro
                     . '</p><div style="padding:20px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px">'
                     . '<div style="font-size:12px;color:#6f6863;text-transform:uppercase;letter-spacing:1px">'
@@ -2180,7 +2165,7 @@ final class BookingService
                     . 'Der Anmeldelink ist 5 Tage gültig und kann innerhalb dieses Zeitraums mehrfach verwendet werden.</p></td></tr>'
                     . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
                     . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>';
-                $text = "Hallo {$recipient['first_name']},\n\n{$intro}\n\n"
+                $text = "Hallo {$recipient['name']},\n\n{$intro}\n\n"
                     . $label['heading'] . "\n{$title}\n{$emailDetails['text']}\n"
                     . 'Angefragt von: ' . ($plainRequester !== '' ? $plainRequester : '—') . "\n\n"
                     . "{$ctaLabel} und melde dich dabei automatisch an (5 Tage gültig und mehrfach verwendbar):\n{$url}";
@@ -2229,7 +2214,7 @@ final class BookingService
 
         $emailDetails = $this->requestEmailDetails($details, ($details['requester_status'] ?? '') === 'active');
         $icon = $state === 'Kabine entfernt' ? 'cabin' : (($details['event_type'] ?? '') === 'bus' ? 'vehicle' : 'pitch');
-        $name = trim((string) ($details['requester_first_name'] ?? ''));
+        $name = trim((string) ($details['requester_name'] ?? ''));
         $greeting = $name === '' ? 'Hallo,' : 'Hallo ' . Security::escape($name) . ',';
         $plainGreeting = $name === '' ? 'Hallo,' : "Hallo {$name},";
         $safeType = Security::escape($emailDetails['type_name']);

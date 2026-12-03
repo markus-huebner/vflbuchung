@@ -5,6 +5,7 @@ require dirname(__DIR__) . '/www/app/Security.php';
 require dirname(__DIR__) . '/www/app/AuthService.php';
 require dirname(__DIR__) . '/www/app/Views.php';
 
+use App\AuthService;
 use App\Views;
 
 function checkRegistrationView(bool $condition, string $message): void
@@ -15,20 +16,20 @@ function checkRegistrationView(bool $condition, string $message): void
 }
 
 $requests = [
-    ['id' => 17, 'first_name' => 'Anna', 'last_name' => '<Test>', 'email' => 'anna@example.test',
+    ['id' => 17, 'name' => 'Anna <Test>', 'email' => 'anna@example.test',
         'username' => 'anna', 'requested_role' => 'manager'],
-    ['id' => 18, 'first_name' => 'Ben', 'last_name' => '', 'email' => 'ben@example.test',
+    ['id' => 18, 'name' => 'Ben', 'email' => 'ben@example.test',
         'username' => 'ben', 'requested_role' => 'trainer'],
 ];
 
 $html = Views::registrations($requests, 'csrf-token', 'manager');
 checkRegistrationView(substr_count($html, '<table ') === 1, 'All registrations must share one table for aligned columns.');
 checkRegistrationView(str_contains($html, '<div class="table-responsive">'), 'The table must remain usable on narrow screens.');
-foreach (['Vorname', 'Nachname', 'E-Mail', 'Benutzername', 'Benutzerrolle', 'Aktionen'] as $label) {
+foreach (['Name', 'E-Mail', 'Benutzername', 'Benutzerrolle', 'Aktionen'] as $label) {
     checkRegistrationView(substr_count($html, '<th scope="col">' . $label . '</th>') === 1, "$label must head a shared column.");
 }
-checkRegistrationView(str_contains($html, '<tr><td data-label="Vorname">Anna</td><td data-label="Nachname">&lt;Test&gt;</td><td data-label="E-Mail">anna@example.test</td><td data-label="Benutzername">anna</td>'), 'First registration must appear in one row with mobile labels.');
-checkRegistrationView(str_contains($html, '<tr><td data-label="Vorname">Ben</td><td data-label="Nachname"></td><td data-label="E-Mail">ben@example.test</td><td data-label="Benutzername">ben</td>'), 'Second registration must appear in one row with mobile labels.');
+checkRegistrationView(str_contains($html, '<tr><td data-label="Name">Anna &lt;Test&gt;</td><td data-label="E-Mail">anna@example.test</td><td data-label="Benutzername">anna</td>'), 'First registration must appear in one row with mobile labels.');
+checkRegistrationView(str_contains($html, '<tr><td data-label="Name">Ben</td><td data-label="E-Mail">ben@example.test</td><td data-label="Benutzername">ben</td>'), 'Second registration must appear in one row with mobile labels.');
 checkRegistrationView(str_contains($html, '&lt;Test&gt;') && !str_contains($html, '<Test>'), 'Registration data must be escaped.');
 checkRegistrationView(!str_contains($html, 'Beantragt:'), 'The requested role must not be displayed.');
 checkRegistrationView(!str_contains($html, '<option value="admin"'), 'Managers must not be able to select the admin role.');
@@ -47,5 +48,32 @@ checkRegistrationView(substr_count($html, 'class="btn btn-outline-danger" type="
 checkRegistrationView(substr_count($html, 'name="_csrf" value="csrf-token"') === 4, 'Both forms must retain CSRF protection.');
 checkRegistrationView(str_contains(Views::registrations($requests, 'csrf-token', 'admin'), '<option value="admin">Admin</option>'), 'Admins must be able to select the admin role.');
 checkRegistrationView(str_contains(Views::registrations([], 'csrf-token', 'admin'), 'Keine offenen Registrierungen.'), 'The empty state must remain available.');
+
+$user = ['id' => 4, 'name' => 'Anna <Test>', 'username' => 'anna', 'email' => 'anna@example.test',
+    'role' => 'trainer', 'status' => 'active', 'has_password' => 1];
+foreach ([
+    Views::register('csrf-token'),
+    Views::setup('csrf-token'),
+    Views::profile($user, 'csrf-token'),
+    Views::users([$user], 'csrf-token', 1),
+    Views::users([], 'csrf-token', 1, '', 'invite'),
+    Views::users([], 'csrf-token', 1, '', 'create'),
+] as $form) {
+    checkRegistrationView(substr_count($form, 'name="name"') === 1
+        && !str_contains($form, 'name="first_name"') && !str_contains($form, 'name="last_name"'),
+        'Each user form must contain exactly one name field.');
+}
+checkRegistrationView(str_contains(Views::users([$user], 'csrf-token', 1), 'data-user-name="Anna &lt;Test&gt;"'),
+    'The edit dialog must receive the escaped full name.');
+checkRegistrationView(AuthService::validateName(str_repeat('x', 241)) === str_repeat('x', 241),
+    'Names must support both legacy name fields at their original maximum length.');
+foreach (['', str_repeat('x', 242)] as $invalidName) {
+    try {
+        AuthService::validateName($invalidName);
+        throw new LogicException('An invalid name was accepted.');
+    } catch (RuntimeException $exception) {
+        checkRegistrationView(str_contains($exception->getMessage(), 'Name'), 'Name validation must report the error.');
+    }
+}
 
 echo "Registration view checks passed.\n";

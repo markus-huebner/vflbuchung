@@ -165,20 +165,20 @@ $bookings = new BookingService($pdo, $mailer, $config);
 $actors = [];
 foreach (['admin', 'manager', 'trainer'] as $role) {
     $pdo->prepare(
-        "INSERT INTO users (username, email, first_name, last_name, password_hash, role, status)
-         VALUES (:username, :email, :first_name, 'Nachname', :password_hash, :role, 'active')"
+        "INSERT INTO users (username, email, name, password_hash, role, status)
+         VALUES (:username, :email, :name, :password_hash, :role, 'active')"
     )->execute([
         'username' => 'email-link-' . $role,
         'email' => $role . '@example.test',
-        'first_name' => ucfirst($role),
+        'name' => ucfirst($role) . ' Nachname',
         'password_hash' => password_hash('OriginalPassword123!', PASSWORD_DEFAULT),
         'role' => $role,
     ]);
     $actors[$role] = ['id' => (int) $pdo->lastInsertId(), 'role' => $role];
 }
 
-$pdo->exec("INSERT INTO users (username, email, first_name, last_name, role, status)
-    VALUES ('delete-second-admin', 'delete-second@example.test', 'Zweiter', 'Admin', 'admin', 'active')");
+$pdo->exec("INSERT INTO users (username, email, name, role, status)
+    VALUES ('delete-second-admin', 'delete-second@example.test', 'Zweiter Admin', 'admin', 'active')");
 $secondAdminId = (int) $pdo->lastInsertId();
 $userRoute = static function (string $method, string $target, int $userId, array $data = []): array {
     return json_decode(runChild('--registration-route', ['REGISTRATION_ROUTE' => json_encode([
@@ -197,8 +197,8 @@ expect($userXPath->query('//button[@data-edit-user and @data-user-id="' . $actor
     && $userXPath->query('//button[@data-edit-user and @data-user-id="' . $secondAdminId . '" and @data-user-self="false"]')->length === 1,
     'User editing must distinguish the signed-in account from other accounts.');
 $selfRoleUpdate = $userRoute('POST', 'user-update', $actors['admin']['id'], [
-    'id' => $actors['admin']['id'], 'email' => 'admin@example.test', 'first_name' => 'Changed',
-    'last_name' => 'Nachname', 'role' => 'manager', 'status' => 'active',
+    'id' => $actors['admin']['id'], 'email' => 'admin@example.test', 'name' => 'Changed Nachname',
+    'role' => 'manager', 'status' => 'active',
 ]);
 $selfRoleAction = $userRoute('POST', 'user-role', $actors['admin']['id'], ['id' => $actors['admin']['id'], 'role' => 'trainer']);
 foreach ([$selfRoleUpdate, $selfRoleAction] as $attempt) {
@@ -209,8 +209,8 @@ foreach ([$selfRoleUpdate, $selfRoleAction] as $attempt) {
 expect($pdo->query("SELECT role FROM users WHERE username = 'email-link-admin'")->fetchColumn() === 'admin',
     'Rejected self-demotion must leave the administrator role unchanged.');
 $selfUpdate = $userRoute('POST', 'user-update', $actors['admin']['id'], [
-    'id' => $actors['admin']['id'], 'email' => 'admin@example.test', 'first_name' => 'Changed',
-    'last_name' => 'Nachname', 'role' => 'admin', 'status' => 'inactive',
+    'id' => $actors['admin']['id'], 'email' => 'admin@example.test', 'name' => 'Changed Nachname',
+    'role' => 'admin', 'status' => 'inactive',
 ]);
 $selfDeactivate = $userRoute('POST', 'user-deactivate', $actors['admin']['id'], ['id' => $actors['admin']['id']]);
 foreach ([$selfUpdate, $selfDeactivate] as $attempt) {
@@ -218,12 +218,12 @@ foreach ([$selfUpdate, $selfDeactivate] as $attempt) {
         && str_contains($attempt['flash']['message'], 'eigenes Benutzerkonto nicht deaktivieren'),
         'Each self-deactivation route must reject the signed-in user.');
 }
-$adminState = $pdo->query("SELECT status, first_name FROM users WHERE username = 'email-link-admin'")->fetch();
-expect($adminState['status'] === 'active' && $adminState['first_name'] === 'Admin',
+$adminState = $pdo->query("SELECT status, name FROM users WHERE username = 'email-link-admin'")->fetch();
+expect($adminState['status'] === 'active' && $adminState['name'] === 'Admin Nachname',
     'Rejected self-deactivation must not change any account details.');
 $ownEdit = $userRoute('POST', 'user-update', $actors['admin']['id'], [
-    'id' => $actors['admin']['id'], 'email' => 'admin@example.test', 'first_name' => 'Admin',
-    'last_name' => 'Nachname', 'role' => 'admin', 'status' => 'active',
+    'id' => $actors['admin']['id'], 'email' => 'admin@example.test', 'name' => 'Admin Nachname',
+    'role' => 'admin', 'status' => 'active',
 ]);
 expect(($ownEdit['flash']['type'] ?? '') === 'success', 'Other edits to the signed-in account must remain possible.');
 $otherRoleUpdate = $userRoute('POST', 'user-role', $actors['admin']['id'], ['id' => $actors['trainer']['id'], 'role' => 'manager']);
@@ -236,20 +236,20 @@ expect(($otherDeactivate['flash']['type'] ?? '') === 'success'
     && $pdo->query("SELECT status FROM users WHERE username = 'email-link-trainer'")->fetchColumn() === 'inactive',
     'An administrator must still be able to deactivate another account.');
 $otherReactivate = $userRoute('POST', 'user-update', $actors['admin']['id'], [
-    'id' => $actors['trainer']['id'], 'email' => 'trainer@example.test', 'first_name' => 'Trainer',
-    'last_name' => 'Nachname', 'role' => 'trainer', 'status' => 'active',
+    'id' => $actors['trainer']['id'], 'email' => 'trainer@example.test', 'name' => 'Trainer Nachname',
+    'role' => 'trainer', 'status' => 'active',
 ]);
 expect(($otherReactivate['flash']['type'] ?? '') === 'success', 'Other accounts must still be reactivatable.');
 $otherUpdateDeactivate = $userRoute('POST', 'user-update', $actors['admin']['id'], [
-    'id' => $actors['trainer']['id'], 'email' => 'trainer@example.test', 'first_name' => 'Trainer',
-    'last_name' => 'Nachname', 'role' => 'trainer', 'status' => 'inactive',
+    'id' => $actors['trainer']['id'], 'email' => 'trainer@example.test', 'name' => 'Trainer Nachname',
+    'role' => 'trainer', 'status' => 'inactive',
 ]);
 expect(($otherUpdateDeactivate['flash']['type'] ?? '') === 'success'
     && $pdo->query("SELECT status FROM users WHERE username = 'email-link-trainer'")->fetchColumn() === 'inactive',
     'Deactivation through user editing must remain available for other users.');
 $userRoute('POST', 'user-update', $actors['admin']['id'], [
-    'id' => $actors['trainer']['id'], 'email' => 'trainer@example.test', 'first_name' => 'Trainer',
-    'last_name' => 'Nachname', 'role' => 'trainer', 'status' => 'active',
+    'id' => $actors['trainer']['id'], 'email' => 'trainer@example.test', 'name' => 'Trainer Nachname',
+    'role' => 'trainer', 'status' => 'active',
 ]);
 $selfDelete = $userRoute('POST', 'user-delete', $actors['admin']['id'], ['id' => $actors['admin']['id']]);
 expect(($selfDelete['flash']['type'] ?? '') === 'danger'
@@ -274,7 +274,7 @@ try {
 foreach ([
     static fn() => $users->deactivate($actors['admin']['id'], $secondAdminId),
     static fn() => $users->changeRole($actors['admin']['id'], 'trainer', $secondAdminId),
-    static fn() => $users->updateDetails($actors['admin']['id'], 'admin@example.test', 'Admin', 'Nachname', 'manager', 'active', $secondAdminId),
+    static fn() => $users->updateDetails($actors['admin']['id'], 'admin@example.test', 'Admin Nachname', 'manager', 'active', $secondAdminId),
 ] as $attempt) {
     try {
         $attempt();
@@ -461,8 +461,8 @@ foreach ($messages as $message) {
     $assertExpiry('booking_access_tokens', 'expires_at', $approverTokens[$role]);
     expect(str_contains($decoded, '5 Tage gültig'), 'Booking links must state their five-day lifetime.');
     $name = ucfirst($role);
-    expect(str_contains($decoded, "Hallo {$name},") && !str_contains($decoded, "Hallo {$name} Nachname,")
-        && str_contains($decoded, "Hallo {$name},\n\neine neue Buchungsanfrage wartet auf Bearbeitung.")
+    expect(str_contains($decoded, "Hallo {$name} Nachname,")
+        && str_contains($decoded, "Hallo {$name} Nachname,\n\neine neue Buchungsanfrage wartet auf Bearbeitung.")
         && str_contains($decoded, '</p><p style="color:#514c48;margin:0 0 24px">eine neue Buchungsanfrage')
         && str_contains($decoded, 'aria-label="Platzbelegung"') && str_contains($decoded, 'Interne &lt;Notiz&gt;')
         && str_contains($decoded, 'Interne <Notiz>') && str_contains($decoded, "Datum: 10.01.2038\nUhrzeit: 10:00 – 11:30 Uhr")
@@ -479,8 +479,7 @@ expect(count($messages) === 1, 'Approval must notify the requester.');
 $trainerToken = $assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['admin']['id']);
 expect(str_contains(quoted_printable_decode($messages[0]), 'Interne &lt;Notiz&gt;'), 'Authenticated requesters must receive internal notes.');
 $approvalMail = str_replace("\r\n", "\n", quoted_printable_decode($messages[0]));
-expect(str_contains($approvalMail, "Hallo Trainer,\n\ndeine Buchungsanfrage wurde freigegeben.")
-    && !str_contains($approvalMail, 'Hallo Trainer Nachname,')
+expect(str_contains($approvalMail, "Hallo Trainer Nachname,\n\ndeine Buchungsanfrage wurde freigegeben.")
     && str_contains($approvalMail, "Datum: 10.01.2038\nUhrzeit: 10:00 – 11:30 Uhr"),
     'Requester notifications must use the first name, lowercase introduction and separate date and time.');
 $messages = $capture(static fn(): array => $bookings->cancel($assignmentId, $actors['manager']));
@@ -562,12 +561,12 @@ $assertInvitationLayout = static function (string $message, string $heading): vo
         && str_contains($decoded, 'email-link-invitee') && str_contains($decoded, '5 Tage'),
         'Invitations must include the styled layout, escaped recipient, username and link expiry in both formats.');
 };
-$messages = $capture(static fn() => $users->invite('invitee@example.test', 'email-link-invitee', '<Invitee>', '', 'trainer'));
+$messages = $capture(static fn() => $users->invite('invitee@example.test', 'email-link-invitee', '<Invitee>', 'trainer'));
 $assertInvitationLayout($messages[0], 'Einladung');
 $inviteToken = $link($messages[0], 'invite');
 $assertExpiry('users', 'invite_expires_at', $inviteToken);
 $invitee = (int) $pdo->query("SELECT id FROM users WHERE username = 'email-link-invitee'")->fetchColumn();
-$messages = $capture(static fn() => $users->updateDetails($invitee, 'updated-invitee@example.test', '<Invitee>', '', 'trainer', 'invited', $actors['admin']['id']));
+$messages = $capture(static fn() => $users->updateDetails($invitee, 'updated-invitee@example.test', '<Invitee>', 'trainer', 'invited', $actors['admin']['id']));
 $assertInvitationLayout($messages[0], 'Aktualisierte Einladung');
 $oldInvitation = $route('invite', $inviteToken, $actors['admin']['id']);
 expect($oldInvitation['user_id'] === $actors['admin']['id'] && $oldInvitation['error'], 'An invitation replaced by an email change must not switch accounts.');
@@ -591,9 +590,8 @@ $messages = $capture(static fn() => $users->requestPasswordReset('trainer@exampl
 expect(str_contains(quoted_printable_decode($messages[0]), 'aria-label="Passwort"'), 'Password reset emails must show a password icon.');
 $resetMail = str_replace("\r\n", "\n", quoted_printable_decode($messages[0]));
 expect(str_contains($resetMail, 'background:#141210') && str_contains($resetMail, 'background:#e1141b')
-    && str_contains($resetMail, "Hallo Trainer,\n\nsetze dein Passwort")
-    && str_contains($resetMail, 'Hallo Trainer,</p><p style="color:#514c48;margin:0 0 24px">über')
-    && !str_contains($resetMail, 'Hallo Trainer Nachname,')
+    && str_contains($resetMail, "Hallo Trainer Nachname,\n\nsetze dein Passwort")
+    && str_contains($resetMail, 'Hallo Trainer Nachname,</p><p style="color:#514c48;margin:0 0 24px">über')
     && str_contains($resetMail, '5 Tage gültig') && str_contains($resetMail, 'einmal verwendbar'),
     'Password reset emails must use the booking layout and describe the link lifetime in both alternatives.');
 $resetToken = $link($messages[0], 'reset');
@@ -634,20 +632,19 @@ $unknown = $route('booking-access', Security::randomToken(), $actors['admin']['i
 expect($unknown['user_id'] === $actors['admin']['id'] && $unknown['error'], 'An unknown email token must not switch accounts.');
 
 $pdo->prepare("UPDATE users SET status = 'active' WHERE id = :id")->execute(['id' => $actors['trainer']['id']]);
-$pdo->exec("INSERT INTO users (username, email, first_name, role, status)
+$pdo->exec("INSERT INTO users (username, email, name, role, status)
     VALUES ('notify-second-admin', 'notify-second@example.test', 'Second', 'admin', 'active'),
            ('notify-inactive-admin', 'notify-inactive@example.test', 'Inactive', 'admin', 'inactive')");
-$messages = $capture(static fn() => $users->register('new-manager@example.test', 'new-manager', '<New>', 'Manager & Team'));
+$messages = $capture(static fn() => $users->register('new-manager@example.test', 'new-manager', '<New> Manager & Team'));
 expect(count($messages) === 2, 'Each active admin with email must receive a registration notification.');
 expect(count(array_filter($messages, static fn(string $message): bool => str_contains($message, 'To: admin@example.test'))) === 1, 'The first administrator must be notified.');
 expect(count(array_filter($messages, static fn(string $message): bool => str_contains($message, 'To: notify-second@example.test'))) === 1, 'The second administrator must be notified.');
 foreach ($messages as $message) {
     $decoded = str_replace("\r\n", "\n", quoted_printable_decode($message));
-    $adminFirstName = str_contains($message, 'To: admin@example.test') ? 'Admin' : 'Second';
-    expect(str_contains($decoded, "Hallo {$adminFirstName},\n\neine neue Registrierungsanfrage")
-        && str_contains($decoded, "Hallo {$adminFirstName},</p><p style=\"color:#514c48;margin:0 0 24px\">eine neue Registrierungsanfrage")
-        && !str_contains($decoded, "Hallo {$adminFirstName} Nachname,"),
-        'Registration notifications must address administrators by first name and continue lowercase.');
+    $adminName = str_contains($message, 'To: admin@example.test') ? 'Admin Nachname' : 'Second';
+    expect(str_contains($decoded, "Hallo {$adminName},\n\neine neue Registrierungsanfrage")
+        && str_contains($decoded, "Hallo {$adminName},</p><p style=\"color:#514c48;margin:0 0 24px\">eine neue Registrierungsanfrage"),
+        'Registration notifications must address administrators by name and continue lowercase.');
     expect(str_contains($decoded, '&lt;New&gt; Manager &amp; Team') && str_contains($decoded, 'new-manager@example.test')
         && str_contains($decoded, 'new-manager') && str_contains($decoded, '?page=registration-access')
         && str_contains($decoded, '5 Tage gültig'),
@@ -681,18 +678,16 @@ $registrationRoute = static function (string $method, string $target, ?int $user
         'session_id' => $sessionId, 'keep_session' => $keepSession, 'disable_mail' => $disableMail,
     ], JSON_THROW_ON_ERROR)]), true, 512, JSON_THROW_ON_ERROR);
 };
-$users->register('taken-suffix@example.test', 'new-manager1', 'Taken', '');
+$users->register('taken-suffix@example.test', 'new-manager1', 'Taken');
 $collision = $registrationRoute('POST', 'register', null, [
-    'email' => 'retry@example.test', 'username' => 'New-Manager', 'first_name' => '<Neuer>',
-    'last_name' => 'Name & Co', 'role' => 'manager',
+    'email' => 'retry@example.test', 'username' => 'New-Manager', 'name' => '<Neuer> Name & Co', 'role' => 'manager',
 ], null, true);
 expect(($collision['flash']['type'] ?? '') === 'danger', 'A duplicate username must report an error.');
 $retry = $registrationRoute('GET', 'register', null, [], $collision['session_id'], true);
 $document = new DOMDocument();
 @$document->loadHTML($retry['html']);
 $xpath = new DOMXPath($document);
-expect($xpath->evaluate('string(//*[@id="register-first-name"]/@value)') === '<Neuer>', 'The first name must survive and be escaped.');
-expect($xpath->evaluate('string(//*[@id="register-last-name"]/@value)') === 'Name & Co', 'The last name must survive.');
+expect($xpath->evaluate('string(//*[@id="register-name"]/@value)') === '<Neuer> Name & Co', 'The name must survive and be escaped.');
 expect($xpath->evaluate('string(//*[@id="register-email"]/@value)') === 'retry@example.test', 'The email must survive.');
 expect($xpath->evaluate('string(//*[@id="register-username"]/@value)') === 'New-Manager', 'The username must survive.');
 expect($xpath->query('//*[@name="role"]')->length === 0, 'Registration must not offer a role selection.');
@@ -702,8 +697,7 @@ foreach ($xpath->query('//*[@data-username-suggestion]') as $button) {
 }
 expect($suggested === ['new-manager2', 'new-manager3', 'new-manager4'], 'Suggestions must skip pending usernames and match normalized names.');
 $resubmit = $registrationRoute('POST', 'register', null, [
-    'email' => 'retry@example.test', 'username' => $suggested[0], 'first_name' => '<Neuer>',
-    'last_name' => 'Name & Co', 'role' => 'manager',
+    'email' => 'retry@example.test', 'username' => $suggested[0], 'name' => '<Neuer> Name & Co', 'role' => 'manager',
 ], $collision['session_id']);
 expect(($resubmit['flash']['type'] ?? '') === 'info', 'A suggested username must allow registration.');
 foreach ($users->registrations() as $request) {
@@ -712,15 +706,14 @@ foreach ($users->registrations() as $request) {
     }
 }
 $emailCollision = $registrationRoute('POST', 'register', null, [
-    'email' => 'admin@example.test', 'username' => 'unique-retry', 'first_name' => 'Email',
-    'last_name' => 'Taken', 'role' => 'trainer',
+    'email' => 'admin@example.test', 'username' => 'unique-retry', 'name' => 'Email Taken', 'role' => 'trainer',
 ], null, true);
 $emailRetry = $registrationRoute('GET', 'register', null, [], $emailCollision['session_id']);
 expect(str_contains($emailRetry['html'], 'value="admin@example.test"') && str_contains($emailRetry['html'], 'value="unique-retry"'), 'Email collisions must retain the entered fields.');
 expect(!str_contains($emailRetry['html'], 'data-username-suggestion'), 'Available usernames must not produce unnecessary suggestions.');
 expect($users->registrationUsernameSuggestions('email-link-admin') === ['email-link-admin1', 'email-link-admin2', 'email-link-admin3'], 'Suggestions must account for existing user accounts.');
 $longName = str_repeat('a', 80);
-$users->register('long-name@example.test', $longName, 'Long', '');
+$users->register('long-name@example.test', $longName, 'Long');
 foreach ($users->registrationUsernameSuggestions($longName) as $suggestion) {
     expect(strlen($suggestion) === 80 && AuthService::normalizeUsername($suggestion) === $suggestion, 'Suggestions must obey the username length limit.');
 }
@@ -751,7 +744,7 @@ foreach ([['trainer', 'trainer'], ['manager', 'admin']] as [$actorRole, $request
     }
 }
 try {
-    $users->register('another@example.test', 'new-manager', 'Duplicate', '');
+    $users->register('another@example.test', 'new-manager', 'Duplicate');
     throw new LogicException('A duplicate registration was accepted.');
 } catch (RuntimeException $exception) {
     expect(str_contains($exception->getMessage(), 'bereits'), 'The duplicate registration error was missing.');
@@ -778,19 +771,19 @@ try {
 } catch (RuntimeException $exception) {
     expect(str_contains($exception->getMessage(), 'bereits bearbeitet'), 'Repeated approvals must fail.');
 }
-$users->register('new-trainer@example.test', 'new-trainer', 'New', 'Trainer');
+$users->register('new-trainer@example.test', 'new-trainer', 'New Trainer');
 $trainerRegistration = (int) $users->registrations()[0]['id'];
 $messages = $capture(static fn() => $users->approveRegistration($trainerRegistration, 'trainer', $actors['manager']));
 $newTrainer = (int) $pdo->query("SELECT id FROM users WHERE username = 'new-trainer' AND role = 'trainer' AND status = 'invited'")->fetchColumn();
 expect($newTrainer > 0, 'Approvers must be able to select the trainer role.');
 $assertLogin($route('invite', $link($messages[0], 'invite'), null, 'invite-accept'), $newTrainer, 'trainer');
-$users->register('new-admin@example.test', 'new-admin', 'New', 'Admin');
+$users->register('new-admin@example.test', 'new-admin', 'New Admin');
 $adminRegistration = (int) $users->registrations()[0]['id'];
 $messages = $capture(static fn() => $users->approveRegistration($adminRegistration, 'admin', $actors['admin']));
 $newAdmin = (int) $pdo->query("SELECT id FROM users WHERE username = 'new-admin' AND role = 'admin' AND status = 'invited'")->fetchColumn();
 expect($newAdmin > 0, 'Admins must be able to approve an administrator.');
 $assertLogin($route('invite', $link($messages[0], 'invite'), null, 'invite-accept'), $newAdmin, 'admin');
-$users->register('rejected@example.test', 'rejected-user', '<Rejected>', '');
+$users->register('rejected@example.test', 'rejected-user', '<Rejected>');
 $rejectedId = (int) $users->registrations()[0]['id'];
 $unauthorizedRejection = $registrationRoute('POST', 'registration-reject', $actors['trainer']['id'], ['id' => $rejectedId]);
 expect(($unauthorizedRejection['flash']['type'] ?? '') === 'danger' && count($users->registrations()) === 1,
@@ -817,20 +810,20 @@ expect(($duplicateRejection['flash']['type'] ?? '') === 'danger', 'An already re
 $guestPage = $registrationRoute('GET', 'register', null);
 expect(!str_contains($guestPage['html'], 'name="role"') && str_contains($guestPage['html'], '>Registrieren</button>'), 'Guests must be able to register without selecting a role.');
 $guestPost = $registrationRoute('POST', 'register', null, [
-    'email' => 'route@example.test', 'username' => 'route-register', 'first_name' => 'Route', 'role' => 'admin',
+    'email' => 'route@example.test', 'username' => 'route-register', 'name' => 'Route', 'role' => 'admin',
 ]);
 expect(($guestPost['flash']['type'] ?? '') === 'info' && count($users->registrations()) === 1, 'Guest registration must create a pending request and give feedback.');
 expect($users->registrations()[0]['requested_role'] === 'trainer', 'A submitted role must not change the default registration role.');
 $users->rejectRegistration((int) $users->registrations()[0]['id']);
 $failedMail = $registrationRoute('POST', 'register', null, [
-    'email' => 'mail-failure@example.test', 'username' => 'mail-failure', 'first_name' => 'Mail',
+    'email' => 'mail-failure@example.test', 'username' => 'mail-failure', 'name' => 'Mail',
 ], null, false, true);
 expect(($failedMail['flash']['type'] ?? '') === 'warning'
     && str_contains($failedMail['flash']['message'], 'Nicht alle Administratoren'), 'Mail delivery failures must be reported to the applicant.');
 expect(count($users->registrations()) === 1 && $users->registrations()[0]['username'] === 'mail-failure', 'Mail failure must not discard the registration.');
 $users->rejectRegistration((int) $users->registrations()[0]['id']);
 $signedInPost = $registrationRoute('POST', 'register', $actors['manager']['id'], [
-    'email' => 'signed@example.test', 'username' => 'signed-register', 'first_name' => 'Signed', 'role' => 'trainer',
+    'email' => 'signed@example.test', 'username' => 'signed-register', 'name' => 'Signed', 'role' => 'trainer',
 ]);
 expect(($signedInPost['flash']['type'] ?? '') === 'danger' && count($users->registrations()) === 0, 'Signed-in users must not submit public registrations.');
 echo "Recipient-bound email link tests passed.\n";

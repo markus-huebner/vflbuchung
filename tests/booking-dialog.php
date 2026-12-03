@@ -463,7 +463,7 @@ check(
 );
 foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
     $user = $role === null ? null : [
-        'role' => $role, 'first_name' => 'Test', 'last_name' => 'User',
+        'role' => $role, 'name' => 'Test User',
     ];
     $accountDocument = new DOMDocument();
     $accountDocument->loadHTML(
@@ -512,8 +512,7 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
 $profileDocument = new DOMDocument();
 $profileDocument->loadHTML(
     '<?xml encoding="UTF-8">' . Views::profile([
-        'first_name' => 'Test',
-        'last_name' => 'User',
+        'name' => 'Test User',
         'username' => 'test.user',
         'email' => null,
     ], 'test-csrf'),
@@ -530,19 +529,18 @@ foreach ($profileXPath->query('//form[@action="/?action=profile-update"]/div/inp
     $profileFieldIds[] = $input->getAttribute('id');
 }
 check(
-    $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="first_name"]')->length === 1
-        && $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="last_name"]')->length === 1
+    $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="name"]')->length === 1
         && $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="username"]')->length === 0
         && $profileXPath->query('//form[@action="/?action=profile-update"]//input[@readonly and @tabindex="-1" and @value="test.user"]')->length === 1
-        && $profileFieldIds === ['profile-username', 'profile-first-name', 'profile-last-name', 'profile-email'],
+        && $profileFieldIds === ['profile-username', 'profile-name', 'profile-email'],
     'The profile must put the read-only, keyboard-skipped username first, followed by editable fields.'
 );
 $setupHtml = Views::setup('test-csrf');
 check(
-    str_contains($setupHtml, 'name="first_name"')
-        && str_contains($setupHtml, 'name="last_name"')
-        && !str_contains($setupHtml, 'name="display_name"'),
-    'The initial admin setup must collect first and last names separately.'
+    str_contains($setupHtml, 'name="name"')
+        && !str_contains($setupHtml, 'name="first_name"')
+        && !str_contains($setupHtml, 'name="last_name"'),
+    'The initial admin setup must collect a single name.'
 );
 $bookingTypesHtml = Views::bookingTypes(BookingTypeService::defaults(), 'test-csrf');
 $bookingTypesDocument = new DOMDocument();
@@ -676,11 +674,11 @@ check(
 $inviteHtml = Views::users([], 'test-csrf', 1, '', 'invite');
 $createHtml = Views::users([], 'test-csrf', 1, '', 'create');
 check(
-    str_contains($inviteHtml, 'name="first_name"')
-        && str_contains($inviteHtml, 'name="last_name"')
-        && str_contains($createHtml, 'name="first_name"')
-        && str_contains($createHtml, 'name="last_name"'),
-    'Admin user forms must collect first and last names separately.'
+    str_contains($inviteHtml, 'name="name"')
+        && str_contains($createHtml, 'name="name"')
+        && !str_contains($inviteHtml, 'name="last_name"')
+        && !str_contains($createHtml, 'name="last_name"'),
+    'Admin user forms must collect a single name.'
 );
 $validateDetails = new ReflectionMethod(BookingService::class, 'validateEventDetails');
 foreach (['training', 'match', 'external', 'bus'] as $eventType) {

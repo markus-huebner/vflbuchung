@@ -21,7 +21,7 @@ final class AuthService
         }
 
         $statement = $this->pdo->prepare(
-            "SELECT id, email, username, first_name, last_name, role
+            "SELECT id, email, username, name, role
              FROM users
              WHERE id = :id AND status = 'active'"
         );
@@ -207,14 +207,13 @@ final class AuthService
     public function createInitialAdmin(
         string $email,
         string $username,
-        string $firstName,
-        string $lastName,
+        string $name,
         string $password
     ): void {
         $this->validatePassword($password);
+        $email = self::normalizeOptionalEmail($email);
         $username = self::normalizeUsername($username);
-        $firstName = self::validateFirstName($firstName);
-        $lastName = self::validateLastName($lastName);
+        $name = self::validateName($name);
         $this->pdo->beginTransaction();
         try {
             $setting = $this->pdo->query(
@@ -229,14 +228,13 @@ final class AuthService
             }
 
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, first_name, last_name, password_hash, role, status)
-                 VALUES (:email, :username, :first_name, :last_name, :password_hash, 'admin', 'active')"
+                "INSERT INTO users (email, username, name, password_hash, role, status, is_initial_admin)
+                 VALUES (:email, :username, :name, :password_hash, 'admin', 'active', 1)"
             );
             $statement->execute([
-                'email' => self::normalizeEmail($email),
+                'email' => $email,
                 'username' => $username,
-                'first_name' => $firstName,
-                'last_name' => $lastName,
+                'name' => $name,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             ]);
             $this->pdo->prepare(
@@ -259,10 +257,12 @@ final class AuthService
         }
     }
 
-    public function loginAfterSetup(string $email): void
+    public function loginAfterSetup(string $username): void
     {
-        $statement = $this->pdo->prepare('SELECT id FROM users WHERE email = :email');
-        $statement->execute(['email' => $this->normalizeEmail($email)]);
+        $statement = $this->pdo->prepare(
+            "SELECT id FROM users WHERE username = :username AND role = 'admin' AND status = 'active'"
+        );
+        $statement->execute(['username' => self::normalizeUsername($username)]);
         $id = $statement->fetchColumn();
         if ($id === false) {
             throw new RuntimeException('Das Administratorkonto konnte nicht geladen werden.');
@@ -284,29 +284,19 @@ final class AuthService
         return $normalized;
     }
 
-    public static function validateFirstName(string $firstName): string
+    public static function normalizeOptionalEmail(string $email): ?string
     {
-        $firstName = trim($firstName);
-        if ($firstName === '' || mb_strlen($firstName) > 120) {
-            throw new RuntimeException('Der Vorname muss zwischen 1 und 120 Zeichen lang sein.');
-        }
-
-        return $firstName;
+        return trim($email) === '' ? null : self::normalizeEmail($email);
     }
 
-    public static function validateLastName(string $lastName): string
+    public static function validateName(string $name): string
     {
-        $lastName = trim($lastName);
-        if (mb_strlen($lastName) > 120) {
-            throw new RuntimeException('Der Nachname darf höchstens 120 Zeichen lang sein.');
+        $name = trim($name);
+        if ($name === '' || mb_strlen($name) > 241) {
+            throw new RuntimeException('Der Name muss zwischen 1 und 241 Zeichen lang sein.');
         }
 
-        return $lastName;
-    }
-
-    public static function fullName(string $firstName, string $lastName): string
-    {
-        return trim($firstName . ' ' . $lastName);
+        return $name;
     }
 
     public static function normalizeUsername(string $username): string

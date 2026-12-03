@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use App\AuthService;
 use App\BookingTypeService;
 use App\Application;
 use App\Config;
@@ -8,6 +9,8 @@ use App\Database;
 use App\DatabaseSetup;
 use App\Security;
 use App\SetupWizard;
+use App\UserService;
+use App\Mailer;
 
 require dirname(__DIR__) . '/www/vendor/autoload.php';
 
@@ -39,19 +42,20 @@ if ($scenario !== '') {
         (new SetupWizard($config, null, true))->run();
         throw new RuntimeException('The first database step did not redirect to mail configuration.');
     }
-    if ($scenario !== '--create-admin') {
+    if (!in_array($scenario, ['--create-admin', '--create-admin-without-email'], true)) {
         throw new RuntimeException('Unknown isolated setup test scenario.');
     }
     $_POST += [
-        'email' => 'setup-admin@example.test',
         'username' => 'setup-admin',
-        'first_name' => 'Setup',
-        'last_name' => 'Admin',
+        'name' => 'Setup Admin',
         'password' => 'SetupTestPassword123!',
         'password_confirmation' => 'SetupTestPassword123!',
         'schema_action' => 'keep',
         'seed_example_bookings' => '1',
     ];
+    if ($scenario === '--create-admin') {
+        $_POST['email'] = ' Setup-Admin@Example.Test ';
+    }
     register_shutdown_function(static function () use ($pdo): void {
         echo json_encode([
             'admin_count' => (int) $pdo->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn(),
@@ -94,8 +98,7 @@ $_POST = [
     '_csrf' => Security::csrfToken(),
     'email' => 'setup-admin@example.test',
     'username' => 'setup-admin',
-    'first_name' => 'Setup',
-    'last_name' => 'Admin',
+    'name' => 'Setup Admin',
     'password' => 'SetupTestPassword123!',
     'schema_action' => 'keep',
 ];
@@ -115,6 +118,20 @@ foreach ([null, 'DifferentPassword123!', 'setuptestpassword123!', 'SetupTestPass
         throw new RuntimeException('Mismatched passwords must be rejected before creating application tables.');
     }
 }
+$_POST['password_confirmation'] = 'SetupTestPassword123!';
+$_POST['email'] = 'invalid-email';
+try {
+    $setupAction->invoke($application, 'setup');
+    throw new LogicException('An invalid optional administrator email was accepted.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'gültige E-Mail-Adresse')) {
+        throw $exception;
+    }
+}
+if ($setup->status()['existing_table_count'] !== 0) {
+    throw new RuntimeException('An invalid email must be rejected before creating application tables.');
+}
+$_POST['email'] = 'setup-admin@example.test';
 $setup->initialize(false);
 
 $status = $setup->status();
@@ -159,6 +176,25 @@ $actualTypes = array_map($normalizeType, $pdo->query(
 if ($actualTypes !== $expectedTypes || array_map($normalizeType, BookingTypeService::defaults()) !== $expectedTypes) {
     throw new RuntimeException('New booking types and fallback defaults must match the current settings and requested order.');
 }
+$pdo->exec("ALTER TABLE users CHANGE COLUMN name first_name VARCHAR(120) NOT NULL,
+    ADD COLUMN last_name VARCHAR(120) NOT NULL DEFAULT '', DROP COLUMN is_initial_admin");
+$pdo->exec("ALTER TABLE registration_requests CHANGE COLUMN name first_name VARCHAR(120) NOT NULL,
+    ADD COLUMN last_name VARCHAR(120) NOT NULL DEFAULT ''");
+$legacyFirst = str_repeat('A', 120);
+$legacyLast = str_repeat('B', 120);
+$pdo->prepare("INSERT INTO users (username, first_name, last_name, role, status)
+    VALUES ('legacy-name', ?, ?, 'trainer', 'active')")->execute([$legacyFirst, $legacyLast]);
+$pdo->exec("INSERT INTO registration_requests (username, email, first_name, last_name, requested_role)
+    VALUES ('legacy-registration', 'legacy@example.test', 'Anna', 'Beispiel', 'trainer')");
+$setup->migrate();
+$setup->migrate();
+$legacyUser = $pdo->query("SELECT name, is_initial_admin FROM users WHERE username = 'legacy-name'")->fetch();
+if ($legacyUser['name'] !== $legacyFirst . ' ' . $legacyLast || (int) $legacyUser['is_initial_admin'] !== 0
+    || $pdo->query("SELECT name FROM registration_requests WHERE username = 'legacy-registration'")->fetchColumn() !== 'Anna Beispiel') {
+    throw new RuntimeException('Existing users and pending registrations must retain their combined names and remain visible.');
+}
+$pdo->exec("DELETE FROM users WHERE username = 'legacy-name'");
+$pdo->exec("DELETE FROM registration_requests WHERE username = 'legacy-registration'");
 $pdo->exec("INSERT INTO booking_types (code, name, color, sort_order, is_active, trainer_requestable)
     VALUES ('custom-turnier', 'Turnier', 'purple', 77, 0, 0)");
 $pdo->exec('INSERT INTO booking_groups () VALUES ()');
@@ -169,27 +205,22 @@ $pdo->exec("INSERT INTO booking_occurrences (group_id, occurrence_no, event_type
 $setup->migrate();
 if ((int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code IN ('custom-turnier', 'turnier')")->fetchColumn() !== 2
     || (int) $pdo->query("SELECT COUNT(*) FROM booking_occurrences WHERE group_id = $tournamentGroup AND event_type = 'custom-turnier'")->fetchColumn() !== 2) {
-    throw new RuntimeException('A conflicting target code must preserve both booking types and all bookings.');
+    throw new RuntimeException('Schema migration must preserve both booking types and their bookings.');
 }
 $pdo->exec("DELETE FROM booking_types WHERE code = 'turnier'");
 $setup->migrate();
-$migratedType = $pdo->query(
-    "SELECT code, name, color, sort_order, is_active, trainer_requestable FROM booking_types WHERE code = 'turnier'"
+$legacyType = $pdo->query(
+    "SELECT code, name, color, sort_order, is_active, trainer_requestable FROM booking_types WHERE code = 'custom-turnier'"
 )->fetch();
-if ($normalizeType($migratedType) !== ['turnier', 'Turnier', 'purple', 77, 0, 0]
-    || (int) $pdo->query("SELECT COUNT(*) FROM booking_occurrences WHERE group_id = $tournamentGroup AND event_type = 'turnier'")->fetchColumn() !== 2
-    || (int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code = 'custom-turnier'")->fetchColumn() !== 0) {
-    throw new RuntimeException('Tournament code migration must retain settings and all booking occurrences.');
-}
-$pdo->exec("INSERT INTO booking_types (code, name, color, sort_order, is_active, trainer_requestable)
-    VALUES ('custom-turnier', 'Turnier', 'green-light', 88, 1, 1)");
-$setup->migrate();
-if ((int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code = 'custom-turnier'")->fetchColumn() !== 1) {
-    throw new RuntimeException('The one-time migration must not change later custom booking types.');
+if ($legacyType === false || $normalizeType($legacyType) !== ['custom-turnier', 'Turnier', 'purple', 77, 0, 0]
+    || (int) $pdo->query("SELECT COUNT(*) FROM booking_occurrences WHERE group_id = $tournamentGroup AND event_type = 'custom-turnier'")->fetchColumn() !== 2
+    || (int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code = 'turnier'")->fetchColumn() !== 0) {
+    throw new RuntimeException('Schema migration must leave the former tournament code and its bookings unchanged.');
 }
 $pdo->exec("DELETE FROM booking_types WHERE code = 'custom-turnier'");
 $pdo->exec("DELETE FROM booking_groups WHERE id = $tournamentGroup");
-$pdo->exec("UPDATE booking_types SET color = 'red-medium', sort_order = 30, is_active = 1, trainer_requestable = 1 WHERE code = 'turnier'");
+$pdo->exec("INSERT INTO booking_types (code, name, color, sort_order, is_active, trainer_requestable)
+    VALUES ('turnier', 'Turnier', 'red-medium', 30, 1, 1)");
 foreach (['source_key', 'destination', 'purpose', 'driver_name'] as $column) {
     if ($pdo->query("SHOW COLUMNS FROM booking_occurrences LIKE '$column'")->fetch() !== false) {
         throw new RuntimeException("The removed column $column must not exist in new installations.");
@@ -208,6 +239,11 @@ if (!str_contains($setupPage, 'Schritt 3 von 3: Erstes Administratorkonto')
     || !str_contains($setupPage, 'name="password_confirmation"')) {
     throw new RuntimeException('Administrator setup must be the third step and require password confirmation.');
 }
+if (preg_match('/<input[^>]*id="setup-email"[^>]*>/', $setupPage, $emailInput) !== 1
+    || str_contains($emailInput[0], 'required')
+    || !str_contains($setupPage, 'E-Mail (optional)')) {
+    throw new RuntimeException('The first administrator email field must be optional.');
+}
 foreach (['password', 'password_confirmation'] as $field) {
     if (preg_match('/<input[^>]*name="' . $field . '"[^>]*>/', $setupPage, $input) !== 1
         || !str_contains($input[0], 'type="password"')
@@ -218,7 +254,7 @@ foreach (['password', 'password_confirmation'] as $field) {
     }
 }
 $pdo->exec(
-    "INSERT INTO users (username, first_name, role, status)
+    "INSERT INTO users (username, name, role, status)
      VALUES ('password-mismatch-retain-test', 'Setup', 'trainer', 'active')"
 );
 $_POST['schema_action'] = 'recreate';
@@ -235,9 +271,31 @@ try {
 if ((int) $pdo->query("SELECT COUNT(*) FROM users WHERE username = 'password-mismatch-retain-test'")->fetchColumn() !== 1) {
     throw new RuntimeException('Mismatched passwords must be rejected before deleting existing data.');
 }
-$adminResult = $runScenario('--create-admin');
+$adminResult = $runScenario('--create-admin-without-email');
 if ($adminResult !== ['admin_count' => 1, 'logged_in' => true, 'booking_count' => 437, 'flash_type' => 'info']) {
     throw new RuntimeException('The setup must create the first administrator and import the explicitly selected examples.');
+}
+if ((int) $pdo->query("SELECT is_initial_admin FROM users WHERE username = 'setup-admin'")->fetchColumn() !== 1
+    || (int) $pdo->query("SELECT COUNT(*) FROM users WHERE username = 'setup-admin' AND is_initial_admin = 0")->fetchColumn() !== 0) {
+    throw new RuntimeException('The first setup administrator must be marked for exclusion from user management.');
+}
+if ($pdo->query("SELECT email FROM users WHERE username = 'setup-admin'")->fetchColumn() !== null) {
+    throw new RuntimeException('An omitted administrator email must be stored as NULL.');
+}
+$userService = new UserService($pdo, new Mailer($config), $config);
+if (in_array('setup-admin', array_column($userService->all(), 'username'), true)
+    || !in_array('password-mismatch-retain-test', array_column($userService->all(), 'username'), true)) {
+    throw new RuntimeException('Only the setup administrator must be hidden in user management.');
+}
+$auth = new AuthService($pdo);
+if (!$auth->authenticate('setup-admin', 'SetupTestPassword123!')
+    || ($auth->currentUser()['name'] ?? null) !== 'Setup Admin') {
+    throw new RuntimeException('The hidden setup administrator must still be able to sign in.');
+}
+$adminId = (int) $auth->currentUser()['id'];
+$userService->updateOwnProfile($adminId, 'setup-admin@example.test', 'Setup Admin Updated');
+if (($auth->currentUser()['name'] ?? null) !== 'Setup Admin Updated') {
+    throw new RuntimeException('The hidden setup administrator must be able to edit their own profile.');
 }
 session_destroy();
 
@@ -323,7 +381,7 @@ if ((int) $restrictedTypePermission->fetchColumn() !== 0) {
 }
 
 $pdo->exec(
-    "INSERT INTO users (username, first_name, role, status)
+    "INSERT INTO users (username, name, role, status)
      VALUES ('setup-retain-test', 'Setup', 'trainer', 'active')"
 );
 $setup->initialize(false);
@@ -345,6 +403,12 @@ if ($resetUserCount !== 0
     || !$setup->status()['schema_complete']
     || $defaultTrainerPermissions !== ['external' => 0, 'match' => 1, 'training' => 1, 'turnier' => 1]) {
     throw new RuntimeException('The recreate operation did not reset and rebuild the application schema.');
+}
+
+$adminResult = $runScenario('--create-admin');
+if ($adminResult !== ['admin_count' => 1, 'logged_in' => true, 'booking_count' => 437, 'flash_type' => 'info']
+    || $pdo->query("SELECT email FROM users WHERE username = 'setup-admin'")->fetchColumn() !== 'setup-admin@example.test') {
+    throw new RuntimeException('Setup with an email must still normalize the address and sign in the administrator.');
 }
 
 echo "Database setup test passed.\n";

@@ -96,6 +96,7 @@ final class DatabaseSetup
         }
 
         foreach ([
+            ['users', 'is_initial_admin', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_booking_cabin', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_booking_pitch', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_standard_cabin', 'TINYINT(1) NOT NULL DEFAULT 1'],
@@ -117,8 +118,7 @@ final class DatabaseSetup
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                 email VARCHAR(254) NOT NULL,
                 username VARCHAR(80) NOT NULL,
-                first_name VARCHAR(120) NOT NULL,
-                last_name VARCHAR(120) NOT NULL DEFAULT '',
+                name VARCHAR(241) NOT NULL,
                 requested_role ENUM('manager', 'trainer') NOT NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (id),
@@ -126,6 +126,8 @@ final class DatabaseSetup
                 UNIQUE KEY uq_registration_username (username)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
         );
+
+        $this->migrateNames();
 
         $this->pdo->exec(
             "CREATE TABLE IF NOT EXISTS registration_access_tokens (
@@ -171,6 +173,7 @@ final class DatabaseSetup
                     || !$this->hasColumn('booking_types', 'trainer_requestable')) {
                     throw $exception;
                 }
+
             }
             if ($addedColumn) {
                 $this->pdo->exec(
@@ -196,53 +199,32 @@ final class DatabaseSetup
 
         }
 
-        $this->migrateTournamentCode();
     }
 
-    private function migrateTournamentCode(): void
+    private function migrateNames(): void
     {
-        if (!$this->hasTable('app_settings') || !$this->hasTable('booking_occurrences')) {
-            return;
-        }
-        $marker = 'tournament_booking_type_code_migrated';
-        $check = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?');
-        $check->execute([$marker]);
-        if ($check->fetchColumn() === '1') {
+        if (!$this->hasColumn('users', 'first_name') && !$this->hasColumn('registration_requests', 'first_name')) {
             return;
         }
 
-        $this->pdo->beginTransaction();
+        $lockName = 'vflbuchung_names_' . substr(hash('sha256', (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn()), 0, 40);
+        $lock = $this->pdo->prepare('SELECT GET_LOCK(?, 30)');
+        $lock->execute([$lockName]);
+        if ((int) $lock->fetchColumn() !== 1) {
+            throw new RuntimeException('Die Umstellung der Namen konnte nicht gesperrt werden.');
+        }
         try {
-            $this->pdo->prepare(
-                "INSERT INTO app_settings (setting_key, setting_value) VALUES (?, '0')
-                 ON DUPLICATE KEY UPDATE setting_key = VALUES(setting_key)"
-            )->execute([$marker]);
-            $lockedMarker = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ? FOR UPDATE');
-            $lockedMarker->execute([$marker]);
-            if ($lockedMarker->fetchColumn() === '1') {
-                $this->pdo->commit();
-                return;
-            }
-
-            $types = $this->pdo->query(
-                "SELECT code, name FROM booking_types WHERE code IN ('custom-turnier', 'turnier') ORDER BY code FOR UPDATE"
-            )->fetchAll(PDO::FETCH_KEY_PAIR);
-            if (($types['custom-turnier'] ?? null) === 'Turnier') {
-                if (isset($types['turnier'])) {
-                    error_log('Der Buchungsart-Code custom-turnier konnte nicht auf turnier geändert werden: Der Zielcode ist bereits vergeben.');
-                    $this->pdo->rollBack();
-                    return;
+            foreach (['users', 'registration_requests'] as $table) {
+                if (!$this->hasColumn($table, 'first_name')) {
+                    continue;
                 }
-                $this->pdo->exec("UPDATE booking_types SET code = 'turnier' WHERE code = 'custom-turnier'");
-                $this->pdo->exec("UPDATE booking_occurrences SET event_type = 'turnier' WHERE event_type = 'custom-turnier'");
+                $this->pdo->exec("ALTER TABLE `$table` MODIFY COLUMN first_name VARCHAR(241) NOT NULL");
+                $this->pdo->exec("UPDATE `$table` SET first_name = TRIM(CONCAT(first_name, ' ', last_name)), last_name = '' WHERE last_name <> ''");
+                $this->pdo->exec("ALTER TABLE `$table` CHANGE COLUMN first_name name VARCHAR(241) NOT NULL, DROP COLUMN last_name");
             }
-            $this->pdo->prepare("UPDATE app_settings SET setting_value = '1' WHERE setting_key = ?")->execute([$marker]);
-            $this->pdo->commit();
-        } catch (\Throwable $exception) {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            throw $exception;
+        } finally {
+            $release = $this->pdo->prepare('SELECT RELEASE_LOCK(?)');
+            $release->execute([$lockName]);
         }
     }
 
@@ -261,6 +243,7 @@ final class DatabaseSetup
 
         $this->migrate();
         $this->executeSqlFile($this->databaseDirectory . '/install.sql');
+        $this->migrate();
         $this->executeSqlFile($this->databaseDirectory . '/seed_resources.sql');
     }
 

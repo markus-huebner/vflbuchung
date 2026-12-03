@@ -432,11 +432,11 @@ final class Application
                     throw new RuntimeException('Bitte melde dich vor der Registrierung ab.');
                 }
                 $input = [];
-                foreach (['email', 'username', 'first_name', 'last_name'] as $field) {
+                foreach (['email', 'username', 'name'] as $field) {
                     $input[$field] = is_string($_POST[$field] ?? null) ? $_POST[$field] : '';
                 }
                 try {
-                    $mailErrors = $this->users->register($input['email'], $input['username'], $input['first_name'], $input['last_name']);
+                    $mailErrors = $this->users->register($input['email'], $input['username'], $input['name']);
                 } catch (Throwable $exception) {
                     $_SESSION['_registration_input'] = $input;
                     throw $exception;
@@ -491,10 +491,9 @@ final class Application
                     $this->redirect('/?page=login');
                 }
 
-                AuthService::normalizeEmail((string) ($_POST['email'] ?? ''));
+                AuthService::normalizeOptionalEmail((string) ($_POST['email'] ?? ''));
                 AuthService::normalizeUsername((string) ($_POST['username'] ?? ''));
-                AuthService::validateFirstName((string) ($_POST['first_name'] ?? ''));
-                AuthService::validateLastName((string) ($_POST['last_name'] ?? ''));
+                AuthService::validateName((string) ($_POST['name'] ?? ''));
                 if ((string) ($_POST['password'] ?? '') !== (string) ($_POST['password_confirmation'] ?? '')) {
                     throw new RuntimeException('Die beiden Passwörter stimmen nicht überein.');
                 }
@@ -519,11 +518,10 @@ final class Application
                 $this->auth->createInitialAdmin(
                     (string) ($_POST['email'] ?? ''),
                     (string) ($_POST['username'] ?? ''),
-                    (string) ($_POST['first_name'] ?? ''),
-                    (string) ($_POST['last_name'] ?? ''),
+                    (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['password'] ?? '')
                 );
-                $this->auth->loginAfterSetup((string) $_POST['email']);
+                $this->auth->loginAfterSetup((string) $_POST['username']);
                 $_SESSION['_flash'] = $this->setupCompletionFlash('Das Administratorkonto wurde eingerichtet.');
                 $this->redirect('/');
 
@@ -555,8 +553,7 @@ final class Application
                 $this->users->invite(
                     (string) ($_POST['email'] ?? ''),
                     (string) ($_POST['username'] ?? ''),
-                    (string) ($_POST['first_name'] ?? ''),
-                    (string) ($_POST['last_name'] ?? ''),
+                    (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['role'] ?? '')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Einladung wurde versendet.'];
@@ -566,8 +563,7 @@ final class Application
                 $this->requireRole(['admin']);
                 $this->users->createWithoutEmail(
                     (string) ($_POST['username'] ?? ''),
-                    (string) ($_POST['first_name'] ?? ''),
-                    (string) ($_POST['last_name'] ?? ''),
+                    (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['role'] ?? ''),
                     (string) ($_POST['password'] ?? ''),
                     (string) ($_POST['password_confirm'] ?? '')
@@ -580,8 +576,7 @@ final class Application
                 $this->users->updateOwnProfile(
                     (int) $actor['id'],
                     (string) ($_POST['email'] ?? ''),
-                    (string) ($_POST['first_name'] ?? ''),
-                    (string) ($_POST['last_name'] ?? '')
+                    (string) ($_POST['name'] ?? '')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Daten wurden gespeichert.'];
                 $this->redirect('/?page=profile');
@@ -601,8 +596,7 @@ final class Application
                 $this->users->updateDetails(
                     $this->positiveId($_POST['id'] ?? null),
                     (string) ($_POST['email'] ?? ''),
-                    (string) ($_POST['first_name'] ?? ''),
-                    (string) ($_POST['last_name'] ?? ''),
+                    (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['role'] ?? ''),
                     (string) ($_POST['status'] ?? ''),
                     (int) $actor['id']

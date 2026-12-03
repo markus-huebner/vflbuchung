@@ -53,7 +53,7 @@ foreach (['source_key', 'destination', 'purpose', 'driver_name'] as $column) {
         "The import must work without the removed column $column.");
 }
 $fails('active administrator');
-$pdo->exec("INSERT INTO users (username, first_name, role, status) VALUES ('example-test-admin', 'Test', 'admin', 'active')");
+$pdo->exec("INSERT INTO users (username, name, role, status) VALUES ('example-test-admin', 'Test', 'admin', 'active')");
 $pdo->exec("UPDATE booking_types SET is_active = 0 WHERE code = 'match'");
 $fails('Active booking types');
 $pdo->exec("UPDATE booking_types SET is_active = 1 WHERE code = 'match'");

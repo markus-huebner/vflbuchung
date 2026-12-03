@@ -1217,11 +1217,11 @@ test('admins can edit user details without changing the username', () => {
   assert.match(userUpdateAction, /\$this->requireRole\(\['admin'\]\)/);
   assert.match(userUpdateAction, /\$this->users->updateDetails\(/);
   assert.match(userService, /public function updateDetails\(/);
-  assert.match(userService, /SET email = :email, first_name = :first_name, last_name = :last_name/);
+  assert.match(userService, /SET email = :email, name = :name/);
   assert.match(userService, /role = :role, status = :status/);
   assert.match(userService, /Der letzte aktive Administrator kann nicht herabgestuft oder deaktiviert werden/);
-  assert.match(userEditForm, /name="first_name"/);
-  assert.match(userEditForm, /name="last_name"/);
+  assert.match(userEditForm, /name="name"/);
+  assert.doesNotMatch(userEditForm, /name="(?:first_name|last_name)"/);
   assert.match(userEditForm, /name="email"/);
   assert.match(userEditForm, /name="role"/);
   assert.match(userEditForm, /name="status"/);
@@ -1234,7 +1234,7 @@ test('admins can edit user details without changing the username', () => {
   assert.match(views, /user-mobile-name/);
   assert.match(views, /user-mobile-account/);
   assert.match(views, /user-mobile-role-status/);
-  assert.match(views, /user-mobile-cell"><span>Nachname<\/span><span>Vorname<\/span>/);
+  assert.match(views, /user-mobile-cell"><span>Name<\/span>/);
   assert.match(views, /user-mobile-cell"><span>Benutzername<\/span><span>E-Mail<\/span>/);
   assert.match(views, /user-mobile-cell"><span>Rolle<\/span><span>Status<\/span>/);
   assert.match(styles, /\.user-management-table\s*\{[^}]*width:\s*100%[^}]*table-layout:\s*auto/s);
@@ -1249,7 +1249,7 @@ test('admins can edit user details without changing the username', () => {
   assert.match(styles, /\.user-row-actions > button,[\s\S]*?width:\s*100%/);
   assert.doesNotMatch(styles, /\.user-management-table tbody tr\s*\{[^}]*border-radius/s);
   assert.match(source, /document\.querySelector\('#user-edit-dialog'\)[\s\S]*?userEditDialog\.showModal\(\)/);
-  assert.match(source, /firstNameField\.value = button\.dataset\.userFirstName/);
+  assert.match(source, /nameField\.value = button\.dataset\.userName/);
 });
 
 test('user editor locks unavailable status and the signed-in administrator role', () => {
@@ -1258,7 +1258,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
     source.indexOf("  const resourceOptions = [...document.querySelectorAll('[data-calendar-resource]')];"),
   );
   const fields = Object.fromEntries([
-    '[name="id"]', '[name="first_name"]', '[name="last_name"]', '[name="email"]',
+    '[name="id"]', '[name="name"]', '[name="email"]',
     '#user-edit-username', '[name="role"]',
   ].map(key => [key, { value: '', focus() {} }]));
   const options = ['active', 'invited', 'inactive'].map(value => ({ value, hidden: false, disabled: false }));
@@ -1277,7 +1277,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
     { self: 'true', status: 'active', password: 'true', statusLocked: true },
   ];
   const buttons = scenarios.map(({ self, status, password }) => ({
-    dataset: { userId: '1', userFirstName: 'Name', userLastName: '', userEmail: '',
+    dataset: { userId: '1', userName: 'Name', userEmail: '',
       userUsername: 'user', userRole: 'admin', userStatus: status, userSelf: self, userHasPassword: password },
     addEventListener: (_, listener) => listeners.push(listener),
   }));

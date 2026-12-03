@@ -261,7 +261,7 @@ try {
   await command('Page.reload');
   await waitFor(`document.querySelector('[data-calendar-view="pitch"]')?.hidden === false && document.querySelector('[data-calendar-resource="pitch"]:checked')`);
   for (const role of ['public', 'trainer', 'manager', 'admin']) {
-    const user = role === 'public' ? 'null' : `['role'=>'${role}','first_name'=>'Menu','last_name'=>'Test']`;
+    const user = role === 'public' ? 'null' : `['role'=>'${role}','name'=>'Menu Test']`;
     fixtures.set(role, execFileSync('docker', ['exec', '-i', 'php_apache_web', 'php'], {
       input: `<?php require '/var/www/app/www/vendor/autoload.php'; $user=${user}; echo App\\Views::layout('Menu test', App\\Views::calendar($user,'test-csrf',[]), $user, 'test-csrf', 'http://localhost:8100');`,
       encoding: 'utf8',

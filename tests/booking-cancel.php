@@ -14,7 +14,7 @@ if (!preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME'))) {
 }
 $pdo = Database::connect($config);
 $service = new BookingService($pdo, new Mailer($config), $config);
-$pdo->exec("INSERT INTO users (username, first_name, last_name, role, status) VALUES ('manager', 'Test', 'Manager', 'manager', 'active')");
+$pdo->exec("INSERT INTO users (username, name, role, status) VALUES ('manager', 'Test Manager', 'manager', 'active')");
 $manager = ['id' => (int) $pdo->lastInsertId(), 'role' => 'manager'];
 
 foreach (['pitch', 'pitch', 'cabin'] as $index => $type) {

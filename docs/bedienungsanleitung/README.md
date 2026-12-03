@@ -171,9 +171,9 @@ Admins öffnen über das **Zahnrad neben ihrem Namen** die Einstellungen und wä
 
 ### Benutzerverwaltung
 
-- Über **Benutzer suchen** filterst du die Liste nach Vorname, Nachname, Benutzername oder E-Mail-Adresse. Die Suche berücksichtigt auch Teile eines Feldes und unterscheidet nicht zwischen Groß- und Kleinschreibung.
+- Über **Benutzer suchen** filterst du die Liste nach Name, Benutzername oder E-Mail-Adresse. Die Suche berücksichtigt auch Teile eines Feldes und unterscheidet nicht zwischen Groß- und Kleinschreibung.
 - Benutzer per E-Mail einladen oder ohne E-Mail-Adresse anlegen.
-- Beim Einladen und Anlegen werden Vor- und Nachname getrennt erfasst.
+- Beim Einladen und Anlegen wird ein gemeinsamer Name erfasst. Das bei einer Neuinstallation im Setup angelegte Administratorkonto erscheint nicht in der Benutzerverwaltung.
 - Rollen und Kontostatus verwalten und Passwörter ändern.
 - Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie erhalten; die Zuordnung zum gelöschten Konto entfällt.
 
@@ -185,7 +185,7 @@ Beim Zurücksetzen gibst du das neue Passwort zweimal ein. Nur wenn beide Eingab
 
 E-Mails zeigen ein Symbol für ihren Anlass. Buchungsbenachrichtigungen enthalten verfügbare Angaben zum Termin, zu Ressourcen, Kabinen und Wiederholungen sowie interne Notizen für berechtigte angemeldete Empfänger. Bei Änderungen einzelner Ressourcen oder Kabinen nennen sie die betroffene Zuordnung. Bei Regelterminen kann der angezeigte Termin für mehrere betroffene Termine stehen.
 
-Jeder angemeldete Benutzer kann über **Mein Profil** den eigenen Vor- und Nachnamen sowie die E-Mail-Adresse bearbeiten. Der Nachname ist optional. Der Benutzername wird dort angezeigt, kann aber nicht selbst geändert werden. **Abbrechen** führt ohne Speichern zurück zum Belegungsplan.
+Jeder angemeldete Benutzer kann über **Mein Profil** den eigenen Namen sowie die E-Mail-Adresse bearbeiten. Der Benutzername wird dort angezeigt, kann aber nicht selbst geändert werden. **Abbrechen** führt ohne Speichern zurück zum Belegungsplan.
 
 ### Ressourcenverwaltung
 
