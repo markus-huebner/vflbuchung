@@ -57,13 +57,14 @@ final class Mailer
             error_log('Mailversand fehlgeschlagen: PHP mail() ist nicht verfügbar.');
             throw new RuntimeException('Die PHP-Funktion mail() ist auf dem Webserver nicht verfügbar. Bitte kontaktiere den Hoster.');
         }
-        if (!in_array($transport, ['mail', 'smtp'], true)) {
+        if (!in_array($transport, ['mail', 'smtp', 'smtp-auth'], true)) {
             throw new RuntimeException('Die konfigurierte Versandart ist ungültig.');
         }
 
         $mail = new PHPMailer(true);
         try {
-            if ($transport === 'smtp') {
+            $usesSmtp = in_array($transport, ['smtp', 'smtp-auth'], true);
+            if ($usesSmtp) {
                 $mail->isSMTP();
                 $mail->Host = $this->config->get('MAIL_HOST');
                 $mail->Port = (int) $this->config->get('MAIL_PORT');
@@ -73,8 +74,9 @@ final class Mailer
                     'none' => '',
                     default => throw new RuntimeException('Die SMTP-Verschlüsselung ist ungültig.'),
                 };
-                $mail->SMTPAuth = $this->config->has('MAIL_USERNAME')
-                    && $this->config->get('MAIL_USERNAME') !== '';
+                $mail->SMTPAuth = $transport === 'smtp-auth'
+                    || ($transport === 'smtp' && $this->config->has('MAIL_USERNAME')
+                        && $this->config->get('MAIL_USERNAME') !== '');
                 if ($mail->SMTPAuth) {
                     $mail->Username = $this->config->get('MAIL_USERNAME');
                     $mail->Password = $this->config->get('MAIL_PASSWORD');
@@ -104,10 +106,15 @@ final class Mailer
             $mail->send();
         } catch (Exception $exception) {
             error_log('Mailversand fehlgeschlagen: ' . $exception->getMessage());
+            $authenticationFailed = in_array($transport, ['smtp', 'smtp-auth'], true)
+                && str_contains(strtolower($exception->getMessage()), 'authenticat');
+            $failureMessage = $authenticationFailed
+                ? 'Die SMTP-Anmeldung wurde abgelehnt. Prüfe SMTP-Benutzername und Passwort.'
+                : (in_array($transport, ['smtp', 'smtp-auth'], true)
+                    ? 'Die E-Mail konnte nicht über den SMTP-Server versendet werden. Prüfe SMTP-Host, Port und Verschlüsselung.'
+                    : 'Die E-Mail konnte nicht über PHP mail() an den Maildienst übergeben werden. Prüfe die Absenderadresse und die Mail-Konfiguration des Webservers.');
             throw new RuntimeException(
-                $transport === 'smtp'
-                    ? 'Die E-Mail konnte nicht über den SMTP-Server versendet werden. Prüfe SMTP-Host, Port, Verschlüsselung und Zugangsdaten.'
-                    : 'Die E-Mail konnte nicht über PHP mail() an den Maildienst übergeben werden. Prüfe die Absenderadresse und die Mail-Konfiguration des Webservers.',
+                $failureMessage,
                 0,
                 $exception
             );

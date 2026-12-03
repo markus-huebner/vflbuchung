@@ -87,10 +87,10 @@ final class Config
         $mailTransport = !$this->has('MAIL_TRANSPORT') || $this->get('MAIL_TRANSPORT') === ''
             ? 'mail'
             : $this->get('MAIL_TRANSPORT');
-        if (!in_array($mailTransport, ['mail', 'smtp'], true)) {
+        if (!in_array($mailTransport, ['mail', 'smtp', 'smtp-auth'], true)) {
             return true;
         }
-        if ($mailTransport === 'smtp') {
+        if (in_array($mailTransport, ['smtp', 'smtp-auth'], true)) {
             $smtpHost = $this->values['MAIL_HOST'] ?? '';
             $smtpPort = filter_var($this->values['MAIL_PORT'] ?? '', FILTER_VALIDATE_INT);
             $smtpEncryption = $this->values['MAIL_ENCRYPTION'] ?? '';
@@ -104,6 +104,7 @@ final class Config
                 || $smtpPort === false || $smtpPort < 1 || $smtpPort > 65535
                 || !in_array($smtpEncryption, ['none', 'tls', 'ssl'], true)
                 || (($smtpUsername === '') !== ($smtpPassword === ''))
+                || ($mailTransport === 'smtp-auth' && $smtpUsername === '')
                 || strlen($smtpUsername) > 255 || strlen($smtpPassword) > 1024
                 || preg_match('/[\x00-\x1F\x7F]/', $smtpUsername)
                 || str_contains($smtpPassword, "\0")

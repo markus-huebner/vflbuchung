@@ -122,7 +122,15 @@ final class SetupWizard
         );
         $values = $this->validateApplicationValues($submittedValues);
         $_SESSION[self::DRAFT_KEY] = array_merge($_SESSION[self::DRAFT_KEY], $values);
-        $this->testMailDelivery($values);
+        try {
+            $this->testMailDelivery($values);
+        } catch (RuntimeException $exception) {
+            if ($values['MAIL_TRANSPORT'] === 'smtp-auth'
+                && str_contains($exception->getMessage(), 'SMTP-Anmeldung wurde abgelehnt')) {
+                $_SESSION[self::DRAFT_KEY]['MAIL_PASSWORD'] = '';
+            }
+            throw $exception;
+        }
         $_SESSION[self::VERIFIED_KEY] = true;
         $this->redirect('/?page=database-connection-review');
     }
@@ -218,7 +226,7 @@ final class SetupWizard
         }
 
         $transport = trim((string) ($values['MAIL_TRANSPORT'] ?? 'mail'));
-        if (!in_array($transport, ['mail', 'smtp'], true)) {
+        if (!in_array($transport, ['mail', 'smtp', 'smtp-auth'], true)) {
             throw new RuntimeException('Bitte wähle eine gültige Versandart.');
         }
         $host = trim((string) ($values['MAIL_HOST'] ?? ''));
@@ -226,7 +234,7 @@ final class SetupWizard
         $username = trim((string) ($values['MAIL_USERNAME'] ?? ''));
         $password = (string) ($values['MAIL_PASSWORD'] ?? '');
         $encryption = trim((string) ($values['MAIL_ENCRYPTION'] ?? ''));
-        if ($transport === 'smtp') {
+        if (in_array($transport, ['smtp', 'smtp-auth'], true)) {
             $validHost = preg_match('/\A[A-Za-z0-9][A-Za-z0-9.-]*\z/', $host)
                 || (str_starts_with($host, '[') && str_ends_with($host, ']')
                     && filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false);
@@ -237,25 +245,28 @@ final class SetupWizard
             if ($port === false || $port < 1 || $port > 65535) {
                 throw new RuntimeException('Der SMTP-Port muss zwischen 1 und 65535 liegen.');
             }
-            if (!in_array($encryption, ['none', 'tls', 'ssl'], true)) {
-                throw new RuntimeException('Bitte wähle eine gültige SMTP-Verschlüsselung.');
-            }
-            if ($username !== '' && (strlen($username) > 255 || preg_match('/[\x00-\x1F\x7F]/', $username))) {
-                throw new RuntimeException('Der SMTP-Benutzername ist ungültig.');
-            }
-            if (($username === '') !== ($password === '')) {
-                throw new RuntimeException('SMTP-Benutzername und Passwort müssen gemeinsam angegeben werden.');
-            }
-            if (strlen($password) > 1024 || str_contains($password, "\0")
-                || preg_match('/[\r\n]/', $password)) {
-                throw new RuntimeException('Das SMTP-Passwort ist ungültig.');
+            if ($transport === 'smtp-auth') {
+                if (!in_array($encryption, ['none', 'tls', 'ssl'], true)) {
+                    throw new RuntimeException('Bitte wähle eine gültige SMTP-Verschlüsselung.');
+                }
+                if ($username === '' || strlen($username) > 255 || preg_match('/[\x00-\x1F\x7F]/', $username)) {
+                    throw new RuntimeException('Für SMTP mit Authentifizierung ist ein gültiger Benutzername erforderlich.');
+                }
+                if ($password === '' || strlen($password) > 1024 || str_contains($password, "\0")
+                    || preg_match('/[\r\n]/', $password)) {
+                    throw new RuntimeException('Für SMTP mit Authentifizierung ist ein gültiges Passwort erforderlich.');
+                }
+            } else {
+                $username = '';
+                $password = '';
+                $encryption = 'none';
             }
         } else {
-            $port = filter_var($portValue, FILTER_VALIDATE_INT);
-            $port = $port !== false && $port >= 1 && $port <= 65535 ? $port : '';
-            if (!in_array($encryption, ['none', 'tls', 'ssl'], true)) {
-                $encryption = '';
-            }
+            $host = '';
+            $port = '';
+            $username = '';
+            $password = '';
+            $encryption = '';
         }
 
         return [
@@ -328,12 +339,18 @@ final class SetupWizard
             'Absender' => $values['MAIL_FROM_NAME'] . ' <' . $values['MAIL_FROM'] . '>',
             'Testempfänger' => $recipient,
             'Antwortadresse' => ($values['MAIL_REPLY_TO'] ?? '') !== '' ? $values['MAIL_REPLY_TO'] : $values['MAIL_FROM'],
-            'Versandart' => $values['MAIL_TRANSPORT'] === 'smtp' ? 'SMTP' : 'PHP mail()',
+            'Versandart' => match ($values['MAIL_TRANSPORT']) {
+                'smtp-auth' => 'SMTP mit Authentifizierung',
+                'smtp' => 'SMTP ohne Authentifizierung',
+                default => 'PHP mail()',
+            },
         ];
-        if ($values['MAIL_TRANSPORT'] === 'smtp') {
+        if (in_array($values['MAIL_TRANSPORT'], ['smtp', 'smtp-auth'], true)) {
             $details['SMTP-Server'] = $values['MAIL_HOST'] . ':' . $values['MAIL_PORT'];
-            $details['SMTP-Verschlüsselung'] = strtoupper($values['MAIL_ENCRYPTION']);
-            $details['SMTP-Anmeldung'] = $values['MAIL_USERNAME'] === '' ? 'Nicht verwendet' : 'Aktiviert';
+            if ($values['MAIL_TRANSPORT'] === 'smtp-auth') {
+                $details['SMTP-Verschlüsselung'] = strtoupper($values['MAIL_ENCRYPTION']);
+                $details['SMTP-Anmeldung'] = 'Aktiviert (' . $values['MAIL_USERNAME'] . ')';
+            }
         }
         $htmlRows = '';
         $textRows = '';
@@ -381,8 +398,28 @@ final class SetupWizard
             : '<div class="alert alert-danger" role="alert">' . Security::escape($error) . '</div>';
         $heading = $this->configurationMissing ? 'System einrichten' : 'Datenbankverbindung einrichten';
         if ($step === 'application') {
+            $storedTransport = $value('MAIL_TRANSPORT');
+            $mailTransport = $storedTransport === 'smtp'
+                && $value('MAIL_USERNAME') !== ''
+                ? 'smtp-auth'
+                : $storedTransport;
+            $smtpEnabled = in_array($mailTransport, ['smtp', 'smtp-auth'], true);
+            $smtpAuthEnabled = $mailTransport === 'smtp-auth';
+            $smtpHost = $value('MAIL_HOST');
+            $smtpPort = $value('MAIL_PORT');
+            $smtpEncryption = $value('MAIL_ENCRYPTION');
+            if ($smtpEnabled && $smtpPort === '') {
+                $smtpPort = $smtpAuthEnabled ? '587' : '25';
+            }
+            if ($smtpAuthEnabled && $smtpEncryption === '') {
+                $smtpEncryption = 'tls';
+            }
+            $smtpDisabled = $smtpEnabled ? '' : ' disabled';
+            $smtpRequired = $smtpEnabled ? ' required' : '';
+            $authDisabled = $smtpAuthEnabled ? '' : ' disabled';
+            $authRequired = $smtpAuthEnabled ? ' required' : '';
             $introduction = $this->configurationMissing
-                ? 'Die Konfiguration fehlt oder ist unvollständig. Gib alle Einstellungen ausdrücklich an; es werden keine Standardwerte verwendet.'
+                ? 'Die Konfiguration fehlt oder ist unvollständig. Ergänze die erforderlichen Einstellungen; SMTP-Ports werden passend zur Versandart vorgeschlagen.'
                 : 'Die Datenbankverbindung wurde geprüft. Richte nun den Mailversand und die Anwendungsadresse ein.';
             return '<section class="panel-card mx-auto p-4" style="max-width:720px"><h1 class="h3">' . $heading . '</h1>
 <p>' . $introduction . '</p>'
@@ -392,13 +429,15 @@ final class SetupWizard
   <input type="hidden" name="_csrf" value="' . Security::escape($this->csrf) . '">
   <div class="mb-3"><label class="form-label" for="setup-app-env">Anwendungsumgebung</label><select class="form-select" id="setup-app-env" name="APP_ENV" required><option value="">Bitte wählen</option><option value="local"' . ($value('APP_ENV') === 'local' ? ' selected' : '') . '>local</option><option value="production"' . ($value('APP_ENV') === 'production' ? ' selected' : '') . '>production</option></select></div>
   <div class="mb-3"><label class="form-label" for="setup-app-url">Anwendungs-URL</label><input class="form-control" id="setup-app-url" type="url" name="APP_URL" value="' . Security::escape($value('APP_URL')) . '" maxlength="500" required></div>
-  <div class="mb-3"><label class="form-label" for="setup-mail-transport">Versandart</label><select class="form-select" id="setup-mail-transport" name="MAIL_TRANSPORT" required><option value="">Bitte wählen</option><option value="mail"' . ($value('MAIL_TRANSPORT') === 'mail' ? ' selected' : '') . '>PHP mail()</option><option value="smtp"' . ($value('MAIL_TRANSPORT') === 'smtp' ? ' selected' : '') . '>SMTP</option></select></div>
-  <fieldset class="border rounded p-3 mb-3"><legend class="float-none w-auto px-2 fs-6">SMTP-Einstellungen</legend>
-    <div class="mb-3"><label class="form-label" for="setup-mail-host">SMTP-Host</label><input class="form-control" id="setup-mail-host" name="MAIL_HOST" value="' . Security::escape($value('MAIL_HOST')) . '" maxlength="255" autocomplete="url"></div>
-    <div class="mb-3"><label class="form-label" for="setup-mail-port">SMTP-Port</label><input class="form-control" id="setup-mail-port" type="number" name="MAIL_PORT" value="' . Security::escape($value('MAIL_PORT')) . '" min="1" max="65535"></div>
-    <div class="mb-3"><label class="form-label" for="setup-mail-encryption">SMTP-Verschlüsselung</label><select class="form-select" id="setup-mail-encryption" name="MAIL_ENCRYPTION"><option value="">Bitte wählen</option><option value="tls"' . ($value('MAIL_ENCRYPTION') === 'tls' ? ' selected' : '') . '>STARTTLS</option><option value="ssl"' . ($value('MAIL_ENCRYPTION') === 'ssl' ? ' selected' : '') . '>SSL/TLS</option><option value="none"' . ($value('MAIL_ENCRYPTION') === 'none' ? ' selected' : '') . '>Keine</option></select></div>
-    <div class="mb-3"><label class="form-label" for="setup-mail-username">SMTP-Benutzername (optional)</label><input class="form-control" id="setup-mail-username" name="MAIL_USERNAME" value="' . Security::escape($value('MAIL_USERNAME')) . '" maxlength="255" autocomplete="username"></div>
-    <div class="mb-3"><label class="form-label" for="setup-mail-password">SMTP-Passwort (optional)</label><input class="form-control" id="setup-mail-password" type="password" name="MAIL_PASSWORD" autocomplete="new-password" maxlength="1024"><div class="form-text">' . ($value('MAIL_PASSWORD') !== '' ? 'Leer lassen, um das gespeicherte Passwort beizubehalten. Benutzername leeren, um die SMTP-Anmeldung zu deaktivieren.' : 'Benutzername und Passwort gemeinsam angeben, wenn der SMTP-Server eine Anmeldung verlangt.') . '</div></div>
+  <div class="mb-3"><label class="form-label" for="setup-mail-transport">Versandart</label><select class="form-select" id="setup-mail-transport" name="MAIL_TRANSPORT" required><option value="">Bitte wählen</option><option value="mail"' . ($mailTransport === 'mail' ? ' selected' : '') . '>PHP mail()</option><option value="smtp"' . ($mailTransport === 'smtp' ? ' selected' : '') . '>SMTP (ohne Authentifizierung)</option><option value="smtp-auth"' . ($mailTransport === 'smtp-auth' ? ' selected' : '') . '>SMTP mit Authentifizierung</option></select></div>
+  <fieldset class="border rounded p-3 mb-3" id="setup-smtp-fields"' . ($smtpEnabled ? '' : ' hidden') . '><legend class="float-none w-auto px-2 fs-6">SMTP-Einstellungen</legend>
+    <div class="mb-3"><label class="form-label" for="setup-mail-host">SMTP-Host</label><input class="form-control" id="setup-mail-host" name="MAIL_HOST" value="' . Security::escape($smtpHost) . '" maxlength="255" autocomplete="url"' . $smtpDisabled . $smtpRequired . '></div>
+    <div class="mb-3"><label class="form-label" for="setup-mail-port">SMTP-Port</label><input class="form-control" id="setup-mail-port" type="number" name="MAIL_PORT" value="' . Security::escape($smtpPort) . '" min="1" max="65535"' . $smtpDisabled . $smtpRequired . '><div class="form-text">Standard: 25 ohne Anmeldung, 587 mit STARTTLS oder 465 mit SSL/TLS. Host und Port hängen vom Mailanbieter ab.</div></div>
+    <div id="setup-smtp-auth-fields"' . ($smtpAuthEnabled ? '' : ' hidden') . '>
+      <div class="mb-3"><label class="form-label" for="setup-mail-encryption">SMTP-Verschlüsselung</label><select class="form-select" id="setup-mail-encryption" name="MAIL_ENCRYPTION"' . $authDisabled . $authRequired . '><option value="">Bitte wählen</option><option value="tls"' . ($smtpEncryption === 'tls' ? ' selected' : '') . '>STARTTLS (empfohlen)</option><option value="ssl"' . ($smtpEncryption === 'ssl' ? ' selected' : '') . '>SSL/TLS</option><option value="none"' . ($smtpEncryption === 'none' ? ' selected' : '') . '>Keine</option></select></div>
+      <div class="mb-3"><label class="form-label" for="setup-mail-username">SMTP-Benutzername</label><input class="form-control" id="setup-mail-username" name="MAIL_USERNAME" value="' . Security::escape($value('MAIL_USERNAME')) . '" maxlength="255" autocomplete="username"' . $authDisabled . $authRequired . '></div>
+      <div class="mb-3"><label class="form-label" for="setup-mail-password">SMTP-Passwort</label><input class="form-control" id="setup-mail-password" type="password" name="MAIL_PASSWORD" autocomplete="new-password" maxlength="1024" data-saved-username="' . Security::escape($value('MAIL_USERNAME')) . '" data-has-saved-password="' . ($value('MAIL_PASSWORD') !== '' ? 'true' : 'false') . '"' . $authDisabled . '><div class="form-text">' . ($value('MAIL_PASSWORD') !== '' ? 'Leer lassen, um das gespeicherte Passwort beizubehalten.' : 'Gib die Zugangsdaten deines Mailanbieters ein.') . '</div></div>
+    </div>
   </fieldset>
   <div class="mb-3"><label class="form-label" for="setup-mail-from">Absender-E-Mail</label><input class="form-control" id="setup-mail-from" type="email" name="MAIL_FROM" value="' . Security::escape($value('MAIL_FROM')) . '" maxlength="254" required></div>
   <div class="mb-3"><label class="form-label" for="setup-mail-name">Absendername</label><input class="form-control" id="setup-mail-name" name="MAIL_FROM_NAME" value="' . Security::escape($value('MAIL_FROM_NAME')) . '" maxlength="120" required></div>
@@ -451,11 +490,13 @@ final class SetupWizard
             'Versandart' => $values['MAIL_TRANSPORT'] === 'smtp' ? 'SMTP' : 'PHP mail()',
             'Empfänger der Test-E-Mail' => $_SESSION[self::TEST_RECIPIENT_KEY] ?? '',
         ];
-        if ($values['MAIL_TRANSPORT'] === 'smtp') {
+        if (in_array($values['MAIL_TRANSPORT'], ['smtp', 'smtp-auth'], true)) {
             $rows['SMTP-Server'] = $values['MAIL_HOST'] . ':' . $values['MAIL_PORT'];
-            $rows['SMTP-Verschlüsselung'] = strtoupper($values['MAIL_ENCRYPTION']);
-            $rows['SMTP-Anmeldung'] = $values['MAIL_USERNAME'] === '' ? 'Nicht verwendet' : $values['MAIL_USERNAME'];
-            $rows['SMTP-Passwort'] = $values['MAIL_PASSWORD'] === '' ? 'Nicht verwendet' : 'Eingegeben (wird nicht angezeigt)';
+            if ($values['MAIL_TRANSPORT'] === 'smtp-auth') {
+                $rows['SMTP-Verschlüsselung'] = strtoupper($values['MAIL_ENCRYPTION']);
+                $rows['SMTP-Anmeldung'] = $values['MAIL_USERNAME'];
+                $rows['SMTP-Passwort'] = 'Eingegeben (wird nicht angezeigt)';
+            }
         }
         $reviewRows = '';
         foreach ($rows as $label => $value) {
@@ -464,7 +505,11 @@ final class SetupWizard
 
         return '<section class="panel-card mx-auto p-4" style="max-width:720px"><h1 class="h3">Angaben prüfen</h1>'
             . Views::setupProgress(2) . '
-<div class="alert alert-success" role="status">Die Verbindung zur vorhandenen Datenbank wurde erfolgreich getestet. Die Test-E-Mail wurde über ' . ($values['MAIL_TRANSPORT'] === 'smtp' ? 'SMTP' : 'PHP mail()') . ' versendet. Dies bestätigt noch keine Zustellung.</div>
+<div class="alert alert-success" role="status">Die Verbindung zur vorhandenen Datenbank wurde erfolgreich getestet. Die Test-E-Mail wurde über ' . match ($values['MAIL_TRANSPORT']) {
+    'smtp-auth' => 'SMTP mit Authentifizierung',
+    'smtp' => 'SMTP ohne Authentifizierung',
+    default => 'PHP mail()',
+} . ' versendet. Dies bestätigt noch keine Zustellung.</div>
 <dl class="row">' . $reviewRows . '</dl>
 <p>Prüfe die Angaben und den Eingang der Test-E-Mail. Du kannst die Angaben vor dem Speichern noch ändern. Beim Speichern wird die Datenbank erneut geprüft, aber keine weitere Test-E-Mail versendet.</p>
 <div class="d-flex flex-wrap gap-2">

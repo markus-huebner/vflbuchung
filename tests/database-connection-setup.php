@@ -130,6 +130,7 @@ try {
         ['MAIL_REPLY_TO' => 'not-an-email'],
         ['MAIL_TRANSPORT' => 'invalid'],
         ['MAIL_TRANSPORT' => 'smtp'],
+        ['MAIL_TRANSPORT' => 'smtp-auth', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_ENCRYPTION' => 'tls'],
         ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => 'invalid', 'MAIL_ENCRYPTION' => 'tls'],
         ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_ENCRYPTION' => 'invalid'],
         ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_ENCRYPTION' => 'tls', 'MAIL_USERNAME' => 'smtp-user', 'MAIL_PASSWORD' => ''],
@@ -147,10 +148,12 @@ try {
         'A complete SMTP configuration must not require setup.'
     );
     EnvironmentFile::write($environmentFilePath, array_replace($values, [
-        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_TRANSPORT' => 'smtp-auth',
         'MAIL_HOST' => '[::1]',
         'MAIL_PORT' => '587',
         'MAIL_ENCRYPTION' => 'tls',
+        'MAIL_USERNAME' => 'smtp-user',
+        'MAIL_PASSWORD' => 'smtp-password',
     ]));
     expect(
         !Config::fromEnvironment($directory . '/missing-runtime.env', $environmentFilePath)->isSetupRequired(),
@@ -225,13 +228,43 @@ try {
     foreach (['MAIL_TRANSPORT', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD', 'MAIL_ENCRYPTION'] as $key) {
         expect(str_contains($emptyHtml, 'name="' . $key . '"'), 'The setup form is missing SMTP setting ' . $key);
     }
+    expect(str_contains($emptyHtml, 'SMTP (ohne Authentifizierung)')
+        && str_contains($emptyHtml, 'SMTP mit Authentifizierung'),
+        'The setup form must distinguish authenticated and unauthenticated SMTP.');
+    $form = new ReflectionMethod(SetupWizard::class, 'form');
+    $_SESSION['_database_connection_setup'] = array_replace($mailValues, [
+        'MAIL_TRANSPORT' => 'smtp-auth',
+        'MAIL_HOST' => 'smtp.example.test',
+        'MAIL_PORT' => '',
+        'MAIL_USERNAME' => 'smtp-user',
+        'MAIL_PASSWORD' => 'smtp-password',
+        'MAIL_ENCRYPTION' => '',
+    ]);
+    $authenticatedForm = $form->invoke($wizard, '', 'application');
+    expect(str_contains($authenticatedForm, '<option value="smtp-auth" selected>SMTP mit Authentifizierung</option>')
+        && str_contains($authenticatedForm, 'name="MAIL_PORT" value="587"')
+        && str_contains($authenticatedForm, '<option value="tls" selected>STARTTLS (empfohlen)</option>'),
+        'Authenticated SMTP should default to STARTTLS on port 587.');
+    $_SESSION['_database_connection_setup'] = array_replace($mailValues, [
+        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_HOST' => 'smtp.example.test',
+        'MAIL_PORT' => '',
+        'MAIL_USERNAME' => '',
+        'MAIL_PASSWORD' => '',
+        'MAIL_ENCRYPTION' => 'none',
+    ]);
+    $unauthenticatedForm = $form->invoke($wizard, '', 'application');
+    expect(str_contains($unauthenticatedForm, '<option value="smtp" selected>SMTP (ohne Authentifizierung)</option>')
+        && str_contains($unauthenticatedForm, 'name="MAIL_PORT" value="25"')
+        && preg_match('/<select[^>]*name="MAIL_ENCRYPTION"[^>]*disabled[^>]*>/', $unauthenticatedForm) === 1,
+        'Unauthenticated SMTP should default to port 25 and disable authentication settings.');
     expect(
         preg_match('/<input[^>]*name="MAIL_PASSWORD"[^>]*>/', $emptyHtml, $smtpPasswordInput) === 1
             && !str_contains($smtpPasswordInput[0], 'value='),
         'SMTP passwords must never be rendered back into the setup page.'
     );
     $validSmtpValues = array_replace($mailValues, [
-        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_TRANSPORT' => 'smtp-auth',
         'MAIL_HOST' => 'smtp.example.test',
         'MAIL_PORT' => '587',
         'MAIL_USERNAME' => 'smtp-user',
@@ -243,13 +276,13 @@ try {
         'MAIL_TRANSPORT' => 'smtp',
         'MAIL_HOST' => '[::1]',
         'MAIL_PORT' => '587',
-        'MAIL_ENCRYPTION' => 'tls',
+        'MAIL_ENCRYPTION' => '',
     ]);
-    expect($validate->invoke($wizard, $ipv6SmtpValues) === $ipv6SmtpValues, 'A valid bracketed IPv6 SMTP host was rejected.');
+    expect($validate->invoke($wizard, $ipv6SmtpValues)['MAIL_ENCRYPTION'] === 'none', 'Unauthenticated SMTP must not configure encryption.');
     foreach ([
         ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => ''],
         ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '65536'],
-        ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_USERNAME' => 'smtp-user', 'MAIL_PASSWORD' => ''],
+        ['MAIL_TRANSPORT' => 'smtp-auth', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_ENCRYPTION' => 'tls', 'MAIL_USERNAME' => 'smtp-user', 'MAIL_PASSWORD' => ''],
     ] as $invalidSmtpValues) {
         try {
             $validate->invoke($wizard, array_replace($validSmtpValues, $invalidSmtpValues));
@@ -296,7 +329,7 @@ try {
     expect(!str_contains($reviewHtml, 'runtime-password'), 'The review exposed the database password.');
     expect(str_contains($reviewHtml, 'Dies bestätigt noch keine Zustellung'), 'The review must distinguish handoff from delivery.');
     $_SESSION['_database_connection_setup'] = array_replace($values, [
-        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_TRANSPORT' => 'smtp-auth',
         'MAIL_HOST' => 'smtp.example.test',
         'MAIL_PORT' => '587',
         'MAIL_USERNAME' => 'smtp-user',

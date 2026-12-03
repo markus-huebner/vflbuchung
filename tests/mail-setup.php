@@ -20,6 +20,7 @@ $directory = (string) getenv('VFL_MAIL_TEST_DIRECTORY');
 if ($scenario === '--smtp-server') {
     $readyPath = $argv[2] ?? '';
     $resultPath = $argv[3] ?? '';
+    $rejectAuthentication = ($argv[4] ?? '') === 'reject-auth';
     $server = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
     expect(is_resource($server), 'Could not start the local SMTP test server: ' . $errorMessage);
     $address = stream_socket_get_name($server, false);
@@ -51,20 +52,20 @@ if ($scenario === '--smtp-server') {
             $username = base64_decode(trim((string) fgets($client)), true) ?: '';
             fwrite($client, "334 UGFzc3dvcmQ6\r\n");
             $password = base64_decode(trim((string) fgets($client)), true) ?: '';
-            fwrite($client, "235 2.7.0 authenticated\r\n");
+            fwrite($client, $rejectAuthentication ? "535 5.7.8 Authentication credentials invalid\r\n" : "235 2.7.0 authenticated\r\n");
         } elseif (str_starts_with($command, 'AUTH PLAIN ')) {
             $credentials = base64_decode(substr($command, strlen('AUTH PLAIN ')), true);
             $parts = explode("\0", $credentials === false ? '' : $credentials);
             $username = $parts[1] ?? '';
             $password = $parts[2] ?? '';
-            fwrite($client, "235 2.7.0 authenticated\r\n");
+            fwrite($client, $rejectAuthentication ? "535 5.7.8 Authentication credentials invalid\r\n" : "235 2.7.0 authenticated\r\n");
         } elseif ($command === 'AUTH PLAIN') {
             fwrite($client, "334\r\n");
             $credentials = base64_decode(trim((string) fgets($client)), true);
             $parts = explode("\0", $credentials === false ? '' : $credentials);
             $username = $parts[1] ?? '';
             $password = $parts[2] ?? '';
-            fwrite($client, "235 2.7.0 authenticated\r\n");
+            fwrite($client, $rejectAuthentication ? "535 5.7.8 Authentication credentials invalid\r\n" : "235 2.7.0 authenticated\r\n");
         } elseif (str_starts_with($command, 'MAIL FROM:') || str_starts_with($command, 'RCPT TO:')) {
             fwrite($client, "250 2.1.0 accepted\r\n");
         } elseif ($command === 'DATA') {
@@ -123,13 +124,14 @@ if ($scenario !== '') {
         $values['MAIL_FROM_NAME'] = 'Setup <Club> & Test';
     }
     $config = Config::fromEnvironment()->withOverrides($values);
-    if ($scenario === '--send-smtp') {
+    if (in_array($scenario, ['--send-smtp', '--send-smtp-no-auth'], true)) {
+        $authenticated = $scenario === '--send-smtp';
         $config = $config->withOverrides([
-            'MAIL_TRANSPORT' => 'smtp',
+            'MAIL_TRANSPORT' => $authenticated ? 'smtp-auth' : 'smtp',
             'MAIL_HOST' => '127.0.0.1',
             'MAIL_PORT' => (string) file_get_contents($directory . '/smtp-port'),
-            'MAIL_USERNAME' => 'smtp-test-user',
-            'MAIL_PASSWORD' => 'smtp-test-password',
+            'MAIL_USERNAME' => $authenticated ? 'smtp-test-user' : '',
+            'MAIL_PASSWORD' => $authenticated ? 'smtp-test-password' : '',
             'MAIL_ENCRYPTION' => 'none',
         ]);
         (new Mailer($config))->send(
@@ -148,6 +150,46 @@ if ($scenario !== '') {
                 '<p>Grüße als HTML</p>',
                 'Grüße als Text'
             );
+        }
+        exit;
+    }
+    if ($scenario === '--setup-smtp-auth-failure') {
+        Security::startSession();
+        $_SESSION['_setup_database_verified'] = true;
+        $_SESSION['_database_connection_setup'] = array_replace($values, [
+            'APP_ENV' => 'local',
+            'APP_URL' => 'https://setup.example.test',
+            'MAIL_TRANSPORT' => 'smtp-auth',
+            'MAIL_HOST' => '127.0.0.1',
+            'MAIL_PORT' => (string) file_get_contents($directory . '/smtp-port'),
+            'MAIL_USERNAME' => 'smtp-test-user',
+            'MAIL_PASSWORD' => 'stale-smtp-password',
+            'MAIL_ENCRYPTION' => 'none',
+        ]);
+        $_POST = [
+            'APP_ENV' => 'local',
+            'APP_URL' => 'https://setup.example.test',
+            'MAIL_TRANSPORT' => 'smtp-auth',
+            'MAIL_HOST' => '127.0.0.1',
+            'MAIL_PORT' => (string) file_get_contents($directory . '/smtp-port'),
+            'MAIL_USERNAME' => 'smtp-test-user',
+            'MAIL_PASSWORD' => '',
+            'MAIL_ENCRYPTION' => 'none',
+            'MAIL_FROM' => 'setup@example.test',
+            'MAIL_FROM_NAME' => 'Setup Test',
+            'MAIL_REPLY_TO' => '',
+            'MAIL_TEST_RECIPIENT' => 'test@example.test',
+        ];
+        try {
+            (new ReflectionMethod(SetupWizard::class, 'verifyApplicationDetails'))->invoke(new SetupWizard($config));
+            throw new LogicException('A rejected SMTP authentication must fail setup.');
+        } catch (RuntimeException $exception) {
+            expect(str_contains($exception->getMessage(), 'SMTP-Anmeldung wurde abgelehnt'),
+                'SMTP authentication failure should identify rejected credentials.');
+            expect($_SESSION['_database_connection_setup']['MAIL_PASSWORD'] === '',
+                'A rejected SMTP password must be cleared so a retry requires re-entry.');
+        } finally {
+            session_destroy();
         }
         exit;
     }
@@ -269,34 +311,59 @@ try {
         }
     }
     expect($replyToCount === 1, 'Only a nonempty Reply-To may add a reply header.');
-    $readyPath = $directory . '/smtp-port';
-    $resultPath = $directory . '/smtp-result.json';
-    $server = proc_open([PHP_BINARY, __FILE__, '--smtp-server', $readyPath, $resultPath], [
-        0 => ['pipe', 'r'],
-        1 => ['pipe', 'w'],
-        2 => ['pipe', 'w'],
-    ], $serverPipes, null, array_merge(getenv(), ['VFL_MAIL_TEST_DIRECTORY' => $directory]));
-    expect(is_resource($server), 'Could not start the SMTP server scenario.');
-    fclose($serverPipes[0]);
-    $readyDeadline = microtime(true) + 5;
-    while (!is_file($readyPath) && microtime(true) < $readyDeadline) {
-        usleep(10000);
-    }
-    expect(is_file($readyPath), 'The SMTP test server did not become ready.');
-    $run('--send-smtp');
-    $serverOutput = stream_get_contents($serverPipes[1]);
-    $serverErrors = stream_get_contents($serverPipes[2]);
-    fclose($serverPipes[1]);
-    fclose($serverPipes[2]);
-    expect(proc_close($server) === 0, 'SMTP test server failed: ' . $serverOutput . $serverErrors);
-    $smtpResult = json_decode((string) file_get_contents($resultPath), true, 512, JSON_THROW_ON_ERROR);
-    expect($smtpResult['username'] === 'smtp-test-user' && $smtpResult['password'] === 'smtp-test-password',
-        'SMTP authentication credentials were not sent.');
-    expect(str_contains($smtpResult['message'], 'To: recipient@example.test')
-        && str_contains($smtpResult['message'], 'Authenticated SMTP test')
-        && str_contains($smtpResult['message'], 'SMTP HTML body')
-        && str_contains($smtpResult['message'], 'SMTP text body'),
-        'SMTP did not hand off the expected message.');
+    $runSmtpScenario = static function (
+        string $scenario,
+        string $username,
+        string $password,
+        bool $rejectAuthentication = false,
+        bool $expectMessage = true
+    ) use ($directory, $run): void {
+        $readyPath = $directory . '/smtp-port';
+        $resultPath = $directory . '/smtp-result.json';
+        foreach ([$readyPath, $resultPath] as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+        $server = proc_open([
+            PHP_BINARY,
+            __FILE__,
+            '--smtp-server',
+            $readyPath,
+            $resultPath,
+            $rejectAuthentication ? 'reject-auth' : '',
+        ], [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ], $serverPipes, null, array_merge(getenv(), ['VFL_MAIL_TEST_DIRECTORY' => $directory]));
+        expect(is_resource($server), 'Could not start the SMTP server scenario.');
+        fclose($serverPipes[0]);
+        $readyDeadline = microtime(true) + 5;
+        while (!is_file($readyPath) && microtime(true) < $readyDeadline) {
+            usleep(10000);
+        }
+        expect(is_file($readyPath), 'The SMTP test server did not become ready.');
+        $run($scenario);
+        $serverOutput = stream_get_contents($serverPipes[1]);
+        $serverErrors = stream_get_contents($serverPipes[2]);
+        fclose($serverPipes[1]);
+        fclose($serverPipes[2]);
+        expect(proc_close($server) === 0, 'SMTP test server failed: ' . $serverOutput . $serverErrors);
+        $smtpResult = json_decode((string) file_get_contents($resultPath), true, 512, JSON_THROW_ON_ERROR);
+        expect($smtpResult['username'] === $username && $smtpResult['password'] === $password,
+            'SMTP authentication did not match the selected transport.');
+        if ($expectMessage) {
+            expect(str_contains($smtpResult['message'], 'To: recipient@example.test')
+                && str_contains($smtpResult['message'], 'Authenticated SMTP test')
+                && str_contains($smtpResult['message'], 'SMTP HTML body')
+                && str_contains($smtpResult['message'], 'SMTP text body'),
+                'SMTP did not hand off the expected message.');
+        }
+    };
+    $runSmtpScenario('--send-smtp', 'smtp-test-user', 'smtp-test-password');
+    $runSmtpScenario('--send-smtp-no-auth', '', '');
+    $runSmtpScenario('--setup-smtp-auth-failure', 'smtp-test-user', 'stale-smtp-password', true, false);
     $run('--send-failure', true);
     $run('--disabled-mail', false, true);
     $run('--invalid-recipient');

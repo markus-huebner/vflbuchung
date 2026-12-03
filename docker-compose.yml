@@ -73,6 +73,9 @@ services:
     restart: unless-stopped
     ports:
       - "8103:8025"
+    environment:
+      MP_SMTP_AUTH: mailpit:mailpit-local-password
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
 
 volumes:
   db_data:

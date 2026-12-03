@@ -44,6 +44,64 @@ if (['pitch', 'bus', 'cabin'].includes(linkedResourceType)) {
 const app = window.VereinApp || {};
 const bookingTypesByCode = new Map((app.bookingTypes || []).map((type) => [type.code, type]));
 
+const setupMailTransport = document.querySelector('#setup-mail-transport');
+if (setupMailTransport) {
+  const smtpFields = document.querySelector('#setup-smtp-fields');
+  const smtpAuthFields = document.querySelector('#setup-smtp-auth-fields');
+  const smtpPort = document.querySelector('#setup-mail-port');
+  const smtpEncryption = document.querySelector('#setup-mail-encryption');
+  const smtpUsername = document.querySelector('#setup-mail-username');
+  const smtpPassword = document.querySelector('#setup-mail-password');
+  let autoPort = '';
+  let previousTransport = setupMailTransport.value;
+  let lastAuthEncryption = setupMailTransport.value === 'smtp-auth'
+    ? smtpEncryption.value || 'tls'
+    : 'tls';
+
+  const recommendedPort = () => {
+    if (setupMailTransport.value !== 'smtp-auth') return '25';
+    return smtpEncryption.value === 'ssl' ? '465' : '587';
+  };
+  if (smtpPort.value === recommendedPort()) autoPort = smtpPort.value;
+  const updateSmtpFields = (updatePort = false) => {
+    const smtpEnabled = ['smtp', 'smtp-auth'].includes(setupMailTransport.value);
+    const authEnabled = setupMailTransport.value === 'smtp-auth';
+    if (updatePort && (!smtpPort.value || smtpPort.value === autoPort)) {
+      smtpPort.value = recommendedPort();
+      autoPort = smtpPort.value;
+    } else if (updatePort) {
+      autoPort = '';
+    }
+
+    smtpFields.hidden = !smtpEnabled;
+    smtpAuthFields.hidden = !authEnabled;
+    for (const field of smtpFields.querySelectorAll('input, select')) {
+      const authField = field !== smtpPort && field.id !== 'setup-mail-host';
+      field.disabled = authField ? !authEnabled : !smtpEnabled;
+      field.required = authField
+        ? authEnabled && (field !== smtpPassword
+          || smtpPassword.dataset.hasSavedPassword !== 'true'
+          || smtpUsername.value !== smtpPassword.dataset.savedUsername)
+        : smtpEnabled;
+    }
+  };
+
+  setupMailTransport.addEventListener('change', () => {
+    if (previousTransport === 'smtp-auth') lastAuthEncryption = smtpEncryption.value;
+    if (setupMailTransport.value === 'smtp-auth' && previousTransport !== 'smtp-auth') {
+      smtpEncryption.value = lastAuthEncryption;
+    }
+    previousTransport = setupMailTransport.value;
+    updateSmtpFields(true);
+  });
+  smtpEncryption.addEventListener('change', () => {
+    if (setupMailTransport.value === 'smtp-auth') lastAuthEncryption = smtpEncryption.value;
+    updateSmtpFields(true);
+  });
+  smtpUsername.addEventListener('input', () => updateSmtpFields());
+  updateSmtpFields(true);
+}
+
 function bookingTypeInfo(code) {
   return bookingTypesByCode.get(code) || null;
 }
