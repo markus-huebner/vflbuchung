@@ -36,6 +36,7 @@ final class BookingService
 
         $this->pdo->beginTransaction();
         try {
+            $this->lockLegacyTournamentCode($groupData['event_type']);
             if ($resourceMode === 'pitch') {
                 $resourceIds = $this->resolvePitchRows($pitchRows);
             }
@@ -1174,6 +1175,7 @@ final class BookingService
         $approved = 0;
         $approvalGroupId = null;
         try {
+            $this->lockLegacyTournamentCode($input['details']['event_type']);
             if ($input['resource_mode'] === 'pitch') {
                 $input['resource_ids'] = $this->resolvePitchRows($input['pitch_rows']);
             }
@@ -1704,6 +1706,18 @@ final class BookingService
         );
         $statement->execute($ids);
         $statement->fetchAll();
+    }
+
+    private function lockLegacyTournamentCode(string $code): void
+    {
+        if ($code !== 'custom-turnier') {
+            return;
+        }
+        $statement = $this->pdo->prepare('SELECT code FROM booking_types WHERE code = ? FOR SHARE');
+        $statement->execute([$code]);
+        if ($statement->fetchColumn() === false) {
+            throw new RuntimeException('Die Buchungsart wurde inzwischen geändert. Bitte öffne die Buchung erneut.');
+        }
     }
 
     private function lockOccurrenceResources(array $occurrenceIds, array $additionalResourceIds = []): void

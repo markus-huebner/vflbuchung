@@ -44,8 +44,9 @@ if ($resourceNames -contains $mojibakeSouthName) {
 }
 $expectedResources = @(
     $southName, "Platz 1 Nord", "Platz 2", "Platz 3",
-    "Platz 4 Ost", "Platz 4 West", "Platz 5", "Vereinsbus",
-    "Kabine 1", "Kabine 2", "Kabine 3", "Kabine 4", "Kabine 5", "Kabine 6"
+    "Platz 4 Ost (5vs5)", "Platz 4 West (7vs7)", "Platz 5", "Vereinsbus",
+    "Kabine 1", "Kabine 2", "Kabine 3", "Kabine 4", "Kabine 5", "Kabine 6",
+    "SZ Kabine 1", "SZ Kabine 2", "SZ Kabine 3", "SZ Kabine 4", "SZ Kabine 5", "SZ Kabine 6"
 )
 foreach ($name in $expectedResources) {
     if ($resourceNames -notcontains $name) {

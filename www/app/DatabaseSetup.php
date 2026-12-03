@@ -193,6 +193,56 @@ final class DatabaseSetup
                     }
                 }
             }
+
+        }
+
+        $this->migrateTournamentCode();
+    }
+
+    private function migrateTournamentCode(): void
+    {
+        if (!$this->hasTable('app_settings') || !$this->hasTable('booking_occurrences')) {
+            return;
+        }
+        $marker = 'tournament_booking_type_code_migrated';
+        $check = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?');
+        $check->execute([$marker]);
+        if ($check->fetchColumn() === '1') {
+            return;
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare(
+                "INSERT INTO app_settings (setting_key, setting_value) VALUES (?, '0')
+                 ON DUPLICATE KEY UPDATE setting_key = VALUES(setting_key)"
+            )->execute([$marker]);
+            $lockedMarker = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ? FOR UPDATE');
+            $lockedMarker->execute([$marker]);
+            if ($lockedMarker->fetchColumn() === '1') {
+                $this->pdo->commit();
+                return;
+            }
+
+            $types = $this->pdo->query(
+                "SELECT code, name FROM booking_types WHERE code IN ('custom-turnier', 'turnier') ORDER BY code FOR UPDATE"
+            )->fetchAll(PDO::FETCH_KEY_PAIR);
+            if (($types['custom-turnier'] ?? null) === 'Turnier') {
+                if (isset($types['turnier'])) {
+                    error_log('Der Buchungsart-Code custom-turnier konnte nicht auf turnier geändert werden: Der Zielcode ist bereits vergeben.');
+                    $this->pdo->rollBack();
+                    return;
+                }
+                $this->pdo->exec("UPDATE booking_types SET code = 'turnier' WHERE code = 'custom-turnier'");
+                $this->pdo->exec("UPDATE booking_occurrences SET event_type = 'turnier' WHERE event_type = 'custom-turnier'");
+            }
+            $this->pdo->prepare("UPDATE app_settings SET setting_value = '1' WHERE setting_key = ?")->execute([$marker]);
+            $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
         }
     }
 

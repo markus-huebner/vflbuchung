@@ -516,6 +516,19 @@ BEGIN
         ('vflbuchung-example-202610-202703:source-2027-03-13-r1-840-960-b', 'B', 'Senioren 1 FC Thalhofen', '2027-03-13 14:00:00', '2027-03-13 16:00:00', 'Platz 1 Nord', 0);
     -- END PUBLISHED SNAPSHOT
 
+    UPDATE example_booking_plan plan
+    SET plan.pitch_name = CASE
+        WHEN plan.pitch_name = 'Platz 4 Ost' AND EXISTS (
+            SELECT 1 FROM resources r JOIN resource_categories c ON c.id = r.category_id
+            WHERE c.code = 'pitch' AND r.name = 'Platz 4 Ost (5vs5)' AND r.is_active = 1
+        ) THEN 'Platz 4 Ost (5vs5)'
+        WHEN plan.pitch_name = 'Platz 4 West' AND EXISTS (
+            SELECT 1 FROM resources r JOIN resource_categories c ON c.id = r.category_id
+            WHERE c.code = 'pitch' AND r.name = 'Platz 4 West (7vs7)' AND r.is_active = 1
+        ) THEN 'Platz 4 West (7vs7)'
+        ELSE plan.pitch_name
+    END;
+
     IF EXISTS (
         SELECT 1 FROM example_booking_plan plan
         WHERE NOT EXISTS (

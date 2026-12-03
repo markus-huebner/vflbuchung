@@ -141,9 +141,10 @@ final class BookingTypeService
     private const COLOR_LEVELS = ['dark', 'medium', 'light', 'pale'];
 
     private const DEFAULTS = [
-        ['code' => 'training', 'name' => 'Training', 'color' => 'green-medium', 'sort_order' => 10, 'trainer_requestable' => true],
+        ['code' => 'training', 'name' => 'Training', 'color' => 'green-light', 'sort_order' => 10, 'trainer_requestable' => true],
         ['code' => 'match', 'name' => 'Spiel', 'color' => 'blue-medium', 'sort_order' => 20, 'trainer_requestable' => true],
-        ['code' => 'external', 'name' => 'Extern', 'color' => 'orange-medium', 'sort_order' => 30, 'trainer_requestable' => false],
+        ['code' => 'turnier', 'name' => 'Turnier', 'color' => 'red-medium', 'sort_order' => 30, 'trainer_requestable' => true],
+        ['code' => 'external', 'name' => 'Extern', 'color' => 'orange-light', 'sort_order' => 40, 'trainer_requestable' => false],
     ];
 
     public function __construct(private readonly PDO $pdo)

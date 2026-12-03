@@ -1059,4 +1059,18 @@ $resourceService->save('pitch', 'Turnierplatz');
 check(in_array('Turnierplatz', array_column($resourceService->all(), 'name'), true),
     'Adding a configured pitch with the same name must promote the temporary pitch.');
 createBooking('2042-01-05', ['resource_ids' => [$customPitchId]], $actors['trainer']);
+$pdo->exec("INSERT INTO booking_types (code, name, color, sort_order, is_active, trainer_requestable)
+    VALUES ('custom-turnier', 'Turnier', 'red-medium', 50, 1, 1)");
+$legacyTournament = createBooking('2042-02-01', ['event_type' => 'custom-turnier'])[0];
+$service->editOccurrence($legacyTournament, editData($legacyTournament, ['title' => 'Turnier geändert']), $admin);
+check($service->editableOccurrence($legacyTournament, $admin)['event_type'] === 'custom-turnier',
+    'Legacy tournament bookings must remain editable while their type is still available.');
+$pdo->exec("DELETE FROM booking_types WHERE code = 'custom-turnier'");
+$pdo->beginTransaction();
+try {
+    $lockLegacyType = new ReflectionMethod(BookingService::class, 'lockLegacyTournamentCode');
+    fails(fn() => $lockLegacyType->invoke($service, 'custom-turnier'), 'inzwischen geändert');
+} finally {
+    $pdo->rollBack();
+}
 echo "Full booking editing checks passed.\n";

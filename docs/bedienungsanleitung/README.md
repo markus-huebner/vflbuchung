@@ -192,6 +192,7 @@ Jeder angemeldete Benutzer kann über **Mein Profil** den eigenen Vor- und Nachn
 - Die Einstellungen enthalten für Plätze, Fahrzeuge und Kabinen jeweils einen eigenen Menüpunkt. Über **+** legst du eine Ressource in der ausgewählten Kategorie an; bestehende Ressourcen kannst du umbenennen, deaktivieren oder wieder aktivieren.
 - Kabinen können beim Anlegen oder Bearbeiten als **Standardkabine** markiert werden. Aktive Standardkabinen erscheinen immer im Kabinenplan; andere nur bei Belegung am angezeigten Tag beziehungsweise in der angezeigten Woche. Bisherige Kabinen sind zunächst Standardkabinen.
 - Ressourcen innerhalb ihrer Kategorie per Drag-and-drop sortieren. Der gesamte umrandete Kategorieabschnitt ist ein gültiger Ablagebereich; außerhalb wird die Änderung verworfen. Der Sortiergriff kann auch mit den Pfeiltasten bedient werden. Im Platz- und Kabinenplan gilt diese Reihenfolge; danach folgen freie Namen alphabetisch. Die Platzauswahl folgt ebenfalls der Verwaltungsreihenfolge, die Kabinenvorschläge bleiben alphabetisch sortiert.
+- Wird ein Platz oder eine Kabine auf einen bereits verwendeten freien Namen umbenannt, werden dessen Buchungen auf die verwaltete Ressource übernommen. Sind beide Namen demselben Termin zugeordnet, muss zuerst eine der Zuordnungen entfernt werden.
 - Beim Löschen einer Ressource werden auch Buchungen entfernt, die sie verwenden. Prüfe deshalb vor dem Löschen, ob die Ressource noch benötigt wird.
 
 Der Ressourcentyp einer bereits verwendeten Ressource kann nicht geändert werden.

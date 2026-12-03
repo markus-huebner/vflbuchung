@@ -78,21 +78,66 @@ final class ResourceService
 
         $this->pdo->beginTransaction();
         try {
+            $category = $this->pdo->prepare('SELECT category_id FROM resources WHERE id = :id');
+            $category->execute(['id' => $id]);
+            $categoryId = $category->fetchColumn();
+            if ($categoryId === false) {
+                throw new RuntimeException('Die Ressource wurde nicht gefunden.');
+            }
+            $this->pdo->prepare('SELECT id FROM resource_categories WHERE id = :id FOR UPDATE')
+                ->execute(['id' => $categoryId]);
             $existing = $this->pdo->prepare(
-                'SELECT r.id, rc.code AS type
+                'SELECT r.id, rc.code AS type, r.is_booking_cabin, r.is_booking_pitch
                  FROM resources r
                  JOIN resource_categories rc ON rc.id = r.category_id
-                 WHERE r.id = :id
+                 WHERE r.category_id = :category_id AND (r.id = :id OR r.name = :name)
+                 ORDER BY r.id
                  FOR UPDATE'
             );
-            $existing->execute(['id' => $id]);
-            $resource = $existing->fetch();
-            if ($resource === false) {
+            $existing->execute(['category_id' => $categoryId, 'id' => $id, 'name' => $name]);
+            $resource = null;
+            $sameName = null;
+            foreach ($existing->fetchAll() as $row) {
+                if ((int) $row['id'] === $id) {
+                    $resource = $row;
+                } else {
+                    $sameName = $row;
+                }
+            }
+            if ($resource === null) {
                 throw new RuntimeException('Die Ressource wurde nicht gefunden.');
             }
 
             if ($type !== '' && $resource['type'] !== $type) {
                 throw new RuntimeException('Die Kategorie einer Ressource kann nach dem Anlegen nicht mehr geändert werden.');
+            }
+
+            if ($sameName !== null) {
+                $isCustom = $resource['type'] === 'cabin' && (bool) $sameName['is_booking_cabin']
+                    || $resource['type'] === 'pitch' && (bool) $sameName['is_booking_pitch'];
+                if (!$isCustom) {
+                    throw new RuntimeException('Eine Ressource mit diesem Namen ist in dieser Kategorie bereits vorhanden.');
+                }
+                $customId = (int) $sameName['id'];
+                foreach ([
+                    ['booking_cabin_assignments', 'cabin_id'],
+                    ['booking_resource_assignments', 'resource_id'],
+                ] as [$table, $column]) {
+                    $overlap = $this->pdo->prepare(
+                        "SELECT 1 FROM {$table} original
+                         JOIN {$table} custom ON custom.occurrence_id = original.occurrence_id
+                         WHERE original.{$column} = ? AND custom.{$column} = ? LIMIT 1"
+                    );
+                    $overlap->execute([$id, $customId]);
+                    if ($overlap->fetchColumn() !== false) {
+                        throw new RuntimeException(
+                            'Ein Termin enthält bereits beide Ressourcen. Entferne zuerst eine der beiden Zuordnungen.'
+                        );
+                    }
+                    $this->pdo->prepare("UPDATE {$table} SET {$column} = ? WHERE {$column} = ?")
+                        ->execute([$id, $customId]);
+                }
+                $this->pdo->prepare('DELETE FROM resources WHERE id = ?')->execute([$customId]);
             }
 
             if ($resource['type'] === 'cabin' && $standardCabin !== null) {

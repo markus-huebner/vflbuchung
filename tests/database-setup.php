@@ -121,6 +121,75 @@ $status = $setup->status();
 if (!$status['schema_complete']) {
     throw new RuntimeException('The setup did not create the complete application schema.');
 }
+$resourceRows = $pdo->query(
+    "SELECT c.code, r.name, r.sort_order, r.is_active, r.is_standard_cabin
+     FROM resources r JOIN resource_categories c ON c.id = r.category_id
+     ORDER BY c.sort_order, r.sort_order, r.name"
+)->fetchAll();
+$expectedResources = [];
+foreach ([
+    'pitch' => ['Platz 1 Süd', 'Platz 1 Nord', 'Platz 2', 'Platz 3', 'Platz 4 Ost (5vs5)', 'Platz 4 West (7vs7)', 'Platz 5'],
+    'bus' => ['Vereinsbus'],
+    'cabin' => ['Kabine 1', 'Kabine 2', 'Kabine 3', 'Kabine 4', 'Kabine 5', 'Kabine 6',
+        'SZ Kabine 1', 'SZ Kabine 2', 'SZ Kabine 3', 'SZ Kabine 4', 'SZ Kabine 5', 'SZ Kabine 6'],
+] as $type => $names) {
+    foreach ($names as $order => $name) {
+        $expectedResources[] = [$type, $name, $order, 1, $type === 'cabin' && $order >= 6 ? 0 : 1];
+    }
+}
+$actualResources = array_map(static fn(array $row): array => [
+    $row['code'], $row['name'], (int) $row['sort_order'], (int) $row['is_active'], (int) $row['is_standard_cabin'],
+], $resourceRows);
+if ($actualResources !== $expectedResources) {
+    throw new RuntimeException('New installations must use the current resource names, order, and cabin flags.');
+}
+$expectedTypes = [
+    ['training', 'Training', 'green-light', 10, 1, 1],
+    ['match', 'Spiel', 'blue-medium', 20, 1, 1],
+    ['turnier', 'Turnier', 'red-medium', 30, 1, 1],
+    ['external', 'Extern', 'orange-light', 40, 1, 0],
+];
+$normalizeType = static fn(array $row): array => [
+    $row['code'], $row['name'], $row['color'], (int) $row['sort_order'],
+    (int) $row['is_active'], (int) $row['trainer_requestable'],
+];
+$actualTypes = array_map($normalizeType, $pdo->query(
+    'SELECT code, name, color, sort_order, is_active, trainer_requestable FROM booking_types ORDER BY sort_order, name'
+)->fetchAll());
+if ($actualTypes !== $expectedTypes || array_map($normalizeType, BookingTypeService::defaults()) !== $expectedTypes) {
+    throw new RuntimeException('New booking types and fallback defaults must match the current settings and requested order.');
+}
+$pdo->exec("INSERT INTO booking_types (code, name, color, sort_order, is_active, trainer_requestable)
+    VALUES ('custom-turnier', 'Turnier', 'purple', 77, 0, 0)");
+$pdo->exec('INSERT INTO booking_groups () VALUES ()');
+$tournamentGroup = (int) $pdo->lastInsertId();
+$pdo->exec("INSERT INTO booking_occurrences (group_id, occurrence_no, event_type, title, starts_at, ends_at, status)
+    VALUES ($tournamentGroup, 0, 'custom-turnier', 'Turnier A', '2041-01-03 10:00:00', '2041-01-03 11:00:00', 'confirmed'),
+           ($tournamentGroup, 1, 'custom-turnier', 'Turnier B', '2041-01-04 10:00:00', '2041-01-04 11:00:00', 'pending')");
+$setup->migrate();
+if ((int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code IN ('custom-turnier', 'turnier')")->fetchColumn() !== 2
+    || (int) $pdo->query("SELECT COUNT(*) FROM booking_occurrences WHERE group_id = $tournamentGroup AND event_type = 'custom-turnier'")->fetchColumn() !== 2) {
+    throw new RuntimeException('A conflicting target code must preserve both booking types and all bookings.');
+}
+$pdo->exec("DELETE FROM booking_types WHERE code = 'turnier'");
+$setup->migrate();
+$migratedType = $pdo->query(
+    "SELECT code, name, color, sort_order, is_active, trainer_requestable FROM booking_types WHERE code = 'turnier'"
+)->fetch();
+if ($normalizeType($migratedType) !== ['turnier', 'Turnier', 'purple', 77, 0, 0]
+    || (int) $pdo->query("SELECT COUNT(*) FROM booking_occurrences WHERE group_id = $tournamentGroup AND event_type = 'turnier'")->fetchColumn() !== 2
+    || (int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code = 'custom-turnier'")->fetchColumn() !== 0) {
+    throw new RuntimeException('Tournament code migration must retain settings and all booking occurrences.');
+}
+$pdo->exec("INSERT INTO booking_types (code, name, color, sort_order, is_active, trainer_requestable)
+    VALUES ('custom-turnier', 'Turnier', 'green-light', 88, 1, 1)");
+$setup->migrate();
+if ((int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code = 'custom-turnier'")->fetchColumn() !== 1) {
+    throw new RuntimeException('The one-time migration must not change later custom booking types.');
+}
+$pdo->exec("DELETE FROM booking_types WHERE code = 'custom-turnier'");
+$pdo->exec("DELETE FROM booking_groups WHERE id = $tournamentGroup");
+$pdo->exec("UPDATE booking_types SET color = 'red-medium', sort_order = 30, is_active = 1, trainer_requestable = 1 WHERE code = 'turnier'");
 foreach (['source_key', 'destination', 'purpose', 'driver_name'] as $column) {
     if ($pdo->query("SHOW COLUMNS FROM booking_occurrences LIKE '$column'")->fetch() !== false) {
         throw new RuntimeException("The removed column $column must not exist in new installations.");
@@ -172,6 +241,17 @@ if ($adminResult !== ['admin_count' => 1, 'logged_in' => true, 'booking_count' =
 }
 session_destroy();
 
+$pdo->exec("UPDATE resources SET name = 'Individueller Platz' WHERE name = 'Platz 4 Ost (5vs5)'");
+$pdo->exec("DELETE FROM resources WHERE name = 'SZ Kabine 6'");
+$pdo->exec("DELETE FROM booking_types WHERE code = 'turnier'");
+$preservedResources = $pdo->query('SELECT * FROM resources ORDER BY id')->fetchAll();
+$preservedTypes = $pdo->query('SELECT * FROM booking_types ORDER BY code')->fetchAll();
+$setup->initialize(false);
+if ($pdo->query('SELECT * FROM resources ORDER BY id')->fetchAll() !== $preservedResources
+    || $pdo->query('SELECT * FROM booking_types ORDER BY code')->fetchAll() !== $preservedTypes) {
+    throw new RuntimeException('Keeping an existing installation must not add or modify resources or booking types.');
+}
+
 $pdo->exec("INSERT INTO booking_groups (created_by) SELECT id FROM users WHERE role = 'admin' LIMIT 1");
 $groupId = (int) $pdo->lastInsertId();
 $pdo->exec("INSERT INTO booking_occurrences (group_id, event_type, title, private_notes, starts_at, ends_at, status)
@@ -200,7 +280,6 @@ if ($beforeMigration !== $afterMigration) {
 }
 
 $pdo->exec("UPDATE booking_types SET name = 'Training angepasst', color = 'purple' WHERE code = 'training'");
-$pdo->exec("DELETE FROM app_settings WHERE setting_key = 'external_booking_type_renamed'");
 $pdo->exec("UPDATE booking_types SET name = 'Externe Belegung' WHERE code = 'external'");
 $pdo->exec('ALTER TABLE booking_types DROP COLUMN trainer_requestable');
 $setup->initialize(false);
@@ -217,10 +296,9 @@ if ($migratedTraining['name'] !== 'Training angepasst'
     || $migratedTraining['color'] !== 'purple'
     || (int) $migratedTraining['trainer_requestable'] !== 1
     || (int) $migratedExternalPermission !== 0
-    || $migratedExternalName !== 'Extern') {
+    || $migratedExternalName !== 'Externe Belegung') {
     throw new RuntimeException('The schema migration must preserve booking types and apply compatible trainer defaults.');
 }
-$pdo->exec("UPDATE booking_types SET name = 'Externe Belegung' WHERE code = 'external'");
 $setup->initialize(false);
 if ($pdo->query("SELECT name FROM booking_types WHERE code = 'external'")->fetchColumn() !== 'Externe Belegung') {
     throw new RuntimeException('The booking type migration must not overwrite a later custom name.');
@@ -265,7 +343,7 @@ $defaultTrainerPermissions = array_map('intval', $pdo->query(
 if ($resetUserCount !== 0
     || $resourceCount === 0
     || !$setup->status()['schema_complete']
-    || $defaultTrainerPermissions !== ['external' => 0, 'match' => 1, 'training' => 1]) {
+    || $defaultTrainerPermissions !== ['external' => 0, 'match' => 1, 'training' => 1, 'turnier' => 1]) {
     throw new RuntimeException('The recreate operation did not reset and rebuild the application schema.');
 }
 

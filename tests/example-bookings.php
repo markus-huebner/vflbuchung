@@ -122,7 +122,12 @@ foreach ($sourceRows as [, $marker, $sourceType, $title, $start, $end, $pitch]) 
     $title = str_replace("''", "'", $title);
     $pitch = str_replace("''", "'", $pitch);
     $sourceFingerprint[$marker] = implode("\t", [$marker, $sourceTypes[$sourceType], $title, $start, $end, $pitch]);
-    $expected[] = implode("\t", [$title === 'TuL' ? 'external' : $sourceTypes[$sourceType], $title, $start, $end, $pitch]);
+    $currentPitch = match ($pitch) {
+        'Platz 4 Ost' => 'Platz 4 Ost (5vs5)',
+        'Platz 4 West' => 'Platz 4 West (7vs7)',
+        default => $pitch,
+    };
+    $expected[] = implode("\t", [$title === 'TuL' ? 'external' : $sourceTypes[$sourceType], $title, $start, $end, $currentPitch]);
 }
 ksort($sourceFingerprint, SORT_STRING);
 $check(hash('sha256', implode("\n", $sourceFingerprint)) === '02eb13049be8d8f958f0d5d4714b8da06cedd23202a6bb7b1b22f326562ce005',
@@ -161,4 +166,14 @@ $check((int) $pdo->query('SELECT COUNT(*) FROM booking_resource_assignments')->f
 $check((int) $pdo->query("SELECT COUNT(*) FROM booking_resource_assignments WHERE status <> 'confirmed'")->fetchColumn() === 0, 'All assignments must be confirmed.');
 $fails('leerem Buchungsbestand');
 $check((int) $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() === 1, 'Import must not create user accounts.');
+$pdo->exec('DELETE FROM booking_groups');
+$pdo->exec("UPDATE resources SET name = 'Platz 4 Ost' WHERE name = 'Platz 4 Ost (5vs5)'");
+$pdo->exec("UPDATE resources SET name = 'Platz 4 West' WHERE name = 'Platz 4 West (7vs7)'");
+$check($import() === ['planned_bookings' => 437, 'inserted_bookings' => 437],
+    'The example import must also support the previous default pitch names.');
+$legacyPitches = $pdo->query(
+    "SELECT DISTINCT r.name FROM booking_resource_assignments a JOIN resources r ON r.id = a.resource_id
+     WHERE r.name IN ('Platz 4 Ost', 'Platz 4 West') ORDER BY r.name"
+)->fetchAll(PDO::FETCH_COLUMN);
+$check($legacyPitches === ['Platz 4 Ost', 'Platz 4 West'], 'Legacy pitch names must retain their example bookings.');
 echo "Example import: exact source snapshot, current schema, empty-only guard, rollback, resource locking and repeat rejection passed.\n";
