@@ -94,6 +94,23 @@ if ($mode === '--registration-route') {
     exit;
 }
 
+if ($mode === '--booking-api') {
+    $input = json_decode((string) getenv('BOOKING_API_ROUTE'), true, 512, JSON_THROW_ON_ERROR);
+    Security::startSession();
+    if ($input['user_id'] !== null) {
+        $_SESSION['user_id'] = $input['user_id'];
+    }
+    $_GET = array_merge(['api' => $input['api']], $input['query'] ?? []);
+    $_SERVER['REQUEST_METHOD'] = $input['method'];
+    $_POST = array_merge($input['data'] ?? [], ['_csrf' => Security::csrfToken()]);
+    ob_start();
+    (new Application($config, Database::connect($config)))->run();
+    $body = (string) ob_get_clean();
+    echo json_encode(['status' => http_response_code(), 'body' => json_decode($body, true, 512, JSON_THROW_ON_ERROR)], JSON_THROW_ON_ERROR);
+    session_destroy();
+    exit;
+}
+
 if ($mode === '--route') {
     $input = json_decode((string) getenv('EMAIL_LINK_ROUTE'), true, 512, JSON_THROW_ON_ERROR);
     Security::startSession();
@@ -482,12 +499,117 @@ $approvalMail = str_replace("\r\n", "\n", quoted_printable_decode($messages[0]))
 expect(str_contains($approvalMail, "Hallo Trainer Nachname,\n\ndeine Buchungsanfrage wurde freigegeben.")
     && str_contains($approvalMail, "Datum: 10.01.2038\nUhrzeit: 10:00 – 11:30 Uhr"),
     'Requester notifications must use the first name, lowercase introduction and separate date and time.');
+$confirmed = $bookings->editableOccurrence((int) $created['occurrence_id'], $actors['trainer']);
+$changeInput = [
+    'event_type' => $confirmed['event_type'], 'resource_mode' => $confirmed['resource_mode'],
+    'resource_ids' => $confirmed['resource_ids'], 'title' => $confirmed['title'],
+    'combined_title' => $confirmed['title'], 'team_name' => $confirmed['team_name'] ?? '',
+    'private_notes' => $confirmed['private_notes'] ?? '', 'original_title' => $confirmed['title'],
+    'original_team_name' => $confirmed['team_name'] ?? '', 'original_private_notes' => $confirmed['private_notes'] ?? '',
+    'starts_at' => '2038-01-10T12:00', 'ends_at' => '2038-01-10T13:30',
+    'frequency' => 'none', 'scope' => 'one', 'change_snapshot' => $confirmed['change_snapshot'],
+    'pending_version' => $confirmed['pending_version'],
+];
+$bookingApi = static function (
+    string $api, int $userId, array $query = [], string $method = 'GET', array $data = []
+): array {
+    return json_decode(runChild('--booking-api', ['BOOKING_API_ROUTE' => json_encode([
+        'api' => $api, 'method' => $method, 'user_id' => $userId, 'query' => $query, 'data' => $data,
+    ], JSON_THROW_ON_ERROR)]), true, 512, JSON_THROW_ON_ERROR);
+};
+$trainerDetails = $bookingApi('booking-details', $actors['trainer']['id'], [
+    'occurrence_id' => $created['occurrence_id'], 'scope' => 'one',
+]);
+expect(($trainerDetails['body']['change_snapshot'] ?? '') === $confirmed['change_snapshot'],
+    'The booking details API must authorize the original trainer and return a change snapshot.');
+$foreignDetails = $bookingApi('booking-details', $actors['trainer']['id'], [
+    'occurrence_id' => 999999999, 'scope' => 'one',
+]);
+expect(isset($foreignDetails['body']['error']), 'Booking details must reject an unknown occurrence.');
+$denied = $bookingApi('confirmed-change-request', $actors['manager']['id'], [], 'POST',
+    $changeInput + ['occurrence_id' => $created['occurrence_id']]);
+expect(isset($denied['body']['error']), 'A manager cannot submit a trainer change request through the API.');
+$messages = $capture(static function () use ($bookingApi, $actors, $changeInput, $created): array {
+    $result = $bookingApi('confirmed-change-request', $actors['trainer']['id'], [], 'POST',
+        $changeInput + ['occurrence_id' => $created['occurrence_id']]);
+    expect(($result['body']['pending'] ?? false) === true, 'Trainer POST must create an open change request.');
+    return $result;
+});
+expect(count($messages) === 2, 'Change requests must notify both approvers.');
+$dashboard = $bookingApi('request-dashboard', $actors['manager']['id']);
+expect(str_contains($dashboard['body']['html'] ?? '', 'Änderungsanfrage')
+    && str_contains($dashboard['body']['html'] ?? '', 'Recipient switching test')
+    && str_contains($dashboard['body']['html'] ?? '', 'name="version"'),
+    'The request dashboard API must show the pending change and its decision version.');
+foreach ($messages as $message) {
+    $role = str_contains($message, 'To: admin@example.test') ? 'admin' : 'manager';
+    $token = $assertBookingMail($message, $actors[$role]['id'], $role, $actors['trainer']['id']);
+    $target = $pdo->prepare('SELECT target_occurrence_id FROM booking_access_tokens WHERE token_hash = :hash');
+    $target->execute(['hash' => Security::tokenHash($token)]);
+    expect($target->fetchColumn() === null, 'Change request links must open the request dashboard.');
+    expect(str_contains(quoted_printable_decode($message), 'Änderungsanfrage'), 'Approvers must be told the request type.');
+}
+$change = array_values(array_filter($bookings->changeRequests($actors['manager']),
+    static fn(array $row): bool => (int) $row['occurrence_id'] === (int) $created['occurrence_id']))[0];
+$messages = $capture(static fn(): array => $bookings->decideConfirmedChange(
+    (int) $change['id'], $actors['manager'], true, '', $change['version']
+));
+expect(count($messages) === 1 && str_contains(quoted_printable_decode($messages[0]), 'Änderungsanfrage'),
+    'Change decisions must notify the requester with the request type.');
+$assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['admin']['id']);
 $messages = $capture(static fn(): array => $bookings->cancel($assignmentId, $actors['manager']));
 $assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['admin']['id']);
 expect(str_contains(quoted_printable_decode($messages[0]), 'Interne &lt;Notiz&gt;')
     && str_contains(quoted_printable_decode($messages[0]), 'Ressource wurde aus deiner Buchung entfernt'),
     'Cancellation emails must include the saved details and describe the removed resource.');
 $assertLogin($route('booking-access', $approverTokens['admin'], $actors['manager']['id']), $actors['admin']['id'], 'admin');
+
+$ownCancellation = null;
+$capture(static function () use ($bookings, $actors, $pitch, &$ownCancellation): array {
+    return $ownCancellation = $bookings->create([
+        'event_type' => 'training', 'resource_mode' => 'pitch', 'resource_ids' => [$pitch],
+        'title' => 'Immediate cancellation test', 'starts_at' => '2038-01-12T10:00',
+        'ends_at' => '2038-01-12T11:30', 'frequency' => 'none',
+    ], $actors['trainer']);
+});
+$assignment->execute(['id' => $ownCancellation['occurrence_id']]);
+$ownAssignmentId = (int) $assignment->fetchColumn();
+$capture(static fn(): array => $bookings->approve([$ownAssignmentId], $actors['manager']));
+$pendingCancellationChange = $pdo->prepare(
+    "INSERT INTO booking_change_requests
+        (occurrence_id, requester_id, kind, scope, payload, snapshot, status)
+     VALUES (:occurrence_id, :requester_id, 'change', 'one', '{}', '{}', 'pending')"
+);
+$pendingCancellationChange->execute([
+    'occurrence_id' => $ownCancellation['occurrence_id'],
+    'requester_id' => $actors['trainer']['id'],
+]);
+$messages = $capture(static function () use ($userRoute, $actors, $ownCancellation): array {
+    $result = $userRoute('POST', 'booking-own-cancel', $actors['trainer']['id'], [
+        'occurrence_id' => $ownCancellation['occurrence_id'],
+    ]);
+    expect(str_contains($result['flash']['message'] ?? '', 'Die Buchung wurde storniert.')
+        && str_contains($result['flash']['message'] ?? '', 'Die Verwalter wurden informiert.'),
+        'A trainer cancellation must complete immediately and confirm the manager notification.');
+    return $result;
+});
+expect(count($messages) === 2, 'An immediate trainer cancellation must notify all active approvers.');
+foreach ($messages as $message) {
+    $role = str_contains($message, 'To: admin@example.test') ? 'admin' : 'manager';
+    $assertBookingMail($message, $actors[$role]['id'], $role, $actors['trainer']['id']);
+    $decoded = quoted_printable_decode($message);
+    expect(str_contains($decoded, 'Bestätigte Buchung storniert')
+        && str_contains($decoded, 'eine bestätigte Buchung wurde storniert.')
+        && str_contains($decoded, 'Immediate cancellation test')
+        && str_contains($decoded, 'Zum Kalender'),
+        'Approvers must receive an informational email after the booking is cancelled.');
+}
+$exists = $pdo->prepare('SELECT COUNT(*) FROM booking_occurrences WHERE id = :id');
+$exists->execute(['id' => $ownCancellation['occurrence_id']]);
+expect((int) $exists->fetchColumn() === 0, 'A trainer cancellation must remove the confirmed occurrence immediately.');
+$changeRequestCount = $pdo->prepare('SELECT COUNT(*) FROM booking_change_requests WHERE occurrence_id = :id');
+$changeRequestCount->execute(['id' => $ownCancellation['occurrence_id']]);
+expect((int) $changeRequestCount->fetchColumn() === 0, 'A trainer cancellation must not create an approval request.');
 
 $pending = null;
 $capture(static function () use ($bookings, $actors, $pitch, &$pending): array {

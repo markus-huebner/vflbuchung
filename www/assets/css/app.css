@@ -603,6 +603,11 @@ body {
   background-color: color-mix(in srgb, var(--event-color, var(--club-blue)) 12%, white);
 }
 
+.booking-card.booking-change-proposal {
+  border-style: dashed;
+  border-width: 2px;
+}
+
 .booking-card-recurring .booking-category {
   padding-right: 1.25rem;
 }
@@ -809,6 +814,11 @@ dialog::backdrop {
 .dialog-footer {
   bottom: 0;
   border-top: 1px solid #e3e8ee;
+}
+
+.event-dialog-footer {
+  flex-wrap: wrap;
+  gap: .5rem;
 }
 
 .dialog-body {

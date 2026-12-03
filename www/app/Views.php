@@ -114,7 +114,8 @@ final class Views
         int $requestPageCount = 1,
         int $requestPageSize = 10,
         string $requestBaseUrl = '/',
-        array $bookingTypes = []
+        array $bookingTypes = [],
+        array $changeRequests = []
     ): string
     {
         $role = $user['role'] ?? '';
@@ -193,7 +194,8 @@ final class Views
                 $requestTotal,
                 $requestPageCount,
                 $requestPageSize,
-                $requestBaseUrl
+                $requestBaseUrl,
+                $changeRequests
             )
             : '';
         $layoutClass = 'calendar-dashboard-layout' . ($dashboardAvailable ? ' has-dashboard' : '');
@@ -341,6 +343,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
   <div class="dialog-header"><h2 id="booking-dialog-title" class="h5 mb-0">' . $dialogTitle . '</h2><button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>
   <div class="dialog-body">
     <div class="alert alert-danger mb-0" data-booking-error role="alert" aria-live="assertive" hidden></div>
+    <p class="alert alert-info mb-0" data-pending-change-notice hidden></p>
     <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
     <input type="hidden" name="occurrence_id">
     <div class="row g-3">
@@ -418,6 +421,28 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $edit = in_array($user['role'] ?? '', ['admin', 'manager'], true)
             ? '<button type="button" class="btn btn-outline-secondary" data-edit-event>Ändern</button>'
             : '';
+        $ownText = ($user['role'] ?? '') === 'trainer'
+            ? '<form id="own-text-form" method="post" action="/?action=booking-own-text" data-own-text-form hidden>'
+                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+                . '<input type="hidden" name="occurrence_id"><input type="hidden" name="original_title">'
+                . '<input type="hidden" name="original_team_name"><input type="hidden" name="original_private_notes">'
+                . '<div class="mb-3"><label class="form-label" for="own-text-title">Mannschaft / Hinweis</label>'
+                . '<textarea class="form-control" id="own-text-title" name="combined_title" rows="2" maxlength="303" required></textarea></div>'
+                . '<div class="mb-3"><label class="form-label" for="own-text-notes">Interne Notiz (optional)</label>'
+                . '<textarea class="form-control" id="own-text-notes" name="private_notes" rows="2" maxlength="4000"></textarea></div>'
+                . '<div class="mb-3" data-own-text-scope hidden><label class="form-label" for="own-text-scope">Änderungsumfang</label>'
+                . '<select class="form-select" id="own-text-scope" name="scope"><option value="one">Dieser Termin</option>'
+                . '<option value="future">Dieser und zukünftige Termine</option><option value="all">Alle Termine der Serie</option></select></div>'
+                . '</form>'
+            : '';
+        $ownTextButton = ($user['role'] ?? '') === 'trainer'
+            ? '<button type="button" class="btn btn-outline-secondary" data-edit-own-text hidden>Texte ändern</button>'
+                . '<button type="button" class="btn btn-outline-secondary" data-request-confirmed-change hidden>Änderung anfragen</button>'
+                . '<form method="post" action="/?action=booking-own-cancel" data-own-cancel-form data-confirm-action="own-cancel" hidden>'
+                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+                . '<input type="hidden" name="occurrence_id"><button class="btn btn-outline-danger" type="submit">Stornieren</button></form>'
+                . '<button class="btn btn-primary" type="submit" form="own-text-form" data-own-text-save hidden>Texte speichern</button>'
+            : '';
         $requestActions = in_array($user['role'] ?? '', ['admin', 'manager'], true)
             ? '<form method="post" action="/?action=booking-approve" data-event-approve hidden>'
                 . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
@@ -444,9 +469,9 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
               <dt class="col-sm-4">Status</dt><dd class="col-sm-8" data-event-status></dd>
       <dt class="col-sm-4" data-event-pitch-field>Wiederholung</dt><dd class="col-sm-8" data-event-pitch-field data-event-recurrence></dd>
       ' . $privateDetails . '
-    </dl>
+    </dl>' . $ownText . '
   </div>
-  <div class="dialog-footer">' . $requestActions . $cancel . $edit . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Schließen</button></div>
+  <div class="dialog-footer event-dialog-footer">' . $requestActions . $cancel . $edit . $ownTextButton . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Schließen</button></div>
 </dialog>';
     }
 
@@ -551,7 +576,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         int $requestTotal = 0,
         int $requestPageCount = 1,
         int $requestPageSize = 10,
-        string $requestBaseUrl = '/'
+        string $requestBaseUrl = '/',
+        array $changeRequests = []
     ): string
     {
         if ($user === null) {
@@ -562,7 +588,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $requestCreateButton = $user['role'] === 'trainer' && !$embedded
             ? self::bookingCreateMenu('Buchungsanfrage stellen', true)
             : '';
-        $rows = '';
+        $requestRows = [];
         foreach ($requests as $request) {
             $status = self::statusLabel($request['assignment_status']);
             $statusClass = match ($request['assignment_status']) {
@@ -614,20 +640,20 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . ' data-start="' . Security::escape(Recurrence::fromDatabase($request['target_starts_at'] ?? $request['starts_at'])->format(DATE_ATOM)) . '">'
                     . $entryDetails . '</button>'
                 : '<div class="dashboard-entry-closed">' . $entryDetails . '</div>';
-            $rows .= '<article class="request-row" data-group-id="' . (int) ($request['group_id'] ?? 0)
+            $requestRow = '<article class="request-row" data-group-id="' . (int) ($request['group_id'] ?? 0)
                 . '" data-occurrence-ids="' . Security::escape($occurrenceIds)
                 . '"><div class="request-row-layout"><div class="request-row-content">'
                 . $jumpButton;
             if ($staff) {
-                $rows .= '<div class="small text-secondary">Anfrage von ' . Security::escape($request['requester_name'] ?? 'Verwalter') . '</div>';
+                $requestRow .= '<div class="small text-secondary">Anfrage von ' . Security::escape($request['requester_name'] ?? 'Verwalter') . '</div>';
             }
             if (($request['rejection_reason'] ?? '') !== '') {
-                $rows .= '<div class="small text-danger">Begründung: ' . Security::escape($request['rejection_reason']) . '</div>';
+                $requestRow .= '<div class="small text-danger">Begründung: ' . Security::escape($request['rejection_reason']) . '</div>';
             }
-            $rows .= '</div><div class="request-row-actions">';
+            $requestRow .= '</div><div class="request-row-actions">';
 
             if ($staff && $request['assignment_status'] === 'pending') {
-                $rows .= '<button class="btn btn-sm btn-success" type="button" data-request-approve'
+                $requestRow .= '<button class="btn btn-sm btn-success" type="button" data-request-approve'
                     . ' data-occurrence-id="' . (int) $request['occurrence_id'] . '"'
                     . ($isSeriesSummary ? ' data-request-series="true"' : '') . '>Freigeben</button>'
                     . '<form method="post" action="/?action=booking-reject" data-confirm-action="reject"><input type="hidden" name="_csrf" value="'
@@ -635,22 +661,150 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . '<input type="hidden" name="reason" value=""><button class="btn btn-sm btn-outline-danger"'
                     . ' type="submit">Ablehnen</button></form>';
             } elseif (!$staff && $request['assignment_status'] === 'pending') {
-                $rows .= '<button type="button" class="btn btn-sm btn-outline-secondary" data-request-edit'
+                $requestRow .= '<button type="button" class="btn btn-sm btn-outline-secondary" data-request-edit'
                     . ' data-occurrence-id="' . (int) $request['occurrence_id'] . '"'
                     . ($isSeriesSummary ? ' data-request-series="true"' : '') . '>Ändern</button>'
                     . '<form method="post" action="/?action=booking-delete" data-confirm-action="delete"><input type="hidden" name="_csrf" value="'
                     . Security::escape($csrf) . '">' . $assignmentInputs
                     . '<button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form>';
             }
-            $rows .= '</div></div></article>';
+            $requestRows[] = [
+                'html' => $requestRow . '</div></div></article>',
+                'occurrence_ids' => array_map('intval', explode(',', $occurrenceIds)),
+            ];
         }
+
+        $changeRowsByOccurrence = [];
+        foreach ($changeRequests as $change) {
+            $original = $change['original'];
+            $kind = 'Änderungsanfrage';
+            $status = match ($change['status']) {
+                'approved' => 'Freigegeben', 'rejected' => 'Abgelehnt', default => 'Offen',
+            };
+            $changeStatusClass = match ($change['status']) {
+                'approved' => 'request-status-confirmed',
+                'rejected' => 'request-status-rejected',
+                default => 'request-status-open',
+            };
+            $date = $original === null ? 'Termin nicht mehr vorhanden'
+                : Recurrence::fromDatabase($original['starts_at'])
+                    ->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('d.m.Y H:i')
+                    . '–' . Recurrence::fromDatabase($original['ends_at'])
+                        ->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('H:i');
+            $scope = match ($change['scope']) {
+                'future' => 'Dieser und zukünftige Termine', 'all' => 'Alle Serientermine', default => 'Einzelner Termin',
+            };
+            $requestedStart = Recurrence::parseLocalDateTime((string) $change['payload']['starts_at']);
+            $requestedResourceType = ($change['payload']['event_type'] ?? '') === 'bus' ? 'bus' : 'pitch';
+            $changeProposalAttribute = $change['status'] === 'pending'
+                ? ' data-change-proposal="true"'
+                : '';
+            $changeRow = '<article class="request-row request-row-change" data-change-occurrence-id="'
+                . (int) $change['occurrence_id'] . '"><div class="request-row-layout">'
+                . '<div class="request-row-content"><button type="button" class="dashboard-entry-link" data-dashboard-jump'
+                . $changeProposalAttribute
+                . ' data-occurrence-id="' . (int) $change['occurrence_id'] . '"'
+                . ' data-resource-type="' . $requestedResourceType . '"'
+                . ' data-start="' . Security::escape($requestedStart->format(DATE_ATOM)) . '">'
+                . '<strong>' . Security::escape($kind) . '</strong>'
+                . ' <span class="request-status ' . $changeStatusClass . '">' . Security::escape($status) . '</span>'
+                . '<span class="booking-title">' . Security::escape(implode(' – ', array_filter([
+                    $change['team_name'] ?? '', $change['title'] ?? 'Termin nicht mehr vorhanden',
+                ]))) . '</span>'
+                . '<span class="request-details">Bisher: ' . Security::escape($date) . ' · '
+                . Security::escape($change['original_type_name']) . ' · '
+                . Security::escape(implode(', ', $change['original_resource_names'])) . ' · '
+                . Security::escape($scope) . ' (' . count($change['snapshot']['occurrences']) . ' Termine)</span>';
+            if ($staff) {
+                $changeRow .= '<span class="small text-secondary">Anfrage von '
+                    . Security::escape($change['requester_name'] ?? 'Unbekannt') . '</span>';
+            }
+            if ($change['kind'] === 'change') {
+                $payload = $change['payload'];
+                $requestedStartDate = Recurrence::parseLocalDateTime((string) $payload['starts_at']);
+                $requestedEndDate = Recurrence::parseLocalDateTime((string) $payload['ends_at']);
+                $requestedDate = $requestedStartDate->format('d.m.Y');
+                $requestedStart = $requestedStartDate->format('H:i');
+                $requestedEnd = ($requestedStartDate->format('Y-m-d') !== $requestedEndDate->format('Y-m-d')
+                    ? $requestedEndDate->format('d.m.Y ') : '')
+                    . $requestedEndDate->format('H:i');
+                $changeRow .= '<span class="request-details small">Gewünscht: '
+                    . Security::escape($requestedDate . ' ' . $requestedStart . ' - ' . $requestedEnd)
+                    . ' · ' . Security::escape($change['proposed_type_name'])
+                    . ' · ' . Security::escape(implode(', ', $change['resource_names']))
+                    . ' · Wiederholung: ' . Security::escape((string) ($payload['frequency'] ?? 'none'))
+                    . (($payload['frequency'] ?? 'none') !== 'none'
+                        ? ', Intervall ' . (int) ($payload['interval'] ?? 1)
+                            . (($payload['limit_type'] ?? '') === 'count'
+                                ? ', ' . (int) ($payload['count'] ?? 0) . ' Termine'
+                                : ', bis ' . Security::escape(
+                                    Recurrence::parseLocalDateTime((string) ($payload['until'] ?? '') . 'T00:00')
+                                        ->format('d.m.Y')
+                                ))
+                        : '')
+                    . '</span>';
+                if (isset($payload['proposed_count'])) {
+                    $changeRow .= '<span class="small text-secondary">Nach der Änderung: '
+                        . (int) $payload['proposed_count'] . ' Termine, '
+                        . Security::escape(Recurrence::parseLocalDateTime((string) $payload['first_start'])->format('d.m.Y H:i'))
+                        . ' bis '
+                        . Security::escape(Recurrence::parseLocalDateTime((string) $payload['last_start'])->format('d.m.Y H:i'))
+                        . '</span>';
+                }
+            }
+            $changeRow .= '</button>';
+            if (($change['rejection_reason'] ?? '') !== '') {
+                $changeRow .= '<div class="small text-danger">Begründung: '
+                    . Security::escape($change['rejection_reason']) . '</div>';
+            }
+            $changeRow .= '</div><div class="request-row-actions">';
+            if ($staff && $change['status'] === 'pending') {
+                $common = '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+                    . '<input type="hidden" name="request_id" value="' . (int) $change['id'] . '">'
+                    . '<input type="hidden" name="version" value="' . Security::escape($change['version']) . '">';
+                $changeRow .= '<form method="post" action="/?action=booking-change-decision">' . $common
+                    . '<input type="hidden" name="decision" value="approve">'
+                    . '<button class="btn btn-sm btn-success" type="submit">Freigeben</button></form>'
+                    . '<form method="post" action="/?action=booking-change-decision" data-confirm-action="reject">'
+                    . $common . '<input type="hidden" name="decision" value="reject"><input type="hidden" name="reason">'
+                    . '<button class="btn btn-sm btn-outline-danger" type="submit">Ablehnen</button></form>';
+            } elseif (!$staff && $change['status'] === 'pending'
+                && (int) ($change['requester_id'] ?? 0) === (int) $user['id']) {
+                $changeRow .= '<form method="post" action="/?action=booking-change-delete" data-confirm-action="delete">'
+                    . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+                    . '<input type="hidden" name="request_id" value="' . (int) $change['id'] . '">'
+                    . '<input type="hidden" name="version" value="' . Security::escape($change['version']) . '">'
+                    . '<button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form>';
+            }
+            $changeRow .= '</div></div></article>';
+            $changeRowsByOccurrence[(int) $change['occurrence_id']][] = $changeRow;
+        }
+
+        $rows = '';
+        foreach ($requestRows as $requestRow) {
+            $rows .= $requestRow['html'];
+            foreach (array_keys($changeRowsByOccurrence) as $occurrenceId) {
+                if (!in_array($occurrenceId, $requestRow['occurrence_ids'], true)) {
+                    continue;
+                }
+                $rows .= implode('', $changeRowsByOccurrence[$occurrenceId]);
+                unset($changeRowsByOccurrence[$occurrenceId]);
+            }
+        }
+        $unmatchedChangeRows = '';
+        foreach ($changeRowsByOccurrence as $occurrenceRows) {
+            $unmatchedChangeRows .= implode('', $occurrenceRows);
+        }
+        $changeSection = $unmatchedChangeRows === '' ? ''
+            : '<section class="mb-3"><h3 class="h6">Weitere Änderungsanfragen</h3>'
+                . $unmatchedChangeRows . '</section>';
 
         $empty = $showAllRequests
             ? 'Es gibt keine Buchungsanfragen.'
-            : ($staff ? 'Es gibt keine offenen Anfragen.' : 'Du hast keine offenen Anfragen.');
+            : ($staff ? 'Es gibt keine offenen Buchungsanfragen.' : 'Du hast keine offenen Buchungsanfragen.');
         $description = $showAllRequests
-            ? 'Alle Buchungsanfragen mit ihrem aktuellen Status.'
-            : 'Offene Buchungsanfragen' . ($staff ? ' zur Freigabe.' : '.');
+            ? 'Alle Buchungs- und Änderungsanfragen mit ihrem aktuellen Status.'
+            : 'Offene Buchungs- und Änderungsanfragen' . ($staff ? ' zur Freigabe.' : '.');
         $requestQueryPrefix = $requestBaseUrl . (str_contains($requestBaseUrl, '?') ? '&' : '?');
         $toggleUrl = $showAllRequests
             ? $requestBaseUrl
@@ -683,6 +837,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 : '')
             . '</div>
 <div id="request-list">' . ($rows !== '' ? $rows : '<p class="mb-0">' . $empty . '</p>') . '</div>
+' . $changeSection . '
 ' . $pagination . '
 ' . ($embedded ? '' : '<p class="mt-3 mb-0"><a class="btn btn-outline-secondary" href="/">Belegungsplan</a></p>') . '</aside>';
     }

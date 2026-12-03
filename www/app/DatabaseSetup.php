@@ -25,12 +25,14 @@ final class DatabaseSetup
         'booking_occurrences',
         'booking_resource_assignments',
         'booking_cabin_assignments',
+        'booking_change_requests',
         'booking_overrides',
         'app_settings',
     ];
 
     private const DROP_ORDER = [
         'booking_overrides',
+        'booking_change_requests',
         'booking_cabin_assignments',
         'booking_resource_assignments',
         'booking_types',
@@ -128,6 +130,32 @@ final class DatabaseSetup
         );
 
         $this->migrateNames();
+
+        if ($this->hasTable('booking_occurrences')) {
+            $this->pdo->exec(
+                "CREATE TABLE IF NOT EXISTS booking_change_requests (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    occurrence_id BIGINT UNSIGNED NULL,
+                    requester_id BIGINT UNSIGNED NULL,
+                    kind ENUM('change', 'cancel') NOT NULL,
+                    scope ENUM('one', 'future', 'all') NOT NULL,
+                    payload JSON NOT NULL,
+                    snapshot JSON NOT NULL,
+                    status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+                    rejection_reason VARCHAR(500) NULL,
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (id),
+                    UNIQUE KEY uq_change_request_occurrence (occurrence_id),
+                    KEY idx_change_request_status (status, updated_at),
+                    KEY idx_change_request_requester (requester_id),
+                    CONSTRAINT fk_change_request_occurrence FOREIGN KEY (occurrence_id)
+                        REFERENCES booking_occurrences (id) ON DELETE SET NULL,
+                    CONSTRAINT fk_change_request_requester FOREIGN KEY (requester_id)
+                        REFERENCES users (id) ON DELETE SET NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+            );
+        }
 
         $this->pdo->exec(
             "CREATE TABLE IF NOT EXISTS registration_access_tokens (

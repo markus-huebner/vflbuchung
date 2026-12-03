@@ -123,8 +123,19 @@ function setup() {
   const groupedFields = new Map();
   const busFields = [{ hidden: false }, { hidden: false }];
   const pitchFields = [{ hidden: false }, { hidden: false }];
+  const ownScope = { hidden: false };
+  const ownForm = {
+    hidden: true,
+    elements: Object.fromEntries([
+      'occurrence_id', 'original_title', 'original_team_name', 'original_private_notes',
+      'combined_title', 'private_notes', 'scope',
+    ].map(name => [name, { value: '' }])),
+    reset() { this.elements.scope.value = 'one'; },
+    querySelector: () => ownScope,
+  };
   const dialog = {
     querySelector(selector) {
+      if (selector === '[data-own-text-form]') return ownForm;
       if (!fields.has(selector)) {
         fields.set(selector, {
           textContent: '', value: '', hidden: false,
@@ -146,6 +157,7 @@ function setup() {
     selectedEvent: null,
     state: { resourceType: 'pitch' },
     bookingTypeInfo: bookingTypeLookup,
+    isRecurring: event => Boolean(event?.recurrence_rule && event.recurrence_rule.frequency !== 'none'),
     Intl,
     Date,
   });
@@ -496,6 +508,10 @@ test('vehicle calendar cards omit the redundant category but retain request stat
   pendingCard.fill({ ...pitch, event_type: 'bus', status: 'pending' });
   assert.equal(pendingCard.text('.booking-category'), 'Anfrage');
   assert.doesNotMatch(pendingCard.description(), /Fahrzeug/);
+
+  const changeProposalCard = setupBookingCard();
+  changeProposalCard.fill({ ...pitch, status: 'pending', is_change_proposal: true });
+  assert.equal(changeProposalCard.text('.booking-category'), 'Training · Änderung angefragt');
 });
 
 test('cabin calendar cards hide the occupied cabin label and always show the booking type', () => {
@@ -826,6 +842,25 @@ test('clicking a pitch shows all booking details as text in Berlin time', () => 
   assert.equal(ui.dialog.querySelector('[data-cancel-form] input[name="assignment_id"]').value, 12);
 });
 
+test('own confirmed booking exposes text editing with the current values and series scope', () => {
+  const ui = setup();
+  ui.show({
+    ...pitch, can_edit_own_text: true,
+    recurrence_rule: { frequency: 'weekly', interval: 1, weekdays: ['MO'], limit_type: 'count', count: 3 },
+  });
+  const form = ui.dialog.querySelector('[data-own-text-form]');
+  assert.equal(ui.dialog.querySelector('[data-edit-own-text]').hidden, false);
+  assert.equal(form.hidden, true);
+  assert.equal(form.elements.occurrence_id.value, pitch.occurrence_id);
+  assert.equal(form.elements.combined_title.value, 'U19 – Training');
+  assert.equal(form.elements.original_private_notes.value, pitch.private_notes);
+  assert.equal(form.querySelector('[data-own-text-scope]').hidden, false);
+  assert.equal(ui.dialog.querySelector('[data-own-cancel-form]').hidden, false);
+  ui.show(pitch);
+  assert.equal(ui.dialog.querySelector('[data-edit-own-text]').hidden, true);
+  assert.equal(form.hidden, true);
+});
+
 test('pending requests expose approval actions rather than confirmed-booking actions', () => {
   const ui = setup();
   ui.show({ ...pitch, status: 'pending', occurrence_status: 'pending' });
@@ -845,6 +880,24 @@ test('pending requests expose approval actions rather than confirmed-booking act
   assert.equal(ui.dialog.querySelector('[data-event-reject]').hidden, true);
   ui.show({ ...pitch, occurrence_status: 'pending' });
   assert.equal(ui.dialog.querySelector('[data-edit-event]').hidden, true);
+});
+
+test('change proposal cards show requested details without exposing booking actions', () => {
+  const ui = setup();
+  ui.show({
+    ...pitch,
+    status: 'pending',
+    occurrence_status: 'confirmed',
+    is_change_proposal: true,
+    can_edit_own_text: true,
+  });
+  assert.equal(ui.text('status'), 'Änderung angefragt');
+  for (const selector of [
+    '[data-edit-event]', '[data-event-approve]', '[data-event-reject]',
+    '[data-request-confirmed-change]', '[data-own-cancel-form]', '[data-cancel-form]',
+  ]) {
+    assert.equal(ui.dialog.querySelector(selector).hidden, true);
+  }
 });
 
 test('pending requests open the shared booking dialog for editing', () => {
@@ -898,6 +951,11 @@ test('the selected request remains highlighted when the list refreshes in place'
   assert.match(requestEditorBindingsSource, /selectRequestRow\(button\)/);
   assert.match(source, /currentDashboard\.querySelector\([\s\S]*?\.request-row-selected \[data-occurrence-id\]/);
   assert.match(source, /selectedButton\?\.closest\('\.request-row'\)\?\.classList\.add\('request-row-selected'\)/);
+});
+
+test('clicking a change request highlights its proposal instead of the original booking', () => {
+  assert.match(views, /\$change\['status'\] === 'pending'[\s\S]*?data-change-proposal="true"/);
+  assert.match(source, /card\.classList\.contains\('booking-change-proposal'\) === \(button\.dataset\.changeProposal === 'true'\)/);
 });
 
 test('new trainer requests select the list row and open the matching calendar entry', () => {
@@ -1352,15 +1410,17 @@ test('deleting a booking or cabin requires custom confirmation after choosing se
   assert.match(source, /Möchten Sie diese Buchung wirklich löschen\?/);
 });
 
-test('booking removal uses deletion wording throughout the UI and feedback', () => {
+test('booking deletion and trainer cancellation use distinct wording', () => {
   assert.match(views, />Löschen<\/button>/);
   assert.match(views, /data-cancel-cabin-form[\s\S]*?<button class="btn btn-outline-danger" type="submit">Löschen<\/button>/);
+  assert.match(views, /data-own-cancel-form[\s\S]*?<button class="btn btn-outline-danger" type="submit">Stornieren<\/button>/);
   assert.match(application, /Die Buchung wurde gelöscht/);
   assert.match(application, /Die Kabinenbelegung wurde gelöscht/);
+  assert.match(application, /Die Buchung wurde storniert/);
   assert.match(source, /action === 'edit' \? 'Änderung' : 'Löschung'/);
-  for (const text of [views, application, bookingService, source]) {
-    assert.doesNotMatch(text, /stornier/i);
-  }
+  assert.match(source, /Buchung stornieren\?/);
+  assert.match(source, /Die Buchung wird sofort storniert/);
+  assert.match(bookingService, /'cancelled' => \['subject' => 'Bestätigte Buchung storniert'/);
 });
 
 test('booking type removal requires confirmation and preserves types used by bookings', () => {

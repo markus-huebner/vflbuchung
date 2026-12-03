@@ -29,7 +29,7 @@ Die Diagramme in dieser Anleitung sind **schematische Darstellungen**. Die Scree
 | Rolle | Was du tun kannst |
 |---|---|
 | Öffentliche Besucher | Bestätigte Belegungen und offene Anfragen im Kalender ansehen. |
-| Trainer | Platz- und Fahrzeuganfragen stellen sowie eigene offene Anfragen ändern oder löschen. |
+| Trainer | Platz- und Fahrzeuganfragen stellen, eigene Anfragen verwalten, Änderungen bestätigter eigener Buchungen beantragen und diese direkt stornieren. |
 | Verwalter | Buchungen direkt anlegen, Anfragen prüfen, genehmigen oder ablehnen und bestätigte Buchungen bearbeiten oder löschen. |
 | Admin | Alle Verwalterfunktionen sowie Benutzer und Ressourcen verwalten. |
 
@@ -147,11 +147,19 @@ Nach der Freigabe verschwindet der Eintrag aus der Liste der offenen Anfragen. �
 
 Mit **Ablehnen** lehnst du eine Anfrage ab. Die Anwendung fragt vorher in einem eigenen Dialog nach einer Bestätigung. Direkt von Verwaltern oder Admins angelegte Buchungen erscheinen nicht in der Anfrageübersicht; sie sind weiterhin im Kalender sichtbar.
 
+Änderungsanfragen zu bestätigten Buchungen erscheinen direkt unter der ursprünglichen Buchungsanfrage. Der gewünschte Termin wird im deutschen Datumsformat als Datum mit Beginn- und Endzeit angezeigt. Prüfe außerdem die Ressourcen, die Kategorie und gegebenenfalls den Serienumfang. Trainer können ihre eigene offene Änderungsanfrage mit **Löschen** zurückziehen; die bestätigte Buchung bleibt dabei bestehen. **Freigeben** übernimmt die Änderung; **Ablehnen** lässt die Buchung unverändert. Hat sich die Buchung seit der Anfrage geändert, ist eine Freigabe nicht mehr möglich und der Trainer muss die Anfrage erneut stellen. Textänderungen stehen einer Freigabe nicht entgegen und bleiben erhalten. Stornierungen müssen nicht freigegeben werden: Trainer stornieren eigene bestätigte Termine direkt, und die Verwalter werden darüber informiert.
+
 ## Kapitel 6: Eigene Anfrage verwalten
 
 Die Anfrageübersicht zeigt standardmäßig deine offenen Anfragen. Wähle **Ändern**, um eine offene Anfrage im Buchungsdialog zu bearbeiten, oder **Löschen**, um sie zurückzuziehen. Vor dem Löschen erscheint eine Bestätigungsabfrage. Gelöschte offene Anfragen werden dauerhaft entfernt.
 
-Mit **Alle Anfragen anzeigen** kannst du zusätzlich abgeschlossene Anfragen ansehen. Anfragen, deren Termine mehr als drei Monate zurückliegen, werden nicht angezeigt. Längere Listen sind seitenweise mit jeweils zehn Einträgen organisiert.
+Bei einer bestätigten Buchung aus deiner eigenen Anfrage kannst du im Kalender die Details öffnen und über **Texte ändern** Mannschaft/Hinweis und interne Notiz unmittelbar speichern. Bei Serien kannst du den einzelnen Termin, diesen und zukünftige Termine oder die gesamte Serie auswählen. Termin, Ressourcen und Buchungsart bleiben dabei unverändert.
+
+Über **Änderung anfragen** kannst du Termin, Plätze oder Fahrzeug, Buchungsart und Wiederholung ändern. Bei Serien wählst du den Umfang vor dem Öffnen des Dialogs. Ändert sich gleichzeitig Mannschaft/Hinweis oder die interne Notiz, werden diese Texte sofort gespeichert; die übrigen Angaben gelten erst nach Freigabe. Kabinen bleiben unverändert und können nur von Verwaltern und Admins geändert werden. Eine weitere Anfrage zum selben Termin aktualisiert die offene Anfrage, statt eine zweite anzulegen. Im Belegungsplan bleiben die aktuelle Buchung und die angefragte Variante gleichzeitig sichtbar; die Variante ist gestrichelt markiert. Offene Änderungsanfragen kannst du in der Anfrageübersicht unter der ursprünglichen Buchungsanfrage mit **Löschen** zurückziehen.
+
+Mit **Stornieren** kannst du einen einzelnen Termin deiner bestätigten Buchung direkt stornieren. Die Stornierung wird sofort wirksam; die Verwalter erhalten eine Information.
+
+Mit **Alle Anfragen anzeigen** kannst du zusätzlich abgeschlossene Anfragen ansehen. Buchungsanfragen, deren Termine mehr als drei Monate zurückliegen, werden nicht angezeigt. Längere Buchungsanfragenlisten sind seitenweise mit jeweils zehn Einträgen organisiert.
 
 ## Kapitel 7: Bestätigte Buchungen verwalten
 

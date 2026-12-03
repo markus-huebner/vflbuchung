@@ -46,6 +46,7 @@ test('booking cards use their selected color for the border and a lighter fill',
   assert.match(rule[1], /background-color:\s*color-mix\(in srgb, var\(--event-color,\s*var\(--club-blue\)\) 25%, white\)/);
   assert.match(rule[1], /color:\s*var\(--club-navy\)/);
   assert.match(calendarCss, /\.booking-card\.booking-pending\s*\{[^}]*background-color:\s*color-mix\(in srgb, var\(--event-color,\s*var\(--club-blue\)\) 12%, white\)/);
+  assert.match(calendarCss, /\.booking-card\.booking-change-proposal\s*\{[^}]*border-style:\s*dashed/);
 });
 
 test('vehicle bookings use a lighter violet with readable dark text in cards and legends', () => {

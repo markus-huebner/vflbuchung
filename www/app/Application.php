@@ -205,7 +205,7 @@ final class Application
                     : $this->resourceReturnUrl(),
                 'resource-active', 'resource-delete' => $this->resourceReturnUrl(),
                 'booking-type-save', 'booking-type-status', 'booking-type-remove' => '/?page=booking-types',
-                'booking-approve', 'booking-reject', 'booking-delete', 'request-edit' => '/?page=dashboard',
+                'booking-approve', 'booking-reject', 'booking-delete', 'booking-change-delete', 'request-edit' => '/?page=dashboard',
                 default => '/',
             };
             $this->redirect($target);
@@ -278,7 +278,8 @@ final class Application
                     (string) ($_GET['end'] ?? ''),
                     (string) ($_GET['type'] ?? ''),
                     $includePrivate,
-                    $user !== null
+                    $user !== null,
+                    $user
                 ),
                 JSON_THROW_ON_ERROR
             );
@@ -373,7 +374,8 @@ final class Application
                     $requestListing['total'],
                     $requestListing['page_count'],
                     $requestListing['page_size'],
-                    $requestBaseUrl
+                    $requestBaseUrl,
+                    $this->bookings->changeRequests($actor, $includeClosedRequests)
                 ),
             ], JSON_THROW_ON_ERROR);
             return;
@@ -389,9 +391,10 @@ final class Application
         }
 
         if ($api === 'booking-details' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
-            $actor = $this->requireRole(['admin', 'manager']);
+            $actor = $this->requireRole(['admin', 'manager', 'trainer']);
             echo json_encode($this->bookings->editableOccurrence(
-                $this->positiveId($_GET['occurrence_id'] ?? null), $actor
+                $this->positiveId($_GET['occurrence_id'] ?? null), $actor,
+                (string) ($_GET['scope'] ?? 'one')
             ), JSON_THROW_ON_ERROR);
             return;
         }
@@ -415,6 +418,15 @@ final class Application
                 $actor
             );
             echo json_encode($result, JSON_THROW_ON_ERROR);
+            return;
+        }
+
+        if ($api === 'confirmed-change-request' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            Security::verifyCsrf($_POST['_csrf'] ?? null);
+            $actor = $this->requireRole(['trainer']);
+            echo json_encode($this->bookings->requestConfirmedChange(
+                $this->positiveId($_POST['occurrence_id'] ?? null), $_POST, $actor
+            ), JSON_THROW_ON_ERROR);
             return;
         }
 
@@ -810,6 +822,63 @@ final class Application
                 ];
                 $this->redirect('/');
 
+            case 'booking-own-text':
+                $actor = $this->requireRole(['trainer']);
+                $count = $this->bookings->editOwnText(
+                    $this->positiveId($_POST['occurrence_id'] ?? null), $_POST, $actor
+                );
+                $_SESSION['_flash'] = [
+                    'type' => 'success',
+                    'message' => 'Die Texte für ' . $count . ' Termin(e) wurden gespeichert.',
+                ];
+                $this->redirect('/');
+
+            case 'booking-own-cancel':
+                $actor = $this->requireRole(['trainer']);
+                $result = $this->bookings->cancelOwnBooking(
+                    $this->positiveId($_POST['occurrence_id'] ?? null), $actor
+                );
+                $_SESSION['_flash'] = [
+                    'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
+                    'message' => 'Die Buchung wurde storniert.'
+                        . ($result['mail_errors'] === [] ? ' Die Verwalter wurden informiert.' : '')
+                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
+                ];
+                $this->redirect('/');
+
+            case 'booking-change-decision':
+                $actor = $this->requireRole(['admin', 'manager']);
+                $decision = (string) ($_POST['decision'] ?? '');
+                if (!in_array($decision, ['approve', 'reject'], true)) {
+                    throw new RuntimeException('Die Entscheidung ist ungültig.');
+                }
+                $result = $this->bookings->decideConfirmedChange(
+                    $this->positiveId($_POST['request_id'] ?? null),
+                    $actor, $decision === 'approve', (string) ($_POST['reason'] ?? ''),
+                    (string) ($_POST['version'] ?? '')
+                );
+                $_SESSION['_flash'] = [
+                    'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
+                    'message' => $decision === 'approve' ? 'Die Anfrage wurde freigegeben.' : 'Die Anfrage wurde abgelehnt.',
+                ];
+                if ($result['mail_errors'] !== []) {
+                    $_SESSION['_flash']['message'] .= ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.';
+                }
+                $this->redirect('/?page=dashboard');
+
+            case 'booking-change-delete':
+                $actor = $this->requireRole(['trainer']);
+                $this->bookings->deleteOwnChangeRequest(
+                    $this->positiveId($_POST['request_id'] ?? null),
+                    (string) ($_POST['version'] ?? ''),
+                    $actor
+                );
+                $_SESSION['_flash'] = [
+                    'type' => 'success',
+                    'message' => 'Die Änderungsanfrage wurde gelöscht.',
+                ];
+                $this->redirect('/?page=dashboard');
+
             case 'booking-cabin-cancel':
                 $actor = $this->requireRole(['admin', 'manager']);
                 $result = $this->bookings->cancelCabin(
@@ -866,7 +935,8 @@ final class Application
                     $requestListing['page_count'],
                     $requestListing['page_size'],
                     $requestBaseUrl,
-                    $bookingTypes
+                    $bookingTypes,
+                    $user !== null ? $this->bookings->changeRequests($user, $includeClosedRequests) : []
                 );
                 $clientData = [
                     'showAllRequests' => $includeClosedRequests,

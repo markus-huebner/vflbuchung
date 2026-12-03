@@ -16,6 +16,13 @@ if (!preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME'))) {
 }
 $pdo = Database::connect($config);
 $service = new BookingService($pdo, new Mailer($config), $config);
+$pdo->exec('DROP TABLE booking_change_requests');
+$setup = new App\DatabaseSetup($pdo);
+$setup->migrate();
+$setup->migrate();
+if (!$setup->hasTable('booking_change_requests') || !$setup->status()['schema_complete']) {
+    throw new RuntimeException('Existing installations must gain the change request table idempotently.');
+}
 foreach (['admin', 'manager', 'trainer'] as $role) {
     $pdo->prepare("INSERT INTO users (username, name, role, status) VALUES (:role, :name, :role_value, 'active')")
         ->execute(['role' => $role, 'name' => $role, 'role_value' => $role]);
@@ -1066,4 +1073,279 @@ $service->editOccurrence($legacyTournament, editData($legacyTournament, ['title'
 check($service->editableOccurrence($legacyTournament, $admin)['event_type'] === 'custom-turnier',
     'Legacy tournament bookings must remain editable while their type is still available.');
 $pdo->exec("DELETE FROM booking_types WHERE code = 'custom-turnier'");
+
+$ownTextSeries = createBooking('2043-01-10', [
+    'resource_ids' => [$resources['pitch'][0], $resources['pitch'][1]],
+    'frequency' => 'daily', 'limit_type' => 'count', 'count' => 3,
+], $actors['trainer']);
+$service->approve($service->pendingSeriesAssignmentIds($ownTextSeries[0], $manager), $manager, [$resources['cabin'][0]]);
+$ownText = [
+    'combined_title' => 'Neue Mannschaft – Neuer Hinweis',
+    'private_notes' => 'Neue Notiz',
+    'original_title' => 'Original title',
+    'original_team_name' => '',
+    'original_private_notes' => 'Original note',
+    'scope' => 'future',
+];
+$ownEvents = $service->events('2043-01-10', '2043-01-13', 'pitch', false, true, $actors['trainer']);
+$firstEvent = array_values(array_filter($ownEvents, static fn(array $event): bool => $event['occurrence_id'] === $ownTextSeries[1]))[0];
+check($firstEvent['can_edit_own_text'] && !array_key_exists('requested_by', $firstEvent),
+    'Only the owner gets the text edit affordance, without exposing the requester ID.');
+$foreignActor = ['id' => $actors['trainer']['id'] + 100000, 'role' => 'trainer'];
+$foreignEvents = $service->events('2043-01-10', '2043-01-13', 'pitch', false, true, $foreignActor);
+check(!array_values(array_filter($foreignEvents, static fn(array $event): bool => $event['occurrence_id'] === $ownTextSeries[1]))[0]['can_edit_own_text'],
+    'Other trainers cannot edit this booking.');
+fails(fn() => $service->editOwnText($ownTextSeries[1], $ownText, $foreignActor), 'nicht gefunden');
+fails(fn() => $service->editOwnText($ownTextSeries[1], $ownText, $manager), 'Rechte');
+fails(fn() => $service->editOwnText($trainerRequest, $ownText, $actors['trainer']), 'nicht gefunden');
+check($service->editOwnText($ownTextSeries[1], $ownText, $actors['trainer']) === 2,
+    'Future text edit must affect the selected and future confirmed occurrences.');
+$textQuery = $pdo->prepare('SELECT title, team_name, private_notes, starts_at, ends_at FROM booking_occurrences WHERE id = ?');
+$textQuery->execute([$ownTextSeries[0]]);
+check($textQuery->fetch()['title'] === 'Original title', 'Earlier series occurrences must remain unchanged.');
+foreach (array_slice($ownTextSeries, 1) as $id) {
+    $textQuery->execute([$id]);
+    $changedText = $textQuery->fetch();
+    check($changedText['title'] === 'Neuer Hinweis' && $changedText['team_name'] === 'Neue Mannschaft'
+        && $changedText['private_notes'] === 'Neue Notiz', 'Requested text must be saved immediately.');
+    check(count($service->editableOccurrence($id, $manager)['resource_ids']) === 2,
+        'Text edits must preserve resource assignments.');
+    $seriesCabins->execute([$id, $resources['cabin'][0]]);
+    check((int) $seriesCabins->fetchColumn() === 1, 'Text edits must preserve cabin assignments.');
+}
+fails(fn() => $service->editOwnText($ownTextSeries[1], $ownText, $actors['trainer']), 'inzwischen geändert');
+
+$confirmedChangeData = function (int $id, string $scope = 'one', array $changes = []) use ($service, $actors): array {
+    $details = $service->editableOccurrence($id, $actors['trainer'], $scope);
+    $rule = $details['recurrence_rule'] ?? ['frequency' => 'none'];
+    if (($rule['limit_type'] ?? '') === 'count') {
+        $rule['count'] = $details['scope_counts'][$scope];
+    }
+    return array_replace($details, $rule, [
+        'starts_at' => (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i'),
+        'ends_at' => (new DateTimeImmutable($details['end']))->format('Y-m-d\TH:i'),
+        'scope' => $scope,
+        'combined_title' => implode(' – ', array_filter([$details['team_name'], $details['title']])),
+        'original_title' => $details['title'],
+        'original_team_name' => $details['team_name'] ?? '',
+        'original_private_notes' => $details['private_notes'] ?? '',
+        'private_notes' => $details['private_notes'] ?? '',
+        'cabin_ids' => [],
+    ], $changes);
+};
+$proposedSeries = createBooking('2044-01-10', [
+    'resource_ids' => [$resources['pitch'][0], $resources['pitch'][1]],
+    'frequency' => 'daily', 'limit_type' => 'count', 'count' => 3,
+], $actors['trainer']);
+$service->approve($service->pendingSeriesAssignmentIds($proposedSeries[0], $manager), $manager, [$resources['cabin'][0]]);
+$proposal = $confirmedChangeData($proposedSeries[1], 'future', [
+    'starts_at' => '2044-01-11T12:00', 'ends_at' => '2044-01-11T13:30',
+    'resource_ids' => [$resources['pitch'][2]], 'combined_title' => 'Sofort geändert',
+    'title' => 'Sofort geändert', 'private_notes' => 'Neue sofortige Notiz',
+]);
+$result = $service->requestConfirmedChange($proposedSeries[1], $proposal, $actors['trainer']);
+check($result['pending'], 'Changed dates and resources need approval.');
+$proposedGroupQuery = $pdo->prepare('SELECT group_id FROM booking_occurrences WHERE id = ?');
+$proposedGroupQuery->execute([$proposedSeries[1]]);
+$proposedGroupId = (int) $proposedGroupQuery->fetchColumn();
+$openRequestsWithChange = $service->requests($actors['trainer'], false, 1, 50)['items'];
+$linkedOriginalRequest = array_values(array_filter(
+    $openRequestsWithChange,
+    static fn(array $item): bool => (int) $item['group_id'] === $proposedGroupId
+));
+check(count($linkedOriginalRequest) === 1
+    && $linkedOriginalRequest[0]['assignment_status'] === 'confirmed',
+    'Keep the original confirmed booking visible while its change request is open.');
+$calendarEvents = $service->events('2044-01-11T00:00:00+01:00', '2044-01-14T00:00:00+01:00', 'pitch', false);
+$groupEvents = array_values(array_filter(
+    $calendarEvents,
+    static fn(array $event): bool => (int) $event['group_id'] === $proposedGroupId
+));
+$proposalEvents = array_values(array_filter(
+    $groupEvents,
+    static fn(array $event): bool => $event['is_change_proposal'] ?? false
+));
+check(count($groupEvents) === 6 && count($proposalEvents) === 2,
+    'The calendar must show the current series and both proposed occurrences together; got '
+        . count($groupEvents) . ' total and ' . count($proposalEvents) . ' proposed.');
+check(
+    array_reduce($proposalEvents, static fn(bool $valid, array $event): bool => $valid
+        && $event['resource_id'] === $resources['pitch'][2]
+        && str_contains($event['start'], 'T12:00:00')
+        && $event['status'] === 'pending'
+        && $event['private_notes'] === null, true),
+    'Change proposal cards must show the requested resource and time without exposing internal notes.'
+);
+$cabinCalendarEvents = $service->events(
+    '2044-01-11T00:00:00+01:00', '2044-01-14T00:00:00+01:00', 'cabin', false
+);
+$cabinProposalEvents = array_values(array_filter(
+    $cabinCalendarEvents,
+    static fn(array $event): bool => (int) $event['group_id'] === $proposedGroupId
+        && ($event['is_change_proposal'] ?? false)
+));
+check(count($cabinProposalEvents) === 2
+    && $cabinProposalEvents[0]['resource_id'] === $resources['cabin'][0],
+    'The cabin calendar must show the unchanged cabin at the requested time as well.');
+$beforeDecision = $service->editableOccurrence($proposedSeries[1], $manager);
+check(str_contains($beforeDecision['start'], 'T10:00:00') && $beforeDecision['title'] === 'Sofort geändert'
+    && $beforeDecision['private_notes'] === 'Neue sofortige Notiz'
+    && count($beforeDecision['resource_ids']) === 2, 'Only text and notes change before approval.');
+$changes = $service->changeRequests($manager);
+$request = array_values(array_filter($changes, static fn(array $row): bool => (int) $row['occurrence_id'] === $proposedSeries[1]))[0];
+check($request['scope'] === 'future' && $request['kind'] === 'change', 'Manager can see the proposal and scope.');
+$proposal = $confirmedChangeData($proposedSeries[1], 'future', [
+    'starts_at' => '2044-01-11T14:00', 'ends_at' => '2044-01-11T15:30',
+    'resource_ids' => [$resources['pitch'][2]],
+]);
+$service->requestConfirmedChange($proposedSeries[1], $proposal, $actors['trainer']);
+$changes = array_values(array_filter($service->changeRequests($manager), static fn(array $row): bool => (int) $row['occurrence_id'] === $proposedSeries[1]));
+check(count($changes) === 1 && (int) $changes[0]['id'] === (int) $request['id'], 'A later proposal updates the open request.');
+$savedProposal = $service->editableOccurrence($proposedSeries[1], $actors['trainer'], 'future');
+check($savedProposal['pending_change']['payload']['starts_at'] === '2044-01-11T14:00'
+    && $savedProposal['pending_change']['payload']['resource_ids'] === [$resources['pitch'][2]],
+    'Reopening an outstanding request must load the current proposal.');
+fails(fn() => $service->decideConfirmedChange((int) $request['id'], $actors['trainer'], true, '', $changes[0]['version']), 'Rechte');
+fails(fn() => $service->decideConfirmedChange((int) $request['id'], $manager, true, '', $request['version']), 'inzwischen geändert');
+$laterText = [
+    'combined_title' => 'Zwischenzeitlicher Hinweis', 'private_notes' => 'Noch eine Notiz',
+    'original_title' => 'Sofort geändert', 'original_team_name' => '',
+    'original_private_notes' => 'Neue sofortige Notiz', 'scope' => 'one',
+];
+$service->editOwnText($proposedSeries[1], $laterText, $actors['trainer']);
+$service->decideConfirmedChange((int) $request['id'], $manager, true, '', $changes[0]['version']);
+check(str_contains($service->editableOccurrence($proposedSeries[0], $manager)['start'], 'T10:00:00'),
+    'Future approval leaves earlier occurrences unchanged.');
+foreach (array_slice($proposedSeries, 1) as $id) {
+    $updated = $service->editableOccurrence($id, $manager);
+    $laterOccurrence = $id === $proposedSeries[1];
+    check(str_contains($updated['start'], 'T14:00:00') && $updated['resource_ids'] === [$resources['pitch'][2]]
+        && $updated['title'] === ($laterOccurrence ? 'Zwischenzeitlicher Hinweis' : 'Sofort geändert')
+        && $updated['private_notes'] === ($laterOccurrence ? 'Noch eine Notiz' : 'Neue sofortige Notiz')
+        && $updated['cabin_ids'] === [$resources['cabin'][0]], 'Approval applies the request and preserves texts and cabins.');
+}
+
+$deleteChangeSeries = createBooking('2044-02-15', [], $actors['trainer']);
+$deleteChangeId = $deleteChangeSeries[0];
+$service->approve(
+    $service->pendingSeriesAssignmentIds($deleteChangeId, $manager),
+    $manager,
+    [$resources['cabin'][0]]
+);
+$deleteChangeData = $confirmedChangeData($deleteChangeId, 'one', [
+    'starts_at' => '2044-02-15T12:00',
+    'ends_at' => '2044-02-15T13:30',
+]);
+$service->requestConfirmedChange($deleteChangeId, $deleteChangeData, $actors['trainer']);
+$deleteChangeRequest = array_values(array_filter(
+    $service->changeRequests($actors['trainer']),
+    static fn(array $item): bool => (int) $item['occurrence_id'] === $deleteChangeId
+))[0];
+fails(fn() => $service->deleteOwnChangeRequest(
+    (int) $deleteChangeRequest['id'],
+    $deleteChangeRequest['version'],
+    $foreignActor
+), 'nicht gefunden');
+fails(fn() => $service->deleteOwnChangeRequest(
+    (int) $deleteChangeRequest['id'],
+    $deleteChangeRequest['version'],
+    $manager
+), 'Rechte');
+$service->deleteOwnChangeRequest(
+    (int) $deleteChangeRequest['id'],
+    $deleteChangeRequest['version'],
+    $actors['trainer']
+);
+$remainingChange = $pdo->prepare('SELECT COUNT(*) FROM booking_change_requests WHERE id = ?');
+$remainingChange->execute([$deleteChangeRequest['id']]);
+$remainingOccurrence = $pdo->prepare('SELECT status FROM booking_occurrences WHERE id = ?');
+$remainingOccurrence->execute([$deleteChangeId]);
+check((int) $remainingChange->fetchColumn() === 0
+    && $remainingOccurrence->fetchColumn() === 'confirmed',
+    'Deleting an open change request must preserve the original confirmed booking.');
+
+$cancelSeries = createBooking('2044-02-01', [
+    'frequency' => 'daily', 'limit_type' => 'count', 'count' => 2,
+    'resource_ids' => [$resources['pitch'][0], $resources['pitch'][1]],
+], $actors['trainer']);
+$cancelId = $cancelSeries[0];
+$service->approve($service->pendingSeriesAssignmentIds($cancelId, $manager), $manager, [$resources['cabin'][0]]);
+$cancellation = $service->cancelOwnBooking($cancelId, $actors['trainer']);
+check($cancellation['cancelled'] === 1,
+    'A trainer cancellation must immediately remove exactly the selected confirmed occurrence.');
+fails(fn() => $service->editableOccurrence($cancelId, $manager), 'nicht gefunden');
+$cabinsLeft = $pdo->prepare('SELECT COUNT(*) FROM booking_cabin_assignments WHERE occurrence_id = ?');
+$cabinsLeft->execute([$cancelId]);
+check((int) $cabinsLeft->fetchColumn() === 0, 'Cancellation removes all cabins for the cancelled occurrence.');
+check(count($service->editableOccurrence($cancelSeries[1], $manager)['resource_ids']) === 2,
+    'Cancellation must not remove other series occurrences.');
+
+$staleId = createBooking('2044-03-01', [], $actors['trainer'])[0];
+$service->approve($service->pendingSeriesAssignmentIds($staleId, $manager), $manager);
+$staleProposal = $confirmedChangeData($staleId, 'one', [
+    'starts_at' => '2044-03-01T12:00', 'ends_at' => '2044-03-01T13:30',
+]);
+$service->requestConfirmedChange($staleId, $staleProposal, $actors['trainer']);
+$staleRequest = array_values(array_filter($service->changeRequests($manager), static fn(array $row): bool => (int) $row['occurrence_id'] === $staleId))[0];
+$service->editOccurrence($staleId, editData($staleId, [
+    'starts_at' => '2044-03-01T16:00', 'ends_at' => '2044-03-01T17:30',
+]), $manager);
+fails(fn() => $service->decideConfirmedChange((int) $staleRequest['id'], $manager, true, '', $staleRequest['version']), 'inzwischen geändert');
+$service->decideConfirmedChange((int) $staleRequest['id'], $manager, false, 'Nicht möglich', $staleRequest['version']);
+check(str_contains($service->editableOccurrence($staleId, $manager)['start'], 'T16:00:00'),
+    'Rejecting a stale request must not affect the current booking.');
+fails(fn() => $service->requestConfirmedChange($staleId, $staleProposal, $foreignActor), 'nicht gefunden');
+
+$allSeries = createBooking('2044-04-01', [
+    'frequency' => 'daily', 'limit_type' => 'count', 'count' => 2,
+], $actors['trainer']);
+$service->approve($service->pendingSeriesAssignmentIds($allSeries[0], $manager), $manager, [$resources['cabin'][1]]);
+$allProposal = $confirmedChangeData($allSeries[0], 'all', ['count' => 4, 'event_type' => 'match']);
+$service->requestConfirmedChange($allSeries[0], $allProposal, $actors['trainer']);
+$allRequest = array_values(array_filter($service->changeRequests($manager), static fn(array $row): bool => (int) $row['occurrence_id'] === $allSeries[0]))[0];
+$service->decideConfirmedChange((int) $allRequest['id'], $manager, true, '', $allRequest['version']);
+$allDetails = $service->editableOccurrence($allSeries[0], $manager);
+check($allDetails['scope_counts']['all'] === 4 && $allDetails['event_type'] === 'match',
+    'All-scope approval must regenerate the requested series and change its type.');
+$seriesQuery = $pdo->prepare('SELECT id FROM booking_occurrences WHERE group_id = (SELECT group_id FROM booking_occurrences WHERE id = ?) ORDER BY occurrence_no');
+$seriesQuery->execute([$allSeries[0]]);
+foreach (array_map('intval', $seriesQuery->fetchAll(PDO::FETCH_COLUMN)) as $id) {
+    check($service->editableOccurrence($id, $manager)['cabin_ids'] === [$resources['cabin'][1]],
+        'Regenerated series occurrences inherit the existing cabin.');
+}
+
+$singleId = createBooking('2044-05-01', [], $actors['trainer'])[0];
+$service->approve($service->pendingSeriesAssignmentIds($singleId, $manager), $manager);
+$textOnly = $confirmedChangeData($singleId, 'one', ['title' => 'Nur Text', 'combined_title' => 'Nur Text']);
+check(!$service->requestConfirmedChange($singleId, $textOnly, $actors['trainer'])['pending'],
+    'A text-only edit must not create a request.');
+check($service->editableOccurrence($singleId, $manager)['title'] === 'Nur Text', 'Text-only edits save immediately.');
+$rejectedProposal = $confirmedChangeData($singleId, 'one', [
+    'starts_at' => '2044-05-01T12:00', 'ends_at' => '2044-05-01T13:30',
+]);
+$service->requestConfirmedChange($singleId, $rejectedProposal, $actors['trainer']);
+$rejected = array_values(array_filter($service->changeRequests($manager), static fn(array $row): bool => (int) $row['occurrence_id'] === $singleId))[0];
+fails(fn() => $service->decideConfirmedChange((int) $rejected['id'], $manager, false, '', $rejected['version']), 'Begründung');
+$service->decideConfirmedChange((int) $rejected['id'], $manager, false, 'Nicht möglich', $rejected['version']);
+check(str_contains($service->editableOccurrence($singleId, $manager)['start'], 'T10:00:00'),
+    'Rejection must leave the booking unchanged.');
+
+$partlyConfirmed = createBooking('2044-06-01', [
+    'frequency' => 'daily', 'limit_type' => 'count', 'count' => 3,
+], $actors['trainer']);
+$pendingAssignments = $service->pendingSeriesAssignmentIds($partlyConfirmed[0], $manager);
+$service->approve([$pendingAssignments[0], $pendingAssignments[1]], $manager);
+$pendingBefore = $service->editablePendingRequest($partlyConfirmed[2], $actors['trainer']);
+$partialChange = $confirmedChangeData($partlyConfirmed[0], 'all', [
+    'starts_at' => '2044-06-01T12:00', 'ends_at' => '2044-06-01T13:30',
+]);
+$service->requestConfirmedChange($partlyConfirmed[0], $partialChange, $actors['trainer']);
+$partialRequest = array_values(array_filter($service->changeRequests($manager), static fn(array $row): bool => (int) $row['occurrence_id'] === $partlyConfirmed[0]))[0];
+$service->decideConfirmedChange((int) $partialRequest['id'], $manager, true, '', $partialRequest['version']);
+$pendingAfter = $service->editablePendingRequest($partlyConfirmed[2], $actors['trainer']);
+check($pendingAfter['start'] === $pendingBefore['start'] && $pendingAfter['resource_ids'] === $pendingBefore['resource_ids'],
+    'Approval of confirmed series occurrences must preserve pending occurrences.');
+check($service->editableOccurrence($partlyConfirmed[0], $manager)['scope_counts']['all'] === 2,
+    'Confirmed occurrences must be separated from undecided occurrences.');
+
 echo "Full booking editing checks passed.\n";

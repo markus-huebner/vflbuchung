@@ -394,6 +394,7 @@ function eventCard(event, compact = false, visibleRange = null) {
   wrapper.dataset.occurrenceId = event.occurrence_id;
   wrapper.classList.toggle('booking-card-recurring', isRecurring(event));
   wrapper.classList.toggle('booking-pending', event.status === 'pending');
+  wrapper.classList.toggle('booking-change-proposal', Boolean(event.is_change_proposal));
   fillBookingCard(wrapper, event, visibleRange);
   wrapper.addEventListener('click', () => showEvent(event));
   return wrapper;
@@ -426,7 +427,7 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   const category = wrapper.querySelector('.booking-category');
   category.textContent = [
     kind === 'bus' && state.resourceType !== 'cabin' ? '' : typeLabel,
-    event.status === 'pending' ? 'Anfrage' : '',
+    event.is_change_proposal ? 'Änderung angefragt' : event.status === 'pending' ? 'Anfrage' : '',
   ].filter(Boolean).join(' · ');
   category.hidden = !category.textContent;
   wrapper.querySelector('strong').textContent = [
@@ -723,14 +724,40 @@ function showEvent(event) {
   const eventType = detailsDialog.querySelector('[data-event-type]');
   if (eventType) eventType.hidden = isBus && state.resourceType !== 'cabin';
   const pending = event.status === 'pending';
-  set('[data-event-status]', pending ? 'Anfrage (offen)' : 'Bestätigt');
+  const changeProposal = Boolean(event.is_change_proposal);
+  set('[data-event-status]', changeProposal ? 'Änderung angefragt' : pending ? 'Anfrage (offen)' : 'Bestätigt');
   const editButton = detailsDialog.querySelector('[data-edit-event]');
-  if (editButton) editButton.hidden = pending || event.occurrence_status === 'pending';
+  if (editButton) editButton.hidden = changeProposal || pending || event.occurrence_status === 'pending';
+  const ownTextButton = detailsDialog.querySelector('[data-edit-own-text]');
+  const ownTextForm = detailsDialog.querySelector('[data-own-text-form]');
+  const ownTextSave = detailsDialog.querySelector('[data-own-text-save]');
+  const changeButton = detailsDialog.querySelector('[data-request-confirmed-change]');
+  const ownCancelForm = detailsDialog.querySelector('[data-own-cancel-form]');
+  if (ownTextSave) ownTextSave.hidden = true;
+  if (changeButton) changeButton.hidden = changeProposal || !event.can_edit_own_text;
+  if (ownCancelForm) {
+    ownCancelForm.hidden = changeProposal || !event.can_edit_own_text;
+    if (event.can_edit_own_text) ownCancelForm.elements.occurrence_id.value = event.occurrence_id;
+  }
+  if (ownTextButton && ownTextForm) {
+    ownTextButton.hidden = changeProposal || !event.can_edit_own_text;
+    ownTextForm.hidden = true;
+    if (event.can_edit_own_text && !changeProposal) {
+      ownTextForm.reset();
+      ownTextForm.elements.occurrence_id.value = event.occurrence_id;
+      ownTextForm.elements.original_title.value = event.title || '';
+      ownTextForm.elements.original_team_name.value = event.team_name || '';
+      ownTextForm.elements.original_private_notes.value = event.private_notes || '';
+      ownTextForm.elements.combined_title.value = [event.team_name, event.title].filter(Boolean).join(' – ');
+      ownTextForm.elements.private_notes.value = event.private_notes || '';
+      ownTextForm.querySelector('[data-own-text-scope]').hidden = !isRecurring(event);
+    }
+  }
   const approveForm = detailsDialog.querySelector('[data-event-approve]');
   const rejectForm = detailsDialog.querySelector('[data-event-reject]');
   [approveForm, rejectForm].forEach((form) => {
     if (!form) return;
-    form.hidden = !pending;
+    form.hidden = !pending || changeProposal;
     form.elements.assignment_id.value = event.assignment_id;
   });
   set('[data-event-notes]', event.private_notes);
@@ -765,10 +792,10 @@ function showEvent(event) {
   const cancelScope = detailsDialog.querySelector('[data-cancel-form] input[name="scope"]');
   if (cancelScope) cancelScope.value = 'one';
   const cancelForm = detailsDialog.querySelector('[data-cancel-form]');
-  if (cancelForm) cancelForm.hidden = pending || Boolean(event.is_attached_cabin);
+  if (cancelForm) cancelForm.hidden = changeProposal || pending || Boolean(event.is_attached_cabin);
   const cancelCabinForm = detailsDialog.querySelector('[data-cancel-cabin-form]');
   if (cancelCabinForm) {
-    cancelCabinForm.hidden = pending || event.occurrence_status === 'pending' || !event.is_attached_cabin;
+    cancelCabinForm.hidden = changeProposal || pending || event.occurrence_status === 'pending' || !event.is_attached_cabin;
     cancelCabinForm.elements.occurrence_id.value = event.occurrence_id;
     cancelCabinForm.elements.cabin_id.value = event.cabin_id || '';
     cancelCabinForm.elements.scope.value = 'one';
@@ -1064,11 +1091,22 @@ function updateBookingFields() {
       pitch: 'Platzbelegung',
       bus: isTrainer ? 'Fahrzeug' : 'Fahrzeugbuchung',
     };
-    const action = editing ? 'ändern' : (isTrainer ? 'anfragen' : 'anlegen');
+    const action = editingBooking?.is_trainer_change ? 'Änderung anfragen'
+      : editing ? 'ändern' : (isTrainer ? 'anfragen' : 'anlegen');
     bookingForm.dataset.mode = requestEdit ? 'request-edit' : editingBooking ? 'edit' : 'create';
     bookingForm.querySelector('#booking-dialog-title').textContent =
       `${labels[resourceMode]} ${action}`;
     const submit = bookingForm.querySelector('[data-booking-submit]');
+    const pendingNotice = bookingForm.querySelector('[data-pending-change-notice]');
+    if (pendingNotice) {
+      pendingNotice.hidden = !editingBooking?.pending_change;
+      if (editingBooking?.pending_change) {
+        pendingNotice.textContent = editingBooking.pending_change.scope === bookingForm.elements.scope.value
+          && editingBooking.pending_change.kind === 'change'
+          ? 'Eine offene Änderungsanfrage ist vorgemerkt. Änderungen aktualisieren diese Anfrage.'
+          : 'Für diesen Termin besteht bereits eine offene Anfrage. Eine neue Anfrage ersetzt sie.';
+      }
+    }
     const saved = bookingForm.dataset.saved === 'true';
     const approve = bookingForm.querySelector('[data-request-approve]');
     if (approve) approve.hidden = !editingRequest?.can_approve;
@@ -1165,10 +1203,19 @@ async function submitBooking(event) {
     if (!editing) {
       formData.set('show_all_requests', app.showAllRequests ? '1' : '0');
     }
-    const api = isRequestEdit ? 'request-edit' : editingBooking ? 'booking-edit' : 'booking-create';
+    const trainerChange = Boolean(editingBooking?.is_trainer_change);
+    const api = isRequestEdit ? 'request-edit'
+      : trainerChange ? 'confirmed-change-request' : editingBooking ? 'booking-edit' : 'booking-create';
     if (isRequestEdit) {
       formData.set('occurrence_id', editingRequest.occurrence_id);
       formData.set('approve', approveRequest ? '1' : '0');
+    }
+    if (trainerChange) {
+      formData.set('change_snapshot', editingBooking.change_snapshot);
+      formData.set('pending_version', editingBooking.pending_version);
+      formData.set('original_title', editingBooking.title || '');
+      formData.set('original_team_name', editingBooking.team_name || '');
+      formData.set('original_private_notes', editingBooking.private_notes || '');
     }
     const response = await fetch(`/?api=${api}`, {
       method: 'POST', body: formData, headers: { Accept: 'application/json' },
@@ -1181,6 +1228,9 @@ async function submitBooking(event) {
     const wasApproved = isRequestEdit && result.approved > 0;
     const label = wasApproved ? ''
       : isRequestEdit ? 'Die Anfrage wurde geändert.'
+      : trainerChange ? (result.pending ? 'Die Änderungsanfrage wurde übermittelt.'
+        : result.existing_pending ? 'Die Texte wurden gespeichert; die offene Anfrage bleibt bestehen.'
+          : 'Die Texte wurden gespeichert.')
       : editingBooking ? `Änderungen für ${result.updated} Termin(e) gespeichert.`
       : result.pending ? 'Anfrage wurde übermittelt.' : 'Buchung wurde angelegt.';
     const mailFailed = Boolean(result.mail_errors?.length);
@@ -1190,7 +1240,7 @@ async function submitBooking(event) {
     bookingForm.dataset.saved = 'true';
     updateBookingFields();
     const hasRequestList = Boolean(document.querySelector('#request-list'));
-    const shouldRefreshRequestDashboard = hasRequestList && (isRequestEdit || result.pending);
+    const shouldRefreshRequestDashboard = hasRequestList && (isRequestEdit || result.pending || trainerChange);
     if (result.pending && Number.isInteger(result.request_page) && result.request_page > 0) {
       const returnUrl = new URL(window.location.href);
       returnUrl.searchParams.set('requests_page', String(result.request_page));
@@ -1364,7 +1414,8 @@ async function showRequestInCalendar(button, requestRow = null) {
   try {
     await loadCalendar();
     const bookings = [...document.querySelectorAll('.booking-card')]
-      .filter((card) => card.dataset.occurrenceId === button.dataset.occurrenceId);
+      .filter((card) => card.dataset.occurrenceId === button.dataset.occurrenceId
+        && card.classList.contains('booking-change-proposal') === (button.dataset.changeProposal === 'true'));
     if (bookings.length === 0) throw new Error('Der angefragte Eintrag ist im Kalender nicht verfügbar.');
     bookings.forEach((booking) => {
       booking.classList.add('booking-card-highlight');
@@ -1951,17 +2002,20 @@ function initControls() {
     const action = form.dataset.confirmAction;
     const rejecting = action === 'reject';
     const requestDeletion = form.action.includes('booking-delete');
+    const ownCancellation = action === 'own-cancel';
     const seriesRequest = form.elements.namedItem('request_scope')?.value === 'series';
     const bookingTypeRemoval = form.action.includes('booking-type-remove');
     const bookingTypeName = form.dataset.confirmItemName || 'Buchungsart';
     const title = rejecting
       ? 'Buchungsanfrage ablehnen?'
+      : ownCancellation ? 'Buchung stornieren?'
       : bookingTypeRemoval
         ? `Buchungsart "${bookingTypeName}" entfernen?`
         : requestDeletion ? 'Buchungsanfrage löschen?' : 'Buchung löschen?';
     const message = rejecting
       ? seriesRequest ? 'Möchten Sie alle offenen Termine dieser Serienanfrage wirklich ablehnen?'
         : 'Möchten Sie diese Buchungsanfrage wirklich ablehnen?'
+      : ownCancellation ? 'Die Buchung wird sofort storniert. Die Verwalter erhalten eine Information.'
       : bookingTypeRemoval
         ? `Möchten Sie "${bookingTypeName}" wirklich entfernen? Bei vorhandenen Terminen wird die Buchungsart archiviert.`
       : requestDeletion
@@ -1978,7 +2032,7 @@ function initControls() {
     reasonInput.setCustomValidity('');
     reasonInput.value = '';
     actionConfirmDialog.querySelector('[data-confirm-submit]').textContent = rejecting
-      ? 'Ablehnen' : bookingTypeRemoval ? 'Entfernen' : 'Löschen';
+      ? 'Ablehnen' : ownCancellation ? 'Stornieren' : bookingTypeRemoval ? 'Entfernen' : 'Löschen';
     pendingConfirmationForm = form;
     actionConfirmDialog.showModal();
     if (rejecting) reasonInput.focus();
@@ -2018,35 +2072,46 @@ function initControls() {
   });
   const openBookingEditor = async (scope) => {
     if (!selectedEvent || !bookingForm) return;
-    const button = detailsDialog.querySelector('[data-edit-event]');
+    const trainerChange = bookingForm.dataset.userRole === 'trainer';
+    const button = detailsDialog.querySelector(trainerChange ? '[data-request-confirmed-change]' : '[data-edit-event]');
     const occurrenceId = selectedEvent.occurrence_id;
     button.disabled = true;
     editingRequest = null;
     try {
-      const response = await fetch(`/?api=booking-details&occurrence_id=${occurrenceId}`, {
+      const response = await fetch(`/?api=booking-details&occurrence_id=${occurrenceId}&scope=${encodeURIComponent(scope)}`, {
         headers: { Accept: 'application/json' },
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Die Buchung konnte nicht geladen werden.');
       if (selectedEvent.occurrence_id !== occurrenceId) return;
-      editingBooking = data;
+      const proposal = trainerChange && data.pending_change?.kind === 'change'
+        && data.pending_change.scope === scope ? data.pending_change.payload : null;
+      editingBooking = { ...data, is_trainer_change: trainerChange };
+      if (proposal) {
+        editingBooking.event_type = proposal.event_type;
+        editingBooking.resource_mode = proposal.resource_mode;
+        editingBooking.resource_ids = proposal.resource_ids;
+        editingBooking.recurrence_rule = proposal.frequency === 'none' ? null : proposal;
+      }
       bookingError();
       bookingForm.reset();
       bookingForm.dataset.saved = '';
-      ensureBookingTypeOption(data.event_type, bookingTypeInfo(data.event_type)?.name || selectedEvent.event_type_name);
+      ensureBookingTypeOption(editingBooking.event_type, bookingTypeInfo(editingBooking.event_type)?.name || selectedEvent.event_type_name);
       for (const name of ['occurrence_id', 'event_type', 'resource_mode', 'title', 'team_name',
         'private_notes']) {
-        bookingForm.elements[name].value = data[name] ?? '';
+        bookingForm.elements[name].value = editingBooking[name] ?? '';
       }
       const combined = [data.team_name, data.title].filter(Boolean).join(' – ');
       setCombinedTitle(bookingForm, combined);
-      bookingDates.setRange(berlinDateTimeInput(data.start), berlinDateTimeInput(data.end));
-      const rule = data.recurrence_rule;
+      bookingDates.setRange(proposal?.starts_at || berlinDateTimeInput(data.start),
+        proposal?.ends_at || berlinDateTimeInput(data.end));
+      const rule = editingBooking.recurrence_rule;
       bookingForm.elements.frequency.value = rule?.frequency || 'none';
       bookingForm.elements.interval.value = rule?.interval || 1;
       bookingForm.elements.limit_type.value = rule?.limit_type || 'until';
       bookingForm.elements.until.value = rule?.until || '';
-      bookingForm.elements.count.value = rule?.limit_type === 'count' ? data.scope_counts[scope] : 10;
+      bookingForm.elements.count.value = rule?.limit_type === 'count'
+        ? (proposal?.count || data.scope_counts[scope]) : 10;
       bookingForm.elements.count.dataset.modified = '';
       bookingForm.elements.scope.value = scope;
       updateBookingFields();
@@ -2068,6 +2133,19 @@ function initControls() {
     } else {
       void openBookingEditor('one');
     }
+  });
+  detailsDialog?.querySelector('[data-edit-own-text]')?.addEventListener('click', (event) => {
+    const form = detailsDialog.querySelector('[data-own-text-form]');
+    form.hidden = false;
+    event.currentTarget.hidden = true;
+    detailsDialog.querySelector('[data-own-text-save]').hidden = false;
+    detailsDialog.querySelector('[data-request-confirmed-change]').hidden = true;
+    detailsDialog.querySelector('[data-own-cancel-form]').hidden = true;
+    form.elements.combined_title.focus();
+  });
+  detailsDialog?.querySelector('[data-request-confirmed-change]')?.addEventListener('click', () => {
+    if (isRecurring(selectedEvent)) requestRecurrenceScope('edit');
+    else void openBookingEditor('one');
   });
   scopeDialog?.querySelectorAll('[data-scope-choice]').forEach((button) => {
     button.addEventListener('click', () => {

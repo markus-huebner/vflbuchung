@@ -382,6 +382,99 @@ check(
     'Confirm rejection from the request dashboard.'
 );
 
+$changeRequest = [
+    'id' => 17,
+    'occurrence_id' => 10,
+    'requester_id' => 1,
+    'kind' => 'change',
+    'scope' => 'one',
+    'status' => 'pending',
+    'version' => 'test-version',
+    'title' => 'Test title',
+    'team_name' => null,
+    'requester_name' => 'Test trainer',
+    'original' => ['starts_at' => '2026-10-24 13:07:00', 'ends_at' => '2026-10-24 15:03:00'],
+    'original_type_name' => 'Training',
+    'original_resource_names' => ['Test pitch'],
+    'snapshot' => ['occurrences' => [['id' => 10]]],
+    'payload' => [
+        'starts_at' => '2026-10-25T14:15',
+        'ends_at' => '2026-10-25T16:30',
+        'event_type' => 'training',
+        'frequency' => 'none',
+    ],
+    'proposed_type_name' => 'Training',
+    'resource_names' => ['Test pitch'],
+];
+$changeDashboard = Views::dashboard(
+    ['id' => 1, 'role' => 'trainer'],
+    [$seriesRequest],
+    'test-csrf',
+    '',
+    true,
+    false,
+    1,
+    1,
+    1,
+    10,
+    '/',
+    [$changeRequest]
+);
+$document->loadHTML('<?xml encoding="UTF-8">' . $changeDashboard, LIBXML_NOERROR | LIBXML_NOWARNING);
+$xpath = new DOMXPath($document);
+$originalRequest = $xpath->query('//div[@id="request-list"]/article[@data-occurrence-ids="9,10,11"]');
+check($originalRequest->length === 1, 'Keep the original booking request as the change request parent.');
+check(
+    $xpath->query('//div[@id="request-list"]/article[@data-occurrence-ids="9,10,11"]/following-sibling::article[1][contains(@class, "request-row-change")]')->length === 1,
+    'Show a change request directly below its original booking request.'
+);
+check(
+    str_contains($document->textContent, '25.10.2026 14:15 - 16:30')
+        && !str_contains($document->textContent, '2026-10-25T14:15'),
+    'Display requested changes as one German date followed by start and end times.'
+);
+check(
+    $xpath->query('//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump]/span[contains(@class, "request-details") and contains(normalize-space(), "Gewünscht:")]')->length === 1,
+    'Display the requested change on its own line below the original details.'
+);
+check(
+    $xpath->query('//article[contains(@class, "request-row-change")]//form[@action="/?action=booking-change-delete"][@data-confirm-action="delete"]//button[normalize-space()="Löschen"]')->length === 1,
+    'Allow trainers to delete their own open change requests.'
+);
+$changeJump = $xpath->query('//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump][@data-change-proposal="true"]');
+check(
+    $changeJump->length === 1
+        && $changeJump->item(0)->getAttribute('data-occurrence-id') === '10'
+        && $changeJump->item(0)->getAttribute('data-resource-type') === 'pitch'
+        && str_starts_with($changeJump->item(0)->getAttribute('data-start'), '2026-10-25T14:15:00'),
+    'Make change requests clickable to jump to the requested proposal in the correct calendar.'
+);
+$approvedChangeDashboard = Views::dashboard(
+    ['id' => 1, 'role' => 'trainer'],
+    [$seriesRequest],
+    'test-csrf',
+    '',
+    true,
+    true,
+    1,
+    1,
+    1,
+    10,
+    '/',
+    [array_replace($changeRequest, ['status' => 'approved'])]
+);
+$document->loadHTML('<?xml encoding="UTF-8">' . $approvedChangeDashboard, LIBXML_NOERROR | LIBXML_NOWARNING);
+$approvedChangeJump = (new DOMXPath($document))->query(
+    '//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump]'
+);
+check(
+    $approvedChangeJump->length === 1
+        && !$approvedChangeJump->item(0)->hasAttribute('data-change-proposal')
+        && $approvedChangeJump->item(0)->getAttribute('data-resource-type') === 'pitch'
+        && str_starts_with($approvedChangeJump->item(0)->getAttribute('data-start'), '2026-10-25T14:15:00'),
+    'Clicking an approved change request must target the confirmed booking at its updated time.'
+);
+
 $publicCalendar = Views::calendar(null, 'test-csrf', []);
 check(
     !str_contains($publicCalendar, 'id="booking-form"'),

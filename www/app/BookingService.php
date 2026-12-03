@@ -139,7 +139,8 @@ final class BookingService
         string $endValue,
         string $resourceType,
         bool $includePrivate,
-        bool $includeNotes = false
+        bool $includeNotes = false,
+        ?array $actor = null
     ): array
     {
         if (!in_array($resourceType, ['pitch', 'bus', 'cabin'], true)) {
@@ -148,7 +149,7 @@ final class BookingService
 
         $start = Recurrence::toDatabase(Recurrence::parseDateTime($startValue));
         $end = Recurrence::toDatabase(Recurrence::parseDateTime($endValue));
-        $detailFields = ", a.status AS status, o.status AS occurrence_status, g.recurrence_rule,
+        $detailFields = ", a.status AS status, o.status AS occurrence_status, g.recurrence_rule, g.requested_by,
                (SELECT GROUP_CONCAT(r2.name ORDER BY r2.sort_order, r2.id SEPARATOR ', ')
                 FROM booking_resource_assignments a2
                 JOIN resources r2 ON r2.id = a2.resource_id
@@ -239,7 +240,7 @@ final class BookingService
         $timezone = new DateTimeZone('Europe/Berlin');
 
         $typesByCode = array_column($this->bookingTypes->all(), null, 'code');
-        return array_map(static function (array $row) use ($timezone, $typesByCode): array {
+        $events = array_map(static function (array $row) use ($timezone, $typesByCode, $actor): array {
             $type = $typesByCode[$row['event_type']] ?? null;
             $row['event_type_name'] = $type['name'] ?? ($row['event_type'] === 'bus' ? 'Fahrzeug' : $row['event_type']);
             $row['event_type_color'] = $type['color_hex'] ?? BookingTypeService::palette()['violet-light']['hex'];
@@ -259,10 +260,172 @@ final class BookingService
             unset($row['cabin_ids_raw']);
             $row['recurrence_rule'] = $row['recurrence_rule'] === null
                 ? null : json_decode($row['recurrence_rule'], true, 512, JSON_THROW_ON_ERROR);
+            $row['can_edit_own_text'] = ($actor['role'] ?? '') === 'trainer'
+                && $row['requested_by'] !== null && (int) $row['requested_by'] === (int) $actor['id']
+                && $row['occurrence_status'] === 'confirmed' && $row['status'] === 'confirmed';
+            unset($row['requested_by']);
             $row['display_title'] = self::publicTitle($row);
 
             return $row;
         }, $statement->fetchAll());
+        return array_merge(
+            $events,
+            $this->changeProposalEvents($start, $end, $resourceType, $typesByCode)
+        );
+    }
+
+    private function changeProposalEvents(
+        string $rangeStart,
+        string $rangeEnd,
+        string $resourceType,
+        array $typesByCode
+    ): array {
+        $requests = $this->pdo->query(
+            "SELECT cr.id, cr.occurrence_id, cr.payload, cr.snapshot,
+                    o.title, o.team_name
+             FROM booking_change_requests cr
+             JOIN booking_occurrences o ON o.id = cr.occurrence_id
+             WHERE cr.kind = 'change' AND cr.status = 'pending'"
+        )->fetchAll();
+        $events = [];
+        foreach ($requests as $request) {
+            $payload = json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR);
+            $snapshot = json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+            $occurrences = $payload['proposed_occurrences'] ?? null;
+            if (!is_array($occurrences) || $occurrences === []) {
+                $firstStart = Recurrence::parseLocalDateTime(
+                    (string) ($payload['first_start'] ?? $payload['starts_at'] ?? '')
+                );
+                $firstEnd = Recurrence::parseLocalDateTime((string) ($payload['ends_at'] ?? ''));
+                $rule = ($payload['frequency'] ?? 'none') === 'none' ? null : $payload;
+                $occurrences = Recurrence::generate($firstStart, $firstEnd, $rule);
+                $occurrences = array_map(static fn(array $item): array => [
+                    'starts_at' => $item['start']->format('Y-m-d\TH:i'),
+                    'ends_at' => $item['end']->format('Y-m-d\TH:i'),
+                ], $occurrences);
+            }
+
+            $proposalResourceIds = array_values(array_unique(array_map(
+                'intval',
+                $payload['resource_ids'] ?? []
+            )));
+            $original = null;
+            foreach ($snapshot['occurrences'] ?? [] as $item) {
+                if ((int) $item['id'] === (int) ($snapshot['target_id'] ?? $request['occurrence_id'])) {
+                    $original = $item;
+                    break;
+                }
+            }
+            $allCabinIds = [];
+            foreach ($snapshot['occurrences'] ?? [] as $item) {
+                foreach ($item['cabins'] ?? [] as $cabin) {
+                    $allCabinIds[] = (int) $cabin['cabin_id'];
+                }
+            }
+            $allCabinIds = array_values(array_unique($allCabinIds));
+            $lookupIds = array_values(array_unique(array_merge($proposalResourceIds, $allCabinIds)));
+            if ($lookupIds === []) {
+                continue;
+            }
+            $placeholders = implode(',', array_fill(0, count($lookupIds), '?'));
+            $resourceLookup = $this->pdo->prepare(
+                'SELECT r.id, r.name, rc.code AS type
+                 FROM resources r JOIN resource_categories rc ON rc.id = r.category_id
+                 WHERE r.id IN (' . $placeholders . ')'
+            );
+            $resourceLookup->execute($lookupIds);
+            $resources = [];
+            foreach ($resourceLookup->fetchAll() as $resource) {
+                $resources[(int) $resource['id']] = $resource;
+            }
+            $bookedResources = array_values(array_filter(
+                array_map(static fn(int $id): ?array => $resources[$id] ?? null, $proposalResourceIds)
+            ));
+            if ($resourceType !== 'cabin' && array_filter(
+                $bookedResources,
+                static fn(array $resource): bool => $resource['type'] === $resourceType
+            ) === []) {
+                continue;
+            }
+            $type = $typesByCode[$payload['event_type']] ?? null;
+            $recurrenceRule = ($payload['frequency'] ?? 'none') === 'none' ? null : $payload;
+            $targetOccurrenceId = (int) $request['occurrence_id'];
+            $firstAssignmentId = 0;
+            foreach ($original['resources'] ?? [] as $assignment) {
+                if ($assignment['status'] === 'confirmed') {
+                    $firstAssignmentId = (int) $assignment['id'];
+                    break;
+                }
+            }
+            $resourceNames = implode(', ', array_column($bookedResources, 'name'));
+
+            foreach ($occurrences as $index => $occurrence) {
+                $proposalStart = Recurrence::parseLocalDateTime((string) $occurrence['starts_at']);
+                $proposalEnd = Recurrence::parseLocalDateTime((string) $occurrence['ends_at']);
+                if (Recurrence::toDatabase($proposalStart) >= $rangeEnd
+                    || Recurrence::toDatabase($proposalEnd) <= $rangeStart) {
+                    continue;
+                }
+                $cabinSource = $original;
+                if (isset($snapshot['occurrences'][$index])) {
+                    $cabinSource = $snapshot['occurrences'][$index];
+                }
+                $cabinsById = [];
+                foreach ($cabinSource['cabins'] ?? [] as $cabin) {
+                    $cabinsById[(int) $cabin['cabin_id']] = $cabin;
+                }
+                $matchingResources = $resourceType === 'cabin'
+                    ? array_values(array_filter(
+                        array_map(
+                            static fn(int $id): ?array => $resources[$id] ?? null,
+                            array_keys($cabinsById)
+                        ),
+                        static fn(array $resource): bool => $resource['type'] === 'cabin'
+                    ))
+                    : array_values(array_filter(
+                        $bookedResources,
+                        static fn(array $resource): bool => $resource['type'] === $resourceType
+                    ));
+                $assignedCabinNames = array_values(array_filter(array_map(
+                    static fn(int $id): ?string => isset($resources[$id]) ? $resources[$id]['name'] : null,
+                    array_keys($cabinsById)
+                )));
+                foreach ($matchingResources as $resource) {
+                    $isCabin = $resourceType === 'cabin';
+                    $cabin = $isCabin ? ($cabinsById[(int) $resource['id']] ?? null) : null;
+                    $events[] = [
+                        'assignment_id' => $firstAssignmentId,
+                        'occurrence_id' => $targetOccurrenceId,
+                        'group_id' => (int) $snapshot['group_id'],
+                        'resource_id' => (int) $resource['id'],
+                        'resource_name' => $resource['name'],
+                        'resource_type' => $resource['type'],
+                        'event_type' => $payload['event_type'],
+                        'event_type_name' => $type['name'] ?? ($payload['event_type'] === 'bus' ? 'Fahrzeug' : $payload['event_type']),
+                        'event_type_color' => $type['color_hex'] ?? BookingTypeService::palette()['violet-light']['hex'],
+                        'event_type_text_color' => $type['text_hex'] ?? BookingTypeService::palette()['violet-light']['text_hex'],
+                        'title' => $request['title'],
+                        'team_name' => $request['team_name'],
+                        'private_notes' => null,
+                        'start' => $proposalStart->format(DATE_ATOM),
+                        'end' => $proposalEnd->format(DATE_ATOM),
+                        'status' => 'pending',
+                        'occurrence_status' => 'confirmed',
+                        'resource_names' => $resourceNames,
+                        'cabin_ids' => $isCabin ? [(int) $resource['id']] : array_map('intval', array_keys($cabinsById)),
+                        'is_attached_cabin' => $isCabin,
+                        'cabin_id' => $isCabin ? (int) $resource['id'] : null,
+                        'cabins' => $isCabin ? $resource['name'] : implode(', ', $assignedCabinNames),
+                        'cabin_label' => $cabin['label'] ?? null,
+                        'recurrence_rule' => $recurrenceRule,
+                        'is_change_proposal' => true,
+                        'change_request_id' => (int) $request['id'],
+                    ];
+                }
+            }
+        }
+
+        return $events;
     }
 
     public function requests(array $actor, bool $includeClosed = false, int $page = 1, int $pageSize = 10): array
@@ -287,7 +450,12 @@ final class BookingService
         $params['request_cutoff'] = $requestCutoff;
         $params['series_cutoff'] = $requestCutoff;
         if (!$includeClosed) {
-            $where .= " AND a.status = 'pending'";
+            $where .= " AND (a.status = 'pending' OR EXISTS (
+                SELECT 1
+                FROM booking_change_requests cr
+                JOIN booking_occurrences changed ON changed.id = cr.occurrence_id
+                WHERE changed.group_id = g.id AND cr.kind = 'change' AND cr.status = 'pending'
+            ))";
         }
 
         $pageSize = max(1, min(50, $pageSize));
@@ -861,6 +1029,63 @@ final class BookingService
         ];
     }
 
+    public function cancelOwnBooking(int $occurrenceId, array $actor): array
+    {
+        if (($actor['role'] ?? '') !== 'trainer') {
+            throw new RuntimeException('Für die Stornierung fehlen die Rechte.');
+        }
+        $target = $this->occurrenceDetails($occurrenceId);
+        if ($target === null || $target['status'] !== 'confirmed'
+            || (int) $target['requested_by'] !== (int) $actor['id']) {
+            throw new RuntimeException('Die bestätigte Buchung wurde nicht gefunden.');
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $groupId = (int) $target['group_id'];
+            $this->pdo->prepare('SELECT id FROM booking_groups WHERE id = :id FOR UPDATE')
+                ->execute(['id' => $groupId]);
+            $target = $this->occurrenceDetails($occurrenceId, true);
+            if ($target === null || $target['status'] !== 'confirmed'
+                || (int) $target['group_id'] !== $groupId
+                || (int) $target['requested_by'] !== (int) $actor['id']) {
+                throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+
+            $mailDetails = $this->requestNotificationDetails($occurrenceId);
+            if ($mailDetails === null) {
+                throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            $assignments = $this->pdo->prepare(
+                'SELECT id FROM booking_resource_assignments WHERE occurrence_id = :id FOR UPDATE'
+            );
+            $assignments->execute(['id' => $occurrenceId]);
+            $this->deleteOverrideReferences(array_map('intval', $assignments->fetchAll(PDO::FETCH_COLUMN)));
+            $this->pdo->prepare(
+                "DELETE FROM booking_change_requests WHERE occurrence_id = :id AND status = 'pending'"
+            )->execute(['id' => $occurrenceId]);
+            $this->pdo->prepare('DELETE FROM booking_occurrences WHERE id = :id')->execute(['id' => $occurrenceId]);
+
+            $remaining = $this->pdo->prepare('SELECT COUNT(*) FROM booking_occurrences WHERE group_id = :id');
+            $remaining->execute(['id' => $groupId]);
+            if ((int) $remaining->fetchColumn() === 0) {
+                $this->pdo->prepare('DELETE FROM booking_groups WHERE id = :id')->execute(['id' => $groupId]);
+            }
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+
+        $mailDetails['affected_count'] = 1;
+        return [
+            'cancelled' => 1,
+            'mail_errors' => $this->notifyApprovers('cancelled', null, $mailDetails),
+        ];
+    }
+
     public function cancelCabin(int $occurrenceId, int $cabinId, array $actor, string $scope = 'one'): array
     {
         if (!in_array($actor['role'], ['admin', 'manager'], true)) {
@@ -912,14 +1137,18 @@ final class BookingService
         )];
     }
 
-    public function editableOccurrence(int $occurrenceId, array $actor): array
+    public function editableOccurrence(int $occurrenceId, array $actor, string $scope = 'one'): array
     {
-        if (!in_array($actor['role'], ['admin', 'manager'], true)) {
-            throw new RuntimeException('Für Änderungen fehlen die Rechte.');
-        }
         $row = $this->occurrenceDetails($occurrenceId);
         if ($row === null || $row['status'] !== 'confirmed') {
             throw new RuntimeException('Der bestätigte Termin wurde nicht gefunden.');
+        }
+        if (!in_array($actor['role'], ['admin', 'manager'], true)
+            && (($actor['role'] ?? '') !== 'trainer' || (int) $row['requested_by'] !== (int) $actor['id'])) {
+            throw new RuntimeException('Für Änderungen fehlen die Rechte.');
+        }
+        if (!in_array($scope, ['one', 'future', 'all'], true)) {
+            throw new RuntimeException('Änderungsumfang ungültig.');
         }
         $resources = $this->pdo->prepare(
             "SELECT r.id, r.name, rc.code AS type, r.is_active
@@ -947,7 +1176,7 @@ final class BookingService
         $assignedCabins = $cabins->fetchAll();
         $zone = new DateTimeZone('Europe/Berlin');
 
-        return [
+        $result = [
             'occurrence_id' => $occurrenceId,
             'event_type' => $row['event_type'],
             'resource_mode' => $assigned[0]['type'],
@@ -967,12 +1196,45 @@ final class BookingService
             'end' => Recurrence::fromDatabase($row['ends_at'])->setTimezone($zone)->format(DATE_ATOM),
             'recurrence_rule' => $row['recurrence_rule'] === null
                 ? null : json_decode($row['recurrence_rule'], true, 512, JSON_THROW_ON_ERROR),
+            'change_snapshot' => $actor['role'] === 'trainer'
+                ? $this->snapshotHash($this->changeSnapshot($row, $scope)) : null,
             'scope_counts' => [
                 'one' => 1,
                 'future' => count($this->occurrencesForScope((int) $row['group_id'], $occurrenceId, 'future', true)),
                 'all' => count($this->occurrencesForScope((int) $row['group_id'], $occurrenceId, 'all', true)),
             ],
         ];
+        if ($actor['role'] === 'trainer') {
+            $pending = $this->pdo->prepare(
+                "SELECT id, kind, scope, status, payload, snapshot FROM booking_change_requests
+                 WHERE occurrence_id = :id AND status = 'pending'"
+            );
+            $pending->execute(['id' => $occurrenceId]);
+            $request = $pending->fetch();
+            $result['pending_version'] = $this->changeRequestVersion($request === false ? null : $request);
+            $result['pending_change'] = $request === false ? null : [
+                'kind' => $request['kind'],
+                'scope' => $request['scope'],
+                'payload' => json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR),
+            ];
+            if ($request !== false && $request['kind'] === 'change' && $request['scope'] === $scope) {
+                $proposed = $result['pending_change']['payload']['resource_ids'] ?? [];
+                if ($proposed !== []) {
+                    $placeholders = implode(',', array_fill(0, count($proposed), '?'));
+                    $query = $this->pdo->prepare(
+                        "SELECT r.id, r.name, rc.code AS type, r.is_active FROM resources r
+                         JOIN resource_categories rc ON rc.id = r.category_id WHERE r.id IN ({$placeholders})"
+                    );
+                    $query->execute($proposed);
+                    foreach ($query->fetchAll() as $resource) {
+                        if (!in_array((int) $resource['id'], array_map('intval', array_column($result['resources'], 'id')), true)) {
+                            $result['resources'][] = $resource;
+                        }
+                    }
+                }
+            }
+        }
+        return $result;
     }
 
     public function editablePendingRequest(int $occurrenceId, array $actor, string $scope = 'one'): array
@@ -1034,6 +1296,521 @@ final class BookingService
         return $this->editOccurrenceData($occurrenceId, $data, $actor, false, false);
     }
 
+    public function editOwnText(int $occurrenceId, array $data, array $actor): int
+    {
+        if (($actor['role'] ?? '') !== 'trainer') {
+            throw new RuntimeException('Für diese Änderung fehlen die Rechte.');
+        }
+        $scope = (string) ($data['scope'] ?? 'one');
+        if (!in_array($scope, ['one', 'future', 'all'], true)) {
+            throw new RuntimeException('Änderungsumfang ungültig.');
+        }
+        foreach (['combined_title', 'private_notes', 'original_title', 'original_team_name', 'original_private_notes'] as $field) {
+            if (!is_string($data[$field] ?? null)) {
+                throw new RuntimeException('Die Textangaben sind ungültig.');
+            }
+            $data[$field] = str_replace(["\r\n", "\r"], "\n", $data[$field]);
+        }
+        $target = $this->occurrenceDetails($occurrenceId);
+        if ($target === null || $target['status'] !== 'confirmed'
+            || (int) $target['requested_by'] !== (int) $actor['id']) {
+            throw new RuntimeException('Die bestätigte Buchung wurde nicht gefunden.');
+        }
+
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $groupId = (int) $target['group_id'];
+            $this->pdo->prepare('SELECT id FROM booking_groups WHERE id = :id FOR UPDATE')
+                ->execute(['id' => $groupId]);
+            $target = $this->occurrenceDetails($occurrenceId, true);
+            if ($target === null || $target['status'] !== 'confirmed'
+                || (int) $target['group_id'] !== $groupId
+                || (int) $target['requested_by'] !== (int) $actor['id']) {
+                throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            if (str_replace(["\r\n", "\r"], "\n", $target['title']) !== $data['original_title']
+                || str_replace(["\r\n", "\r"], "\n", (string) $target['team_name']) !== $data['original_team_name']
+                || str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes']) !== $data['original_private_notes']) {
+                throw new RuntimeException('Die Texte wurden inzwischen geändert. Bitte öffne die Buchung erneut.');
+            }
+
+            $combined = trim($data['combined_title']);
+            $originalCombined = implode(' – ', array_filter(
+                [$target['team_name'], $target['title']],
+                static fn($value): bool => $value !== null && $value !== ''
+            ));
+            $teamName = null;
+            $title = $combined;
+            if ($combined === $originalCombined) {
+                $teamName = $target['team_name'];
+                $title = $target['title'];
+            } elseif (in_array($target['event_type'], ['training', 'match'], true)
+                && str_contains($combined, ' – ')) {
+                [$teamName, $title] = explode(' – ', $combined, 2);
+                if (trim($title) === '') {
+                    $teamName = null;
+                    $title = $combined;
+                }
+            }
+            $titleChanged = $combined !== trim($originalCombined);
+            $title = $this->requiredTitle($title);
+            $teamName = $this->optionalText($teamName, 120);
+            $notes = $this->optionalText($data['private_notes'], 4000);
+            $notesChanged = $notes !== $this->optionalText(
+                str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes']), 4000
+            );
+            $selected = $this->occurrencesForScope($groupId, $occurrenceId, $scope, true);
+            $fields = [];
+            $values = ['group_id' => $groupId];
+            if ($titleChanged) {
+                $fields[] = 'title = :title, team_name = :team_name';
+                $values += ['title' => $title, 'team_name' => $teamName];
+            }
+            if ($notesChanged) {
+                $fields[] = 'private_notes = :private_notes';
+                $values['private_notes'] = $notes;
+            }
+            if ($fields !== []) {
+                $update = $this->pdo->prepare(
+                    'UPDATE booking_occurrences SET ' . implode(', ', $fields)
+                    . " WHERE id = :id AND group_id = :group_id AND status = 'confirmed'"
+                );
+                foreach ($selected as $id) {
+                    $update->execute($values + ['id' => $id]);
+                }
+            }
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
+            return count($selected);
+        } catch (Throwable $exception) {
+            if ($ownTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function changeSnapshot(array $target, string $scope, bool $forUpdate = false): array
+    {
+        $ids = $this->occurrencesForScope((int) $target['group_id'], (int) $target['id'], $scope, true);
+        $assignments = $this->pdo->prepare(
+            'SELECT id, resource_id, status FROM booking_resource_assignments
+             WHERE occurrence_id = :id ORDER BY id' . ($forUpdate ? ' FOR UPDATE' : '')
+        );
+        $cabins = $this->pdo->prepare(
+            'SELECT cabin_id, label FROM booking_cabin_assignments
+             WHERE occurrence_id = :id ORDER BY cabin_id' . ($forUpdate ? ' FOR UPDATE' : '')
+        );
+        $items = [];
+        foreach ($ids as $id) {
+            $row = $this->occurrenceDetails($id, $forUpdate);
+            if ($row === null || $row['status'] !== 'confirmed'
+                || (int) $row['group_id'] !== (int) $target['group_id']) {
+                throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            $assignments->execute(['id' => $id]);
+            $resources = $assignments->fetchAll();
+            $cabins->execute(['id' => $id]);
+            $items[] = [
+                'id' => (int) $id, 'number' => (int) $row['occurrence_no'],
+                'event_type' => $row['event_type'], 'starts_at' => $row['starts_at'],
+                'ends_at' => $row['ends_at'], 'status' => $row['status'],
+                'resources' => $resources, 'cabins' => $cabins->fetchAll(),
+            ];
+        }
+        return [
+            'group_id' => (int) $target['group_id'],
+            'target_id' => (int) $target['id'],
+            'requester_id' => (int) $target['requested_by'],
+            'recurrence_rule' => $target['recurrence_rule'],
+            'occurrences' => $items,
+        ];
+    }
+
+    private function snapshotHash(array $snapshot): string
+    {
+        return hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
+    }
+
+    private function changeRequestVersion(?array $request): string
+    {
+        return hash('sha256', json_encode($request === null ? null : [
+            'id' => (int) $request['id'], 'kind' => $request['kind'],
+            'scope' => $request['scope'], 'status' => $request['status'],
+            'payload' => json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR),
+            'snapshot' => json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR),
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    public function requestConfirmedChange(int $occurrenceId, array $data, array $actor, bool $cancel = false): array
+    {
+        if (($actor['role'] ?? '') !== 'trainer') {
+            throw new RuntimeException('Für Änderungsanfragen fehlen die Rechte.');
+        }
+        if ($cancel) {
+            throw new RuntimeException('Stornierungen werden direkt ausgeführt und benötigen keine Freigabe.');
+        }
+        $scope = $cancel ? 'one' : (string) ($data['scope'] ?? 'one');
+        if (!in_array($scope, ['one', 'future', 'all'], true)) {
+            throw new RuntimeException('Änderungsumfang ungültig.');
+        }
+        $target = $this->occurrenceDetails($occurrenceId);
+        if ($target === null || $target['status'] !== 'confirmed'
+            || (int) $target['requested_by'] !== (int) $actor['id']) {
+            throw new RuntimeException('Die bestätigte Buchung wurde nicht gefunden.');
+        }
+        $input = $cancel ? null : $this->validateBookingInput($data, $actor, (string) $target['event_type']);
+        $this->pdo->beginTransaction();
+        try {
+            $groupId = (int) $target['group_id'];
+            $this->pdo->prepare('SELECT id FROM booking_groups WHERE id = :id FOR UPDATE')
+                ->execute(['id' => $groupId]);
+            $target = $this->occurrenceDetails($occurrenceId, true);
+            if ($target === null || $target['status'] !== 'confirmed'
+                || (int) $target['group_id'] !== $groupId
+                || (int) $target['requested_by'] !== (int) $actor['id']) {
+                throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            if (!$cancel) {
+                $input = $this->validateBookingInput($data, $actor, (string) $target['event_type']);
+            }
+            $snapshot = $this->changeSnapshot($target, $scope, true);
+            if (!$cancel && (!is_string($data['change_snapshot'] ?? null)
+                || !hash_equals($this->snapshotHash($snapshot), $data['change_snapshot']))) {
+                throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            $pending = true;
+            $payload = [];
+            if (!$cancel) {
+                $selected = array_column($snapshot['occurrences'], 'id');
+                $this->lockOccurrenceResources($selected, $input['resource_ids']);
+                $locked = $this->loadActiveResources($input['resource_ids'], true);
+                $this->ensureTrainerPitchChoices($locked, $actor);
+                [$schedule, $ruleChanged] = $this->editedSchedule($target, $selected, $input, false, true);
+                $targetResources = [];
+                foreach ($snapshot['occurrences'] as $item) {
+                    if ($item['id'] === $occurrenceId) {
+                        foreach ($item['resources'] as $resource) {
+                            if ($resource['status'] === 'confirmed') {
+                                $targetResources[] = (int) $resource['resource_id'];
+                            }
+                        }
+                    }
+                }
+                sort($targetResources);
+                $newResources = $input['resource_ids'];
+                sort($newResources);
+                $pending = $ruleChanged || $input['details']['event_type'] !== $target['event_type']
+                    || Recurrence::toDatabase($input['start']) !== $target['starts_at']
+                    || Recurrence::toDatabase($input['end']) !== $target['ends_at']
+                    || $newResources !== $targetResources;
+                $currentCombined = implode(' – ', array_filter(
+                    [$target['team_name'], $target['title']],
+                    static fn($value): bool => $value !== null && $value !== ''
+                ));
+                if (trim((string) ($data['combined_title'] ?? '')) !== $currentCombined
+                    || str_replace(["\r\n", "\r"], "\n", (string) ($data['private_notes'] ?? ''))
+                        !== str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes'])) {
+                    $this->editOwnText($occurrenceId, $data, $actor);
+                } elseif (str_replace(["\r\n", "\r"], "\n", (string) ($data['original_title'] ?? ''))
+                        !== str_replace(["\r\n", "\r"], "\n", $target['title'])
+                    || str_replace(["\r\n", "\r"], "\n", (string) ($data['original_team_name'] ?? ''))
+                        !== str_replace(["\r\n", "\r"], "\n", (string) $target['team_name'])
+                    || str_replace(["\r\n", "\r"], "\n", (string) ($data['original_private_notes'] ?? ''))
+                        !== str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes'])) {
+                    throw new RuntimeException('Die Texte wurden inzwischen geändert. Bitte öffne die Buchung erneut.');
+                }
+                $payload = [
+                    'event_type' => $input['details']['event_type'], 'resource_mode' => $input['resource_mode'],
+                    'resource_ids' => $input['resource_ids'],
+                    'starts_at' => $input['start']->format('Y-m-d\TH:i'),
+                    'ends_at' => $input['end']->format('Y-m-d\TH:i'),
+                    'scope' => $scope,
+                    'proposed_count' => count($schedule),
+                    'first_start' => $schedule[0]['start']->format('Y-m-d\TH:i'),
+                    'last_start' => $schedule[count($schedule) - 1]['start']->format('Y-m-d\TH:i'),
+                    'proposed_occurrences' => array_map(
+                        static fn(array $item): array => [
+                            'starts_at' => $item['start']->format('Y-m-d\TH:i'),
+                            'ends_at' => $item['end']->format('Y-m-d\TH:i'),
+                        ],
+                        $schedule
+                    ),
+                ];
+                if ($input['rule'] === null) {
+                    $payload['frequency'] = 'none';
+                } else {
+                    $payload += $input['rule'];
+                }
+            }
+            $payload['original_title'] = $target['title'];
+            $payload['original_team_name'] = $target['team_name'];
+            $existing = $this->pdo->prepare(
+                "SELECT id, kind, scope, status, payload, snapshot FROM booking_change_requests
+                 WHERE occurrence_id = :id AND status = 'pending' FOR UPDATE"
+            );
+            $existing->execute(['id' => $occurrenceId]);
+            $previous = $existing->fetch();
+            if (!$cancel && (!is_string($data['pending_version'] ?? null)
+                || !hash_equals($this->changeRequestVersion($previous === false ? null : $previous), $data['pending_version']))) {
+                throw new RuntimeException('Die offene Anfrage wurde inzwischen geändert. Bitte öffne die Buchung erneut.');
+            }
+            if ($pending) {
+                $save = $this->pdo->prepare(
+                    "INSERT INTO booking_change_requests (occurrence_id, requester_id, kind, scope, payload, snapshot, status)
+                     VALUES (:occurrence_id, :requester_id, :kind, :scope, :payload, :snapshot, 'pending')
+                     ON DUPLICATE KEY UPDATE requester_id = VALUES(requester_id), kind = VALUES(kind),
+                        scope = VALUES(scope), payload = VALUES(payload), snapshot = VALUES(snapshot),
+                        status = 'pending', rejection_reason = NULL, updated_at = CURRENT_TIMESTAMP"
+                );
+                $save->execute([
+                    'occurrence_id' => $occurrenceId, 'requester_id' => $actor['id'],
+                    'kind' => $cancel ? 'cancel' : 'change', 'scope' => $scope,
+                    'payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                    'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+                ]);
+            }
+            $details = $pending ? $this->requestNotificationDetails($occurrenceId) : null;
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+        if ($details !== null) {
+            $details['change_kind'] = $cancel ? 'cancel' : 'change';
+        }
+        return [
+            'pending' => $pending,
+            'existing_pending' => !$pending && $previous !== false,
+            'updated' => $pending ? count($schedule ?? [1]) : 1,
+            'mail_errors' => $details === null ? [] : $this->notifyApprovers(
+                $previous !== false && $previous['status'] === 'pending' ? 'updated' : 'created',
+                null,
+                $details
+            ),
+        ];
+    }
+
+    public function changeRequests(array $actor, bool $includeClosed = false): array
+    {
+        $staff = in_array($actor['role'], ['admin', 'manager'], true);
+        if (!$staff && ($actor['role'] ?? '') !== 'trainer') {
+            throw new RuntimeException('Für die Anfragen fehlen die Rechte.');
+        }
+        $sql = "SELECT cr.*, u.name AS requester_name, o.title, o.team_name
+                FROM booking_change_requests cr LEFT JOIN users u ON u.id = cr.requester_id
+                LEFT JOIN booking_occurrences o ON o.id = cr.occurrence_id
+                WHERE cr.kind = 'change' AND " . ($staff ? '1 = 1' : 'cr.requester_id = :user_id')
+            . ($includeClosed ? '' : " AND cr.status = 'pending'")
+            . ' ORDER BY cr.updated_at DESC, cr.id DESC';
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute($staff ? [] : ['user_id' => $actor['id']]);
+        $rows = $statement->fetchAll();
+        $resourceName = $this->pdo->prepare('SELECT name FROM resources WHERE id = :id');
+        $typeNames = array_column($this->bookingTypes->all(), 'name', 'code');
+        $typeNames['bus'] = 'Fahrzeug';
+        foreach ($rows as &$row) {
+            $row['version'] = $this->changeRequestVersion($row);
+            $row['payload'] = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
+            $row['snapshot'] = json_decode($row['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+            $row['original'] = $row['snapshot']['occurrences'][0] ?? null;
+            foreach ($row['snapshot']['occurrences'] as $occurrence) {
+                if ((int) $occurrence['id'] === (int) ($row['snapshot']['target_id'] ?? $row['occurrence_id'])) {
+                    $row['original'] = $occurrence;
+                }
+            }
+            $row['resource_names'] = [];
+            foreach ($row['payload']['resource_ids'] ?? [] as $id) {
+                $resourceName->execute(['id' => $id]);
+                $row['resource_names'][] = $resourceName->fetchColumn() ?: 'Gelöschte Ressource';
+            }
+            $row['original_resource_names'] = [];
+            foreach ($row['original']['resources'] ?? [] as $resource) {
+                if ($resource['status'] !== 'confirmed') {
+                    continue;
+                }
+                $resourceName->execute(['id' => $resource['resource_id']]);
+                $row['original_resource_names'][] = $resourceName->fetchColumn() ?: 'Gelöschte Ressource';
+            }
+            $originalType = $row['original']['event_type'] ?? '';
+            $proposedType = $row['payload']['event_type'] ?? '';
+            $row['original_type_name'] = $typeNames[$originalType] ?? $originalType;
+            $row['proposed_type_name'] = $typeNames[$proposedType] ?? $proposedType;
+        }
+        unset($row);
+        return $rows;
+    }
+
+    public function deleteOwnChangeRequest(int $requestId, string $version, array $actor): void
+    {
+        if (($actor['role'] ?? '') !== 'trainer') {
+            throw new RuntimeException('Für das Löschen der Änderungsanfrage fehlen die Rechte.');
+        }
+        $lookup = $this->pdo->prepare(
+            "SELECT id, snapshot FROM booking_change_requests
+             WHERE id = :id AND requester_id = :requester_id AND kind = 'change' AND status = 'pending'"
+        );
+        $lookup->execute(['id' => $requestId, 'requester_id' => $actor['id']]);
+        $request = $lookup->fetch();
+        if ($request === false) {
+            throw new RuntimeException('Die offene Änderungsanfrage wurde nicht gefunden.');
+        }
+        $snapshot = json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+        $groupId = (int) $snapshot['group_id'];
+
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare('SELECT id FROM booking_groups WHERE id = :id FOR UPDATE')
+                ->execute(['id' => $groupId]);
+            $statement = $this->pdo->prepare(
+                "SELECT * FROM booking_change_requests
+                 WHERE id = :id AND requester_id = :requester_id AND kind = 'change' AND status = 'pending'
+                 FOR UPDATE"
+            );
+            $statement->execute(['id' => $requestId, 'requester_id' => $actor['id']]);
+            $request = $statement->fetch();
+            if ($request === false) {
+                throw new RuntimeException('Die Änderungsanfrage ist nicht mehr offen.');
+            }
+            if (!hash_equals($this->changeRequestVersion($request), $version)) {
+                throw new RuntimeException('Die Änderungsanfrage wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            $this->pdo->prepare('DELETE FROM booking_change_requests WHERE id = :id')->execute(['id' => $requestId]);
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public function decideConfirmedChange(
+        int $requestId, array $actor, bool $approve, string $reason, string $version
+    ): array
+    {
+        if (!in_array($actor['role'], ['admin', 'manager'], true)) {
+            throw new RuntimeException('Für Entscheidungen fehlen die Rechte.');
+        }
+        $reason = trim($reason);
+        if (!$approve && ($reason === '' || preg_match('/[^\s\p{Z}]/u', $reason) !== 1 || mb_strlen($reason) > 500)) {
+            throw new RuntimeException('Bitte gib eine Begründung mit höchstens 500 Zeichen an.');
+        }
+        $lookup = $this->pdo->prepare('SELECT * FROM booking_change_requests WHERE id = :id');
+        $lookup->execute(['id' => $requestId]);
+        $request = $lookup->fetch();
+        if ($request === false) {
+            throw new RuntimeException('Die Änderungsanfrage wurde nicht gefunden.');
+        }
+        if ($request['kind'] === 'cancel') {
+            throw new RuntimeException('Stornierungen werden direkt ausgeführt und benötigen keine Freigabe.');
+        }
+        $snapshot = json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+        $this->pdo->beginTransaction();
+        try {
+            $lockedGroupId = (int) $snapshot['group_id'];
+            $this->pdo->prepare('SELECT id FROM booking_groups WHERE id = :id FOR UPDATE')
+                ->execute(['id' => $lockedGroupId]);
+            $statement = $this->pdo->prepare('SELECT * FROM booking_change_requests WHERE id = :id FOR UPDATE');
+            $statement->execute(['id' => $requestId]);
+            $request = $statement->fetch();
+            if ($request === false || $request['status'] !== 'pending') {
+                throw new RuntimeException('Die Anfrage ist nicht mehr offen.');
+            }
+            if (!hash_equals($this->changeRequestVersion($request), $version)) {
+                throw new RuntimeException('Die Anfrage wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            $snapshot = json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+            if ((int) $snapshot['group_id'] !== $lockedGroupId) {
+                throw new RuntimeException('Die Anfrage wurde inzwischen geändert. Bitte öffne sie erneut.');
+            }
+            $target = $request['occurrence_id'] === null ? null
+                : $this->occurrenceDetails((int) $request['occurrence_id'], true);
+            $details = $target === null
+                ? $this->deletedChangeNotificationDetails($request, $snapshot)
+                : $this->requestNotificationDetails((int) $request['occurrence_id']);
+            if ($approve) {
+                if ($target === null || $target['status'] !== 'confirmed'
+                    || (int) $target['group_id'] !== (int) $snapshot['group_id']
+                    || (int) $target['requested_by'] !== (int) $request['requester_id']
+                    || $this->changeSnapshot($target, $request['scope'], true) != $snapshot) {
+                    throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte die Anfrage erneut stellen.');
+                }
+                if ($request['kind'] === 'cancel') {
+                    $ids = $this->pdo->prepare('SELECT id FROM booking_resource_assignments WHERE occurrence_id = :id FOR UPDATE');
+                    $ids->execute(['id' => $target['id']]);
+                    $this->deleteOverrideReferences(array_map('intval', $ids->fetchAll(PDO::FETCH_COLUMN)));
+                    $this->pdo->prepare('DELETE FROM booking_occurrences WHERE id = :id')->execute(['id' => $target['id']]);
+                } else {
+                    $payload = json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR);
+                    $payload['title'] = $target['title'];
+                    $payload['team_name'] = $target['team_name'];
+                    $payload['private_notes'] = $target['private_notes'];
+                    $this->editOccurrenceData((int) $target['id'], $payload, $actor, false, false, true);
+                }
+            }
+            $this->pdo->prepare(
+                'UPDATE booking_change_requests SET status = :status, rejection_reason = :reason WHERE id = :id'
+            )->execute([
+                'status' => $approve ? 'approved' : 'rejected',
+                'reason' => $approve ? null : $reason, 'id' => $requestId,
+            ]);
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+        if ($details !== null) {
+            $details['change_kind'] = $request['kind'];
+        }
+        return ['mail_errors' => $details === null ? []
+            : $this->notifyRequesterOfRequest($details, $approve ? 'freigegeben' : 'abgelehnt', $reason)];
+    }
+
+    private function deletedChangeNotificationDetails(array $request, array $snapshot): ?array
+    {
+        $userQuery = $this->pdo->prepare('SELECT id, name, email, status FROM users WHERE id = :id');
+        $userQuery->execute(['id' => $request['requester_id']]);
+        $user = $userQuery->fetch();
+        $item = null;
+        foreach ($snapshot['occurrences'] as $occurrence) {
+            if ((int) $occurrence['id'] === (int) ($snapshot['target_id'] ?? 0)) {
+                $item = $occurrence;
+                break;
+            }
+        }
+        if ($user === false || $item === null) {
+            return null;
+        }
+        $payload = json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR);
+        $types = array_column($this->bookingTypes->all(), 'name', 'code');
+        $resourceQuery = $this->pdo->prepare('SELECT name FROM resources WHERE id = :id');
+        $resourceNames = [];
+        foreach ($item['resources'] as $resource) {
+            if ($resource['status'] === 'confirmed') {
+                $resourceQuery->execute(['id' => $resource['resource_id']]);
+                $resourceNames[] = $resourceQuery->fetchColumn() ?: 'Gelöschte Ressource';
+            }
+        }
+        return [
+            'event_type' => $item['event_type'], 'type_name' => $types[$item['event_type']] ?? $item['event_type'],
+            'title' => $payload['original_title'] ?? 'Gelöschter Termin',
+            'team_name' => $payload['original_team_name'] ?? null, 'private_notes' => null,
+            'starts_at' => $item['starts_at'], 'ends_at' => $item['ends_at'],
+            'recurrence_rule' => $snapshot['recurrence_rule'], 'resource_names' => implode(', ', $resourceNames),
+            'cabin_names' => '', 'requester_id' => $user['id'], 'requester_name' => $user['name'],
+            'requester_email' => $user['email'], 'requester_status' => $user['status'],
+        ];
+    }
+
     public function editPendingRequest(
         int $occurrenceId, array $data, array $actor, bool $approve = false
     ): array {
@@ -1073,8 +1850,10 @@ final class BookingService
                         || (int) $target['requested_by'] !== (int) $actor['id']))) {
                     throw new RuntimeException('Die offene Buchungsanfrage wurde nicht gefunden.');
                 }
-            } elseif (!in_array($actor['role'], ['admin', 'manager'], true)
-                || $target === null || $target['status'] !== 'confirmed') {
+            } elseif ($target === null || $target['status'] !== 'confirmed'
+                || (!in_array($actor['role'], ['admin', 'manager'], true)
+                    && (($actor['role'] ?? '') !== 'trainer'
+                        || (int) $target['requested_by'] !== (int) $actor['id']))) {
                 throw new RuntimeException('Der bestätigte Termin wurde nicht gefunden.');
             }
             $selected = $this->occurrencesForScope(
@@ -1146,7 +1925,8 @@ final class BookingService
     }
 
     private function editOccurrenceData(
-        int $occurrenceId, array $data, array $actor, bool $requestEdit, bool $approve
+        int $occurrenceId, array $data, array $actor, bool $requestEdit, bool $approve,
+        bool $preserveTextAndCabins = false
     ): array {
         $scope = (string) ($data['scope'] ?? 'one');
         if (!in_array($scope, ['one', 'future', 'all'], true)) {
@@ -1170,7 +1950,10 @@ final class BookingService
         if ($requestEdit && !$approve && $input['cabin_rows'] !== []) {
             throw new RuntimeException('Buchungsanfragen können keine Kabinen belegen.');
         }
-        $this->pdo->beginTransaction();
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
         $approved = 0;
         $approvalGroupId = null;
         try {
@@ -1198,6 +1981,20 @@ final class BookingService
                 false,
                 $requestEdit
             );
+            $existingText = [];
+            $templateCabins = [];
+            if ($preserveTextAndCabins) {
+                foreach ($selected as $id) {
+                    $existingText[$id] = $this->occurrenceDetails($id, true);
+                }
+                $cabinQuery = $this->pdo->prepare(
+                    'SELECT cabin_id, label FROM booking_cabin_assignments WHERE occurrence_id = :id'
+                );
+                $cabinQuery->execute(['id' => $occurrenceId]);
+                foreach ($cabinQuery->fetchAll() as $cabin) {
+                    $templateCabins[(int) $cabin['cabin_id']] = $cabin['label'];
+                }
+            }
             $pendingResources = [];
             $seriesResources = [];
             if ($requestEdit && $scope !== 'one') {
@@ -1263,8 +2060,16 @@ final class BookingService
                 $confirmedCount->execute(['group_id' => $groupId]);
                 $splitPendingRequest = (int) $confirmedCount->fetchColumn() > 0;
             }
+            $splitConfirmedRequest = false;
+            if ($preserveTextAndCabins && $scope === 'all') {
+                $totalOccurrences = $this->pdo->prepare(
+                    'SELECT COUNT(*) FROM booking_occurrences WHERE group_id = :group_id'
+                );
+                $totalOccurrences->execute(['group_id' => $groupId]);
+                $splitConfirmedRequest = (int) $totalOccurrences->fetchColumn() !== count($selected);
+            }
             if ($scope === 'future' || ($scope === 'one' && $ruleChanged)
-                || ($splitPendingRequest && $ruleChanged)) {
+                || ($splitPendingRequest && $ruleChanged) || $splitConfirmedRequest) {
                 $groupId = $this->splitOccurrences($groupId, $selected, (int) $actor['id'], $input['rule']);
             } elseif ($scope === 'all' && !$splitPendingRequest) {
                 $this->updateGroupRule($groupId, $input['rule']);
@@ -1298,6 +2103,12 @@ final class BookingService
                     'starts_at' => Recurrence::toDatabase($dates['start']),
                     'ends_at' => Recurrence::toDatabase($dates['end']),
                 ];
+                if ($preserveTextAndCabins) {
+                    $text = isset($selected[$index]) ? $existingText[$selected[$index]] : $target;
+                    $values['title'] = $text['title'];
+                    $values['team_name'] = $text['team_name'];
+                    $values['private_notes'] = $text['private_notes'];
+                }
                 if (isset($selected[$index])) {
                     $id = $selected[$index];
                     $update->execute($values + ['id' => $id]);
@@ -1326,13 +2137,22 @@ final class BookingService
                     continue;
                 }
                 $this->replaceResourceAssignments($id, $resourcesForOccurrence, $expectedStatus, $requestEdit);
-                $this->replaceCabinAssignments($id, $requestEdit && !$approve ? [] : $cabinLabels);
+                if (!$preserveTextAndCabins) {
+                    $this->replaceCabinAssignments($id, $requestEdit && !$approve ? [] : $cabinLabels);
+                } elseif (!isset($selected[$index])) {
+                    $this->replaceCabinAssignments($id, $templateCabins);
+                }
                 if ($requestEdit) {
                     $this->refreshOccurrenceStatus($id);
                 }
                 $updated[$id] = $values;
             }
             foreach (array_slice($selected, count($schedule)) as $id) {
+                $remainingIds = $this->pdo->prepare(
+                    'SELECT id FROM booking_resource_assignments WHERE occurrence_id = :id'
+                );
+                $remainingIds->execute(['id' => $id]);
+                $this->deleteOverrideReferences(array_map('intval', $remainingIds->fetchAll(PDO::FETCH_COLUMN)));
                 $this->pdo->prepare('DELETE FROM booking_occurrences WHERE id = :id')->execute(['id' => $id]);
             }
             if ($requestEdit && $approve) {
@@ -1358,9 +2178,11 @@ final class BookingService
                 $approvalGroupId = (int) $this->occurrenceDetails($occurrenceId)['group_id'];
                 $approved = count($pendingIds);
             }
-            $this->pdo->commit();
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
         } catch (Throwable $exception) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownTransaction && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $exception;
@@ -1770,6 +2592,7 @@ final class BookingService
                 $this->setAssignmentStatus((int) $assignment['id'], $status);
                 unset($remaining[$resourceId]);
             } elseif ($assignment['status'] === 'confirmed') {
+                $this->deleteOverrideReferences([(int) $assignment['id']]);
                 $this->pdo->prepare('DELETE FROM booking_resource_assignments WHERE id = :id')
                     ->execute(['id' => $assignment['id']]);
             }
@@ -2102,7 +2925,7 @@ final class BookingService
         ?int $targetOccurrenceId,
         ?array $details = null
     ): array {
-        if (!in_array($action, ['created', 'updated', 'deleted'], true)) {
+        if (!in_array($action, ['created', 'updated', 'deleted', 'cancelled'], true)) {
             throw new RuntimeException('Der Benachrichtigungsanlass ist ungültig.');
         }
         if ($details === null && $targetOccurrenceId !== null) {
@@ -2126,23 +2949,37 @@ final class BookingService
             'created' => ['subject' => 'Neue Buchungsanfrage', 'heading' => 'Neue Buchungsanfrage'],
             'updated' => ['subject' => 'Buchungsanfrage geändert', 'heading' => 'Buchungsanfrage geändert'],
             'deleted' => ['subject' => 'Buchungsanfrage gelöscht', 'heading' => 'Buchungsanfrage gelöscht'],
+            'cancelled' => ['subject' => 'Bestätigte Buchung storniert', 'heading' => 'Bestätigte Buchung storniert'],
         ];
         $label = $actionLabels[$action];
+        if (isset($details['change_kind'])) {
+            $requestName = $details['change_kind'] === 'cancel' ? 'Stornierungsanfrage' : 'Änderungsanfrage';
+            $label = [
+                'subject' => $action === 'updated' ? $requestName . ' geändert' : 'Neue ' . $requestName,
+                'heading' => $action === 'updated' ? $requestName . ' geändert' : 'Neue ' . $requestName,
+            ];
+        }
         $safeTitle = Security::escape($title);
         $safeType = Security::escape($emailDetails['type_name']);
         $safeRequester = Security::escape((string) ($details['requester_name'] ?? ''));
         $plainRequester = (string) ($details['requester_name'] ?? '');
         $affectedCount = max(1, (int) ($details['affected_count'] ?? 1));
-        $ctaLabel = $action === 'deleted' && $targetOccurrenceId === null
-            ? 'Zu den Buchungsanfragen'
-            : 'Anfrage direkt öffnen';
-        $intro = $action === 'deleted'
-            ? ($affectedCount === 1
+        $ctaLabel = $action === 'cancelled'
+            ? 'Zum Kalender'
+            : ($targetOccurrenceId === null ? 'Zu den Buchungsanfragen' : 'Anfrage direkt öffnen');
+        $intro = match ($action) {
+            'deleted' => $affectedCount === 1
                 ? 'eine Buchungsanfrage wurde gelöscht.'
-                : 'eine Buchungsanfrage mit ' . $affectedCount . ' Terminen wurde gelöscht.')
-            : ($action === 'created'
-                ? 'eine neue Buchungsanfrage wartet auf Bearbeitung.'
-                : 'eine Buchungsanfrage wurde geändert.');
+                : 'eine Buchungsanfrage mit ' . $affectedCount . ' Terminen wurde gelöscht.',
+            'cancelled' => 'eine bestätigte Buchung wurde storniert.',
+            'created' => 'eine neue Buchungsanfrage wartet auf Bearbeitung.',
+            default => 'eine Buchungsanfrage wurde geändert.',
+        };
+        if (isset($details['change_kind'])) {
+            $intro = $action === 'updated'
+                ? 'eine Anfrage für eine bestätigte Buchung wurde aktualisiert.'
+                : 'eine Anfrage für eine bestätigte Buchung wartet auf Bearbeitung.';
+        }
         foreach ($recipients as $recipient) {
             try {
                 $url = $this->bookingAccessUrl((int) $recipient['id'], $targetOccurrenceId);
@@ -2224,6 +3061,11 @@ final class BookingService
             'Kabine entfernt' => 'Kabinenbelegung geändert',
             default => 'Buchungsanfrage ' . $state,
         };
+        if (isset($details['change_kind'])) {
+            $requestName = $details['change_kind'] === 'cancel' ? 'Stornierungsanfrage' : 'Änderungsanfrage';
+            $heading = $requestName . ' ' . $state;
+            $stateLabels[$state]['message'] = 'deine ' . $requestName . ' wurde ' . $state . '.';
+        }
         $reason = trim($reason);
         $reasonHtml = $reason === ''
             ? ''
