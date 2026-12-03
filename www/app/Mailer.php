@@ -50,14 +50,38 @@ final class Mailer
         if ($from === '') {
             throw new RuntimeException('Der E-Mail-Versand ist nicht konfiguriert.');
         }
-        if (!function_exists('mail')) {
+        $transport = $this->config->has('MAIL_TRANSPORT') && $this->config->get('MAIL_TRANSPORT') !== ''
+            ? $this->config->get('MAIL_TRANSPORT')
+            : 'mail';
+        if ($transport === 'mail' && !function_exists('mail')) {
             error_log('Mailversand fehlgeschlagen: PHP mail() ist nicht verfügbar.');
             throw new RuntimeException('Die PHP-Funktion mail() ist auf dem Webserver nicht verfügbar. Bitte kontaktiere den Hoster.');
+        }
+        if (!in_array($transport, ['mail', 'smtp'], true)) {
+            throw new RuntimeException('Die konfigurierte Versandart ist ungültig.');
         }
 
         $mail = new PHPMailer(true);
         try {
-            $mail->isMail();
+            if ($transport === 'smtp') {
+                $mail->isSMTP();
+                $mail->Host = $this->config->get('MAIL_HOST');
+                $mail->Port = (int) $this->config->get('MAIL_PORT');
+                $mail->SMTPSecure = match ($this->config->get('MAIL_ENCRYPTION')) {
+                    'tls' => PHPMailer::ENCRYPTION_STARTTLS,
+                    'ssl' => PHPMailer::ENCRYPTION_SMTPS,
+                    'none' => '',
+                    default => throw new RuntimeException('Die SMTP-Verschlüsselung ist ungültig.'),
+                };
+                $mail->SMTPAuth = $this->config->has('MAIL_USERNAME')
+                    && $this->config->get('MAIL_USERNAME') !== '';
+                if ($mail->SMTPAuth) {
+                    $mail->Username = $this->config->get('MAIL_USERNAME');
+                    $mail->Password = $this->config->get('MAIL_PASSWORD');
+                }
+            } else {
+                $mail->isMail();
+            }
             $mail->CharSet = 'UTF-8';
             $mail->setFrom($from, $this->config->get('MAIL_FROM_NAME'));
             if ($this->config->has('MAIL_REPLY_TO') && $this->config->get('MAIL_REPLY_TO') !== '') {
@@ -81,7 +105,9 @@ final class Mailer
         } catch (Exception $exception) {
             error_log('Mailversand fehlgeschlagen: ' . $exception->getMessage());
             throw new RuntimeException(
-                'Die E-Mail konnte nicht über PHP mail() an den Maildienst übergeben werden. Prüfe die Absenderadresse und die Mail-Konfiguration des Webservers.',
+                $transport === 'smtp'
+                    ? 'Die E-Mail konnte nicht über den SMTP-Server versendet werden. Prüfe SMTP-Host, Port, Verschlüsselung und Zugangsdaten.'
+                    : 'Die E-Mail konnte nicht über PHP mail() an den Maildienst übergeben werden. Prüfe die Absenderadresse und die Mail-Konfiguration des Webservers.',
                 0,
                 $exception
             );

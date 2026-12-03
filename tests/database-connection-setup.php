@@ -37,6 +37,12 @@ $values = [
     'DB_NAME' => 'runtime_database',
     'DB_USER' => 'runtime_user',
     'DB_PASSWORD' => 'runtime-password',
+    'MAIL_TRANSPORT' => 'mail',
+    'MAIL_HOST' => '',
+    'MAIL_PORT' => '',
+    'MAIL_USERNAME' => '',
+    'MAIL_PASSWORD' => '',
+    'MAIL_ENCRYPTION' => '',
     'MAIL_FROM' => 'buchung@example.test',
     'MAIL_FROM_NAME' => 'VfL Buchung',
     'MAIL_REPLY_TO' => '',
@@ -122,6 +128,11 @@ try {
         ['DB_PORT' => '0'],
         ['DB_PORT' => 'invalid'],
         ['MAIL_REPLY_TO' => 'not-an-email'],
+        ['MAIL_TRANSPORT' => 'invalid'],
+        ['MAIL_TRANSPORT' => 'smtp'],
+        ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => 'invalid', 'MAIL_ENCRYPTION' => 'tls'],
+        ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_ENCRYPTION' => 'invalid'],
+        ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_ENCRYPTION' => 'tls', 'MAIL_USERNAME' => 'smtp-user', 'MAIL_PASSWORD' => ''],
     ] as $invalidValues) {
         EnvironmentFile::write($environmentFilePath, array_replace($values, $invalidValues));
         expect(
@@ -130,10 +141,20 @@ try {
         );
     }
     EnvironmentFile::write($environmentFilePath, $values);
-    file_put_contents($environmentFilePath, "MAIL_HOST=old-smtp\nMAIL_PORT=invalid\nMAIL_ENCRYPTION=obsolete\n", FILE_APPEND);
+    file_put_contents($environmentFilePath, "MAIL_TRANSPORT=smtp\nMAIL_HOST=smtp.example.test\nMAIL_PORT=587\nMAIL_ENCRYPTION=tls\nMAIL_USERNAME=smtp-user\nMAIL_PASSWORD=smtp-password\n", FILE_APPEND);
     expect(
         !Config::fromEnvironment($directory . '/missing-runtime.env', $environmentFilePath)->isSetupRequired(),
-        'Obsolete SMTP settings must not require setup.'
+        'A complete SMTP configuration must not require setup.'
+    );
+    EnvironmentFile::write($environmentFilePath, array_replace($values, [
+        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_HOST' => '[::1]',
+        'MAIL_PORT' => '587',
+        'MAIL_ENCRYPTION' => 'tls',
+    ]));
+    expect(
+        !Config::fromEnvironment($directory . '/missing-runtime.env', $environmentFilePath)->isSetupRequired(),
+        'A valid bracketed IPv6 SMTP host must not require setup.'
     );
     $missingProductionConfig = Config::fromEnvironment(
         $directory . '/missing-runtime.env',
@@ -158,6 +179,7 @@ try {
     expect($validate->invoke($wizard, $applicationValues) === $applicationValues, 'Mail settings were changed.');
     $mailValues = array_replace($applicationValues, [
         'APP_ENV' => 'local',
+        'MAIL_TRANSPORT' => 'mail',
         'MAIL_REPLY_TO' => 'antwort@example.test',
     ]);
     expect($validate->invoke($wizard, $mailValues) === $mailValues, 'Explicit mail settings were changed.');
@@ -169,6 +191,7 @@ try {
     foreach ([
         ['APP_ENV' => ''],
         ['APP_ENV' => 'invalid'],
+        ['MAIL_TRANSPORT' => 'invalid'],
         ['MAIL_REPLY_TO' => 'not-an-email'],
         ['MAIL_REPLY_TO' => "reply@example.test\r\nBcc: other@example.test"],
         ['MAIL_REPLY_TO' => str_repeat('a', 250) . '@example.test'],
@@ -199,8 +222,41 @@ try {
     foreach (['APP_ENV', 'APP_URL', 'MAIL_FROM', 'MAIL_FROM_NAME', 'MAIL_REPLY_TO', 'MAIL_TEST_RECIPIENT'] as $key) {
         expect(str_contains($emptyHtml, 'name="' . $key . '"'), 'The setup form is missing ' . $key);
     }
-    foreach (['MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD', 'MAIL_ENCRYPTION'] as $key) {
-        expect(!str_contains($emptyHtml, 'name="' . $key . '"'), 'Obsolete SMTP fields must not appear in setup.');
+    foreach (['MAIL_TRANSPORT', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD', 'MAIL_ENCRYPTION'] as $key) {
+        expect(str_contains($emptyHtml, 'name="' . $key . '"'), 'The setup form is missing SMTP setting ' . $key);
+    }
+    expect(
+        preg_match('/<input[^>]*name="MAIL_PASSWORD"[^>]*>/', $emptyHtml, $smtpPasswordInput) === 1
+            && !str_contains($smtpPasswordInput[0], 'value='),
+        'SMTP passwords must never be rendered back into the setup page.'
+    );
+    $validSmtpValues = array_replace($mailValues, [
+        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_HOST' => 'smtp.example.test',
+        'MAIL_PORT' => '587',
+        'MAIL_USERNAME' => 'smtp-user',
+        'MAIL_PASSWORD' => 'smtp-password',
+        'MAIL_ENCRYPTION' => 'tls',
+    ]);
+    expect($validate->invoke($wizard, $validSmtpValues) === $validSmtpValues, 'Valid authenticated SMTP settings were changed.');
+    $ipv6SmtpValues = array_replace($mailValues, [
+        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_HOST' => '[::1]',
+        'MAIL_PORT' => '587',
+        'MAIL_ENCRYPTION' => 'tls',
+    ]);
+    expect($validate->invoke($wizard, $ipv6SmtpValues) === $ipv6SmtpValues, 'A valid bracketed IPv6 SMTP host was rejected.');
+    foreach ([
+        ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => ''],
+        ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '65536'],
+        ['MAIL_TRANSPORT' => 'smtp', 'MAIL_HOST' => 'smtp.example.test', 'MAIL_PORT' => '587', 'MAIL_USERNAME' => 'smtp-user', 'MAIL_PASSWORD' => ''],
+    ] as $invalidSmtpValues) {
+        try {
+            $validate->invoke($wizard, array_replace($validSmtpValues, $invalidSmtpValues));
+            throw new LogicException('Invalid SMTP settings were accepted.');
+        } catch (RuntimeException $exception) {
+            expect($exception->getMessage() !== '', 'Invalid SMTP settings must report an explicit error.');
+        }
     }
     expect(
         preg_match('/<input[^>]*name="MAIL_REPLY_TO"[^>]*>/', $emptyHtml, $replyToInput) === 1
@@ -239,6 +295,17 @@ try {
     expect(str_contains($reviewHtml, 'antwort@example.test'), 'The review omitted Reply-To.');
     expect(!str_contains($reviewHtml, 'runtime-password'), 'The review exposed the database password.');
     expect(str_contains($reviewHtml, 'Dies bestätigt noch keine Zustellung'), 'The review must distinguish handoff from delivery.');
+    $_SESSION['_database_connection_setup'] = array_replace($values, [
+        'MAIL_TRANSPORT' => 'smtp',
+        'MAIL_HOST' => 'smtp.example.test',
+        'MAIL_PORT' => '587',
+        'MAIL_USERNAME' => 'smtp-user',
+        'MAIL_PASSWORD' => 'secret-smtp-password',
+        'MAIL_ENCRYPTION' => 'tls',
+    ]);
+    $reviewHtml = $review->invoke($wizard);
+    expect(str_contains($reviewHtml, 'SMTP') && str_contains($reviewHtml, 'smtp-user'), 'SMTP settings were omitted from the review.');
+    expect(!str_contains($reviewHtml, 'secret-smtp-password'), 'The review exposed the SMTP password.');
 
     $_SESSION['_database_connection_setup'] = $values;
     $_SESSION['_setup_database_verified'] = true;

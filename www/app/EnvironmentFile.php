@@ -8,13 +8,13 @@ use RuntimeException;
 final class EnvironmentFile
 {
     public const OPTIONAL_KEYS = [
-        'MAIL_REPLY_TO',
-        // Legacy SMTP settings remain readable but are no longer used for delivery.
+        'MAIL_TRANSPORT',
         'MAIL_HOST',
         'MAIL_PORT',
         'MAIL_USERNAME',
         'MAIL_PASSWORD',
         'MAIL_ENCRYPTION',
+        'MAIL_REPLY_TO',
     ];
 
     public const KEYS = [
@@ -25,6 +25,7 @@ final class EnvironmentFile
         'DB_NAME',
         'DB_USER',
         'DB_PASSWORD',
+        'MAIL_TRANSPORT',
         'MAIL_HOST',
         'MAIL_PORT',
         'MAIL_USERNAME',

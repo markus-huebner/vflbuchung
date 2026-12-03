@@ -84,6 +84,33 @@ final class Config
                 || !filter_var($this->get('MAIL_REPLY_TO'), FILTER_VALIDATE_EMAIL))) {
             return true;
         }
+        $mailTransport = !$this->has('MAIL_TRANSPORT') || $this->get('MAIL_TRANSPORT') === ''
+            ? 'mail'
+            : $this->get('MAIL_TRANSPORT');
+        if (!in_array($mailTransport, ['mail', 'smtp'], true)) {
+            return true;
+        }
+        if ($mailTransport === 'smtp') {
+            $smtpHost = $this->values['MAIL_HOST'] ?? '';
+            $smtpPort = filter_var($this->values['MAIL_PORT'] ?? '', FILTER_VALIDATE_INT);
+            $smtpEncryption = $this->values['MAIL_ENCRYPTION'] ?? '';
+            $smtpUsername = $this->values['MAIL_USERNAME'] ?? '';
+            $smtpPassword = $this->values['MAIL_PASSWORD'] ?? '';
+            $validSmtpHost = preg_match('/\A[A-Za-z0-9][A-Za-z0-9.-]*\z/', $smtpHost)
+                || (str_starts_with($smtpHost, '[') && str_ends_with($smtpHost, ']')
+                    && filter_var(substr($smtpHost, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false);
+            if ($smtpHost === '' || strlen($smtpHost) > 255
+                || !$validSmtpHost
+                || $smtpPort === false || $smtpPort < 1 || $smtpPort > 65535
+                || !in_array($smtpEncryption, ['none', 'tls', 'ssl'], true)
+                || (($smtpUsername === '') !== ($smtpPassword === ''))
+                || strlen($smtpUsername) > 255 || strlen($smtpPassword) > 1024
+                || preg_match('/[\x00-\x1F\x7F]/', $smtpUsername)
+                || str_contains($smtpPassword, "\0")
+                || preg_match('/[\r\n]/', $smtpPassword)) {
+                return true;
+            }
+        }
         foreach (['APP_ENV', 'APP_URL', 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'MAIL_FROM', 'MAIL_FROM_NAME'] as $key) {
             if (trim($this->get($key)) === '') {
                 return true;

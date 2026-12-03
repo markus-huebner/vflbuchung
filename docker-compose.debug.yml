@@ -22,6 +22,12 @@ services:
       MAIL_FROM: ${MAIL_FROM:-buchungssystem@example.test}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Platz- und Busbelegung}
       MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-mail}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-}
       PHP_IDE_CONFIG: serverName=vflbuchung-debug
     depends_on:
       mailpit:
