@@ -15,10 +15,36 @@ function checkPdf(bool $condition, string $message): void
 function pageCount(string $pdf): int
 {
     checkPdf(str_starts_with($pdf, '%PDF-1.4'), 'Expected a PDF document.');
-    checkPdf(preg_match('/\/Type \/Pages \/Kids \[[^\]]*\] \/Count (\d+)/', $pdf, $match) === 1,
-        'Expected a PDF page tree.');
-    checkPdf(substr_count($pdf, '/MediaBox [0 0 595.28 841.89]') === (int) $match[1], 'Every page must be A4.');
+    $info = inspectPdf($pdf, ['pdfinfo']);
+    checkPdf(preg_match('/^Pages:\s+(\d+)/m', $info, $match) === 1, 'Expected a PDF page tree.');
+    checkPdf((bool) preg_match('/^Page size:\s+595\.\d+ x 841\.\d+ pts \(A4\)/m', $info), 'Every page must be A4.');
     return (int) $match[1];
+}
+
+function inspectPdf(string $pdf, array $command, array $afterFile = []): string
+{
+    $file = tempnam(sys_get_temp_dir(), 'cabin-pdf-');
+    if ($file === false || file_put_contents($file, $pdf) === false) {
+        throw new RuntimeException('Cannot write temporary PDF for inspection.');
+    }
+    try {
+        $process = proc_open([...$command, $file, ...$afterFile], [
+            0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w'],
+        ], $pipes);
+        if (!is_resource($process)) {
+            throw new RuntimeException('Cannot start PDF inspection tool.');
+        }
+        fclose($pipes[0]);
+        $output = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $error = stream_get_contents($pipes[2]);
+        fclose($pipes[2]);
+        $status = proc_close($process);
+        checkPdf($status === 0 && is_string($output), 'PDF inspection failed: ' . $error);
+        return $output;
+    } finally {
+        unlink($file);
+    }
 }
 
 function eventFor(int $hour, string $cabin = 'Kabine 1', string $date = '2041-01-03'): array
@@ -34,9 +60,9 @@ function eventFor(int $hour, string $cabin = 'Kabine 1', string $date = '2041-01
 
 function pdfImage(string $pdf): GdImage
 {
-    checkPdf(preg_match('/stream\n(\xFF\xD8.*?\xFF\xD9)\nendstream/s', $pdf, $imageMatch) === 1,
-        'The PDF must contain its rendered page.');
-    $image = imagecreatefromstring($imageMatch[1]);
+    $png = inspectPdf($pdf, ['pdftoppm', '-f', '1', '-l', '1', '-singlefile',
+        '-scale-to-x', '1654', '-scale-to-y', '2339', '-png']);
+    $image = imagecreatefromstring($png);
     checkPdf($image instanceof GdImage, 'The PDF page image must be readable.');
     return $image;
 }
@@ -84,18 +110,42 @@ checkTournamentHeader($emptyImage);
 imagedestroy($emptyImage);
 $tournamentPdf = CabinCalendarPdf::render($four, 'tournament', $start, $end);
 checkPdf(pageCount($tournamentPdf) === 1, 'Four normal bookings must fit one A4 page.');
+$fontInfo = inspectPdf($tournamentPdf, ['pdffonts']);
+checkPdf((bool) preg_match('/DejaVuSans\s+.*\s+yes\s+yes\s+yes\s/m', $fontInfo),
+    'Regular DejaVu Sans must be embedded with a Unicode map.');
+checkPdf((bool) preg_match('/DejaVuSans-Bold\s+.*\s+yes\s+yes\s+yes\s/m', $fontInfo),
+    'Bold DejaVu Sans must be embedded with a Unicode map.');
+$tournamentText = inspectPdf($tournamentPdf, ['pdftotext', '-layout'], ['-']);
+checkPdf(str_contains($tournamentText, 'KABINE 1') && str_contains($tournamentText, 'U13')
+    && str_contains($tournamentText, 'VFL KAUFERING') && str_contains($tournamentText, '08:00 - 08:45 UHR'),
+    'Tournament bookings must contain selectable, searchable text.');
 checkPdf(pageCount(CabinCalendarPdf::render([...$four, eventFor(12)], 'tournament', $start, $end)) === 2,
     'Five bookings must use a continuation page.');
 checkPdf(pageCount(CabinCalendarPdf::render([...$four, eventFor(8, 'Kabine 2')], 'tournament', $start, $end)) === 2,
     'Each occupied cabin needs its own page.');
 $standardPdf = CabinCalendarPdf::render($four);
 checkPdf(pageCount($standardPdf) === 1, 'The default standard export must remain available.');
+$standardText = inspectPdf($standardPdf, ['pdftotext', '-layout'], ['-']);
+checkPdf(str_contains($standardText, 'Kabine 1') && str_contains($standardText, 'VfL Kaufering')
+    && str_contains($standardText, '08:00 - 08:45'), 'Standard bookings must contain selectable text.');
+$unicodeEvent = eventFor(8, 'Kabine Süd');
+$unicodeEvent['title'] = 'München & Gäste – Übung';
+$unicodeEvent['cabin_label'] = 'Schiedsrichter';
+foreach (['standard', 'tournament'] as $format) {
+    $pdf = CabinCalendarPdf::render([$unicodeEvent], $format, $start, $end);
+    $text = inspectPdf($pdf, ['pdftotext', '-layout'], ['-']);
+    $text = mb_strtoupper($text, 'UTF-8');
+    checkPdf(str_contains($text, 'KABINE SÜD') && str_contains($text, 'MÜNCHEN')
+        && str_contains($text, 'GÄSTE') && str_contains($text, 'ÜBUNG')
+        && str_contains($text, 'SCHIEDSRICHTER'), 'Unicode text must be correctly extractable in both formats.');
+}
 $labeledEvent = eventFor(8);
 $labeledEvent['team_name'] = '';
 $literalEvent = $labeledEvent;
 $literalEvent['title'] .= ' - ' . $literalEvent['cabin_label'];
 $literalEvent['cabin_label'] = '';
-checkPdf(CabinCalendarPdf::render([$labeledEvent]) === CabinCalendarPdf::render([$literalEvent]),
+checkPdf(inspectPdf(CabinCalendarPdf::render([$labeledEvent]), ['pdftotext', '-layout'], ['-'])
+    === inspectPdf(CabinCalendarPdf::render([$literalEvent]), ['pdftotext', '-layout'], ['-']),
     'The standard PDF must display a simple hyphen between the booking title and cabin text.');
 $standardImage = pdfImage($standardPdf);
 $standardDate = imagecolorsforindex($standardImage, imagecolorat($standardImage, 200, 270));

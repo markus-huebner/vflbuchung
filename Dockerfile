@@ -2,7 +2,7 @@ FROM composer:2 AS dependencies
 WORKDIR /app
 COPY www/composer.json www/composer.lock ./
 COPY www/app ./app
-RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --ignore-platform-req=ext-gd
 
 FROM php:8.2-apache
 RUN apt-get update \

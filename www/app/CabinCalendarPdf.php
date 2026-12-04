@@ -5,16 +5,14 @@ namespace App;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use GdImage;
 use InvalidArgumentException;
+use Mpdf\Mpdf;
 use RuntimeException;
 
 final class CabinCalendarPdf
 {
     private const PAGE_WIDTH = 1654;
     private const PAGE_HEIGHT = 2339;
-    private const PAGE_WIDTH_POINTS = '595.28';
-    private const PAGE_HEIGHT_POINTS = '841.89';
     private const MARGIN = 100;
     private const CONTENT_BOTTOM = self::PAGE_HEIGHT - self::MARGIN;
     private const DATE_HEADING_HEIGHT = 70;
@@ -23,6 +21,8 @@ final class CabinCalendarPdf
     private const BODY_LINE_HEIGHT = 36;
     private const BODY_ROW_PADDING = 26;
     private const FONT_SCALE = 2.0833333333;
+    private const MM_PER_PIXEL = 210 / self::PAGE_WIDTH;
+    private const POINTS_PER_PIXEL = 595.28 / self::PAGE_WIDTH;
     private const FONT_PATH = __DIR__ . '/../assets/fonts/DejaVuSans.ttf';
     private const BOLD_FONT_PATH = __DIR__ . '/../assets/fonts/DejaVuSans-Bold.ttf';
     private const TOURNAMENT_MAX_BOOKINGS = 4;
@@ -60,7 +60,6 @@ final class CabinCalendarPdf
         }
 
         $groups = self::groupEvents($events);
-        $pages = [];
         $page = self::createPage();
         $cursorY = self::drawPageHeader($page, $logoPath);
 
@@ -78,7 +77,7 @@ final class CabinCalendarPdf
                 $firstCabinBookings = reset($day['cabins']);
                 $firstBookingLayout = self::layoutBookingRow(self::bookingValues($firstCabinBookings[0]));
                 if ($cursorY + self::DATE_HEADING_HEIGHT + $firstBookingLayout['height'] > self::CONTENT_BOTTOM) {
-                    $page = self::startNextPage($page, $pages, $logoPath, $cursorY);
+                    $page = self::startNextPage($page, $logoPath, $cursorY);
                 }
 
                 $cursorY = self::drawDateHeading($page, $day['label'], $cursorY);
@@ -87,7 +86,7 @@ final class CabinCalendarPdf
                     $firstBookingLayout = self::layoutBookingRow(self::bookingValues($bookings[0]));
                     $separatorHeight = $hasCabinSection ? self::CABIN_SEPARATOR_HEIGHT : 0;
                     if ($cursorY + $separatorHeight + $firstBookingLayout['height'] > self::CONTENT_BOTTOM) {
-                        $page = self::startNextPage($page, $pages, $logoPath, $cursorY);
+                        $page = self::startNextPage($page, $logoPath, $cursorY);
                         $cursorY = self::drawDateHeading($page, $day['label'], $cursorY);
                     }
                     if ($hasCabinSection) {
@@ -100,7 +99,7 @@ final class CabinCalendarPdf
                             ? $firstBookingLayout
                             : self::layoutBookingRow(self::bookingValues($booking, false));
                         if ($cursorY + $layout['height'] > self::CONTENT_BOTTOM) {
-                            $page = self::startNextPage($page, $pages, $logoPath, $cursorY);
+                            $page = self::startNextPage($page, $logoPath, $cursorY);
                             $cursorY = self::drawDateHeading($page, $day['label'], $cursorY);
                         }
                         if ($cursorY + $layout['height'] > self::CONTENT_BOTTOM) {
@@ -113,10 +112,7 @@ final class CabinCalendarPdf
             }
         }
 
-        self::capturePage($page, $pages);
-        imagedestroy($page);
-
-        return self::createPdf($pages);
+        return $page->OutputBinaryData();
     }
 
     private static function renderTournament(
@@ -126,7 +122,8 @@ final class CabinCalendarPdf
         string $logoPath
     ): string {
         $groups = self::groupTournamentEvents($events, $rangeStart, $rangeEnd);
-        $pages = [];
+        $page = self::createPage();
+        $hasPages = false;
         foreach ($groups as $day) {
             foreach ($day['cabins'] as $cabin => $bookings) {
                 $header = self::tournamentHeaderLayout($cabin);
@@ -148,16 +145,16 @@ final class CabinCalendarPdf
                             'Ein Belegungstext ist für die Turnierausgabe zu lang. Bitte kürze ihn.'
                         );
                     }
-                    $page = self::createPage();
+                    if ($hasPages) {
+                        $page->AddPage();
+                    }
                     self::drawTournamentPage($page, $day['label'], $header, $layout, $logoPath);
-                    self::capturePage($page, $pages);
-                    imagedestroy($page);
+                    $hasPages = true;
                     $offset += $count;
                 }
             }
         }
-        if ($pages === []) {
-            $page = self::createPage();
+        if (!$hasPages) {
             $cursorY = self::drawPageHeader($page, $logoPath);
             $lines = self::wrapText(
                 'KEINE KABINENBELEGUNGEN IM GEWÄHLTEN ZEITRAUM.',
@@ -169,10 +166,8 @@ final class CabinCalendarPdf
                 self::drawCenteredText($page, $line, $cursorY + 70 + $index * 70, 40,
                     self::textColor($page), self::BOLD_FONT_PATH);
             }
-            self::capturePage($page, $pages);
-            imagedestroy($page);
         }
-        return self::createPdf($pages);
+        return $page->OutputBinaryData();
     }
 
     private static function groupTournamentEvents(
@@ -274,7 +269,7 @@ final class CabinCalendarPdf
     }
 
     private static function drawTournamentPage(
-        GdImage $page, string $date, array $header, array $layout, string $logoPath
+        Mpdf $page, string $date, array $header, array $layout, string $logoPath
     ): void
     {
         $color = self::textColor($page);
@@ -390,40 +385,32 @@ final class CabinCalendarPdf
         return $weekdays[(int) $date->format('N') - 1] . ', ' . $date->format('d.m.Y');
     }
 
-    private static function createPage(): GdImage
+    private static function createPage(): Mpdf
     {
-        $page = imagecreatetruecolor(self::PAGE_WIDTH, self::PAGE_HEIGHT);
-        if (!$page instanceof GdImage) {
-            throw new RuntimeException('Die PDF-Seite konnte nicht erstellt werden.');
-        }
-        $white = imagecolorallocate($page, 255, 255, 255);
-        imagefill($page, 0, 0, $white);
-        imageantialias($page, true);
-
+        $page = new Mpdf([
+            'format' => 'A4',
+            'tempDir' => dirname(__DIR__) . '/storage/mpdf',
+            'fontDir' => [dirname(__DIR__) . '/assets/fonts'],
+            'fontdata' => ['projectdejavu' => [
+                'R' => 'DejaVuSans.ttf',
+                'B' => 'DejaVuSans-Bold.ttf',
+            ]],
+            'default_font' => 'projectdejavu',
+        ]);
+        $page->AddPage();
         return $page;
     }
 
-    private static function drawPageHeader(GdImage $page, string $logoPath): int
+    private static function drawPageHeader(Mpdf $page, string $logoPath): int
     {
-        $logo = imagecreatefrompng($logoPath);
-        if (!$logo instanceof GdImage) {
+        $dimensions = getimagesize($logoPath);
+        if ($dimensions === false || $dimensions[0] <= 0) {
             throw new RuntimeException('Das Logo für den PDF-Export konnte nicht geladen werden.');
         }
         $logoWidth = 440;
-        $logoHeight = (int) round(imagesy($logo) * $logoWidth / imagesx($logo));
-        imagecopyresampled(
-            $page,
-            $logo,
-            self::MARGIN,
-            105,
-            0,
-            0,
-            $logoWidth,
-            $logoHeight,
-            imagesx($logo),
-            imagesy($logo)
-        );
-        imagedestroy($logo);
+        $logoHeight = (int) round($dimensions[1] * $logoWidth / $dimensions[0]);
+        $page->Image($logoPath, self::MARGIN * self::MM_PER_PIXEL, 105 * self::MM_PER_PIXEL,
+            $logoWidth * self::MM_PER_PIXEL, $logoHeight * self::MM_PER_PIXEL, 'png');
 
         $titleSize = (int) round(22 * self::FONT_SCALE);
         $title = 'Kabinenbelegung';
@@ -437,29 +424,24 @@ final class CabinCalendarPdf
             self::textColor($page)
         );
 
-        $red = imagecolorallocate($page, 225, 20, 27);
-        imagefilledrectangle(
-            $page,
-            self::MARGIN,
-            211,
-            self::PAGE_WIDTH - self::MARGIN,
-            215,
-            $red
-        );
+        $page->SetFillColor(225, 20, 27);
+        $page->Rect(self::MARGIN * self::MM_PER_PIXEL, 211 * self::MM_PER_PIXEL,
+            (self::PAGE_WIDTH - 2 * self::MARGIN) * self::MM_PER_PIXEL, 5 * self::MM_PER_PIXEL, 'F');
 
         return 250;
     }
 
     private static function drawDateHeading(
-        GdImage $page, string $label, int $y, bool $centered = false, bool $background = true
+        Mpdf $page, string $label, int $y, bool $centered = false, bool $background = true
     ): int
     {
         if ($background) {
-            $right = self::PAGE_WIDTH - self::MARGIN;
-            $lightGray = imagecolorallocate($page, 245, 246, 244);
-            $red = imagecolorallocate($page, 225, 20, 27);
-            imagefilledrectangle($page, self::MARGIN, $y, $right, $y + 58, $lightGray);
-            imagefilledrectangle($page, self::MARGIN, $y, self::MARGIN + 6, $y + 58, $red);
+            $page->SetFillColor(245, 246, 244);
+            $page->Rect(self::MARGIN * self::MM_PER_PIXEL, $y * self::MM_PER_PIXEL,
+                (self::PAGE_WIDTH - 2 * self::MARGIN) * self::MM_PER_PIXEL, 59 * self::MM_PER_PIXEL, 'F');
+            $page->SetFillColor(225, 20, 27);
+            $page->Rect(self::MARGIN * self::MM_PER_PIXEL, $y * self::MM_PER_PIXEL,
+                7 * self::MM_PER_PIXEL, 59 * self::MM_PER_PIXEL, 'F');
         }
         self::drawText(
             $page,
@@ -474,12 +456,12 @@ final class CabinCalendarPdf
         return $y + self::DATE_HEADING_HEIGHT;
     }
 
-    private static function drawCabinSeparator(GdImage $page, int $y): int
+    private static function drawCabinSeparator(Mpdf $page, int $y): int
     {
-        $darkGray = imagecolorallocate($page, 85, 85, 85);
-        imagesetthickness($page, 2);
-        imageline($page, self::MARGIN, $y - 8, self::PAGE_WIDTH - self::MARGIN, $y - 8, $darkGray);
-        imagesetthickness($page, 1);
+        $page->SetDrawColor(85, 85, 85);
+        $page->SetLineWidth(2 * self::MM_PER_PIXEL);
+        $page->Line(self::MARGIN * self::MM_PER_PIXEL, ($y - 8) * self::MM_PER_PIXEL,
+            (self::PAGE_WIDTH - self::MARGIN) * self::MM_PER_PIXEL, ($y - 8) * self::MM_PER_PIXEL);
 
         return $y + self::CABIN_SEPARATOR_HEIGHT;
     }
@@ -510,7 +492,7 @@ final class CabinCalendarPdf
         ];
     }
 
-    private static function drawBookingRow(GdImage $page, array $layout, int $y): void
+    private static function drawBookingRow(Mpdf $page, array $layout, int $y): void
     {
         $x = self::MARGIN + 12;
         $color = self::textColor($page);
@@ -589,7 +571,7 @@ final class CabinCalendarPdf
     }
 
     private static function drawText(
-        GdImage $page,
+        Mpdf $page,
         string $text,
         int $x,
         int $y,
@@ -600,13 +582,14 @@ final class CabinCalendarPdf
         if ($text === '') {
             return;
         }
-        if (imagettftext($page, $fontSize, 0, $x, $y, $color, $fontPath, $text) === false) {
-            throw new RuntimeException('Ein Text konnte nicht in das PDF geschrieben werden.');
-        }
+        $page->SetFont('projectdejavu', $fontPath === self::BOLD_FONT_PATH ? 'B' : '',
+            $fontSize * (4 / 3) * self::POINTS_PER_PIXEL);
+        $page->SetTextColor(22, 18, 15);
+        $page->WriteText($x * self::MM_PER_PIXEL, $y * self::MM_PER_PIXEL, $text);
     }
 
     private static function drawCenteredText(
-        GdImage $page,
+        Mpdf $page,
         string $text,
         int $y,
         int $fontSize,
@@ -617,74 +600,15 @@ final class CabinCalendarPdf
             $y, $fontSize, $color, $fontPath);
     }
 
-    private static function textColor(GdImage $page): int
+    private static function textColor(Mpdf $page): int
     {
-        return imagecolorallocate($page, 22, 18, 15);
+        return 0;
     }
 
-    private static function startNextPage(GdImage $page, array &$pages, string $logoPath, int &$cursorY): GdImage
+    private static function startNextPage(Mpdf $page, string $logoPath, int &$cursorY): Mpdf
     {
-        self::capturePage($page, $pages);
-        imagedestroy($page);
-        $nextPage = self::createPage();
-        $cursorY = self::drawPageHeader($nextPage, $logoPath);
-
-        return $nextPage;
-    }
-
-    private static function capturePage(GdImage $page, array &$pages): void
-    {
-        ob_start();
-        $success = imagejpeg($page, null, 90);
-        $jpeg = ob_get_clean();
-        if (!$success || !is_string($jpeg) || $jpeg === '') {
-            throw new RuntimeException('Eine PDF-Seite konnte nicht gerendert werden.');
-        }
-        $pages[] = $jpeg;
-    }
-
-    private static function createPdf(array $pages): string
-    {
-        $objects = [
-            1 => '<< /Type /Catalog /Pages 2 0 R >>',
-        ];
-        $pageReferences = [];
-        foreach ($pages as $index => $jpeg) {
-            $pageObject = 3 + $index * 3;
-            $imageObject = $pageObject + 1;
-            $contentObject = $pageObject + 2;
-            $pageReferences[] = $pageObject . ' 0 R';
-            $objects[$pageObject] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '
-                . self::PAGE_WIDTH_POINTS . ' ' . self::PAGE_HEIGHT_POINTS
-                . '] /Resources << /XObject << /Im0 ' . $imageObject
-                . ' 0 R >> >> /Contents ' . $contentObject . ' 0 R >>';
-            $objects[$imageObject] = '<< /Type /XObject /Subtype /Image /Width '
-                . self::PAGE_WIDTH . ' /Height ' . self::PAGE_HEIGHT
-                . ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '
-                . strlen($jpeg) . " >>\nstream\n" . $jpeg . "\nendstream";
-            $content = "q\n" . self::PAGE_WIDTH_POINTS . " 0 0 " . self::PAGE_HEIGHT_POINTS
-                . " 0 0 cm\n/Im0 Do\nQ\n";
-            $objects[$contentObject] = '<< /Length ' . strlen($content) . " >>\nstream\n"
-                . $content . 'endstream';
-        }
-        $objects[2] = '<< /Type /Pages /Kids [' . implode(' ', $pageReferences)
-            . '] /Count ' . count($pages) . ' >>';
-        ksort($objects);
-
-        $pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
-        $offsets = [0];
-        foreach ($objects as $number => $body) {
-            $offsets[$number] = strlen($pdf);
-            $pdf .= $number . " 0 obj\n" . $body . "\nendobj\n";
-        }
-        $xrefOffset = strlen($pdf);
-        $pdf .= "xref\n0 " . (count($objects) + 1) . "\n0000000000 65535 f \n";
-        for ($number = 1; $number <= count($objects); $number++) {
-            $pdf .= sprintf("%010d 00000 n \n", $offsets[$number]);
-        }
-        $pdf .= "trailer\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\n"
-            . "startxref\n" . $xrefOffset . "\n%%EOF";
-
-        return $pdf;
+        $page->AddPage();
+        $cursorY = self::drawPageHeader($page, $logoPath);
+        return $page;
     }
 }
