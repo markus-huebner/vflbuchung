@@ -332,18 +332,29 @@ final class Application
         if ($api === 'booking-create' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             Security::verifyCsrf($_POST['_csrf'] ?? null);
             $actor = $this->requireUser();
-            $result = $this->bookings->create($_POST, $actor);
+            // Temporary timing diagnostics for slow booking requests.
+            $timings = [];
+            $timings['startup'] = max(0, (microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))) * 1000);
+            $result = $this->bookings->create($_POST, $actor, $timings);
             $includeClosedRequests = ($_POST['show_all_requests'] ?? '') === '1';
+            $phaseStart = hrtime(true);
+            $requestPage = $actor['role'] === 'trainer'
+                ? $this->bookings->requestPageForOccurrence(
+                    $result['occurrence_id'],
+                    $actor,
+                    $includeClosedRequests
+                )
+                : null;
+            $timings['pagination'] = (hrtime(true) - $phaseStart) / 1e6;
+            header('Server-Timing: ' . implode(', ', array_map(
+                static fn(string $name, float $duration): string => $name . ';dur=' . number_format($duration, 2, '.', ''),
+                array_keys($timings),
+                array_values($timings)
+            )));
             echo json_encode([
                 'pending' => $actor['role'] === 'trainer',
                 'occurrence_id' => $result['occurrence_id'],
-                'request_page' => $actor['role'] === 'trainer'
-                    ? $this->bookings->requestPageForOccurrence(
-                        $result['occurrence_id'],
-                        $actor,
-                        $includeClosedRequests
-                    )
-                    : null,
+                'request_page' => $requestPage,
                 'occurrence_count' => $result['occurrence_count'],
                 'mail_errors' => $result['mail_errors'],
             ], JSON_THROW_ON_ERROR);

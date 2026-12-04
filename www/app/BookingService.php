@@ -22,8 +22,9 @@ final class BookingService
         $this->bookingTypes = $bookingTypes ?? new BookingTypeService($pdo);
     }
 
-    public function create(array $data, array $actor): array
+    public function create(array $data, array $actor, ?array &$timings = null): array
     {
+        $phaseStart = hrtime(true);
         [
             'resource_mode' => $resourceMode, 'resource_ids' => $resourceIds, 'pitch_rows' => $pitchRows,
             'cabin_ids' => $cabinIds, 'cabin_rows' => $cabinRows, 'start' => $start, 'end' => $end,
@@ -33,7 +34,11 @@ final class BookingService
         $occurrences = Recurrence::generate($start, $end, $recurrenceRule);
 
         $status = $isTrainer ? 'pending' : 'confirmed';
+        if ($timings !== null) {
+            $timings['validation'] = (hrtime(true) - $phaseStart) / 1e6;
+        }
 
+        $phaseStart = hrtime(true);
         $this->pdo->beginTransaction();
         try {
             if ($resourceMode === 'pitch') {
@@ -124,7 +129,14 @@ final class BookingService
             throw $exception;
         }
 
+        if ($timings !== null) {
+            $timings['storage'] = (hrtime(true) - $phaseStart) / 1e6;
+        }
+        $phaseStart = hrtime(true);
         $mailErrors = $isTrainer ? $this->notifyApprovers('created', $firstOccurrenceId) : [];
+        if ($timings !== null) {
+            $timings['notifications'] = (hrtime(true) - $phaseStart) / 1e6;
+        }
 
         return [
             'group_id' => $groupId,
