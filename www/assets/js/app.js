@@ -34,10 +34,12 @@ const dashboardMainShareMax = 85;
 const dashboardMainShareDefault = 75;
 const savedResourceType = sessionStorage.getItem(calendarResourceTypeStorageKey);
 const linkedResourceType = new URLSearchParams(window.location.search).get('calendar');
-if (['pitch', 'bus', 'cabin'].includes(linkedResourceType)) {
+const availableResourceTypes = ['pitch', 'bus'];
+if (document.querySelector('[data-calendar-resource="cabin"]')) availableResourceTypes.push('cabin');
+if (availableResourceTypes.includes(linkedResourceType)) {
   state.resourceType = linkedResourceType;
   sessionStorage.setItem(calendarResourceTypeStorageKey, linkedResourceType);
-} else if (['pitch', 'bus', 'cabin'].includes(savedResourceType)) {
+} else if (!linkedResourceType && availableResourceTypes.includes(savedResourceType)) {
   state.resourceType = savedResourceType;
 }
 
@@ -473,7 +475,13 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   const cabin = state.resourceType === 'cabin'
     ? ''
     : (event.cabins || (event.resource_type === 'cabin' ? event.resource_name : ''));
-  wrapper.innerHTML = `<span class="booking-category"></span><strong class="booking-title"></strong><span class="booking-time"></span><span class="booking-cabin"></span><span class="booking-notes"></span>`;
+  const cabinDetails = state.resourceType !== 'cabin' && Array.isArray(event.cabins_detail)
+    ? event.cabins_detail
+    : [];
+  const cabinTexts = cabinDetails.some(cabin => String(cabin.label || '').trim())
+    ? cabinDetails.map(cabin => [cabin.name, String(cabin.label || '').trim()].filter(Boolean).join(': ')).join('\n')
+    : '';
+  wrapper.innerHTML = `<span class="booking-category"></span><strong class="booking-title"></strong><span class="booking-time"></span><span class="booking-cabin-text"></span><span class="booking-cabin"></span><span class="booking-notes"></span>`;
   const recurrenceMarker = document.createElement('span');
   recurrenceMarker.className = 'booking-recurring-marker';
   recurrenceMarker.textContent = '↻';
@@ -498,6 +506,9 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   const cabinLabel = wrapper.querySelector('.booking-cabin');
   cabinLabel.textContent = cabin;
   cabinLabel.hidden = !cabin;
+  const cabinText = wrapper.querySelector('.booking-cabin-text');
+  cabinText.textContent = cabinTexts;
+  cabinText.hidden = !cabinTexts;
   const notesLabel = wrapper.querySelector('.booking-notes');
   notesLabel.textContent = event.private_notes || '';
   notesLabel.hidden = !notesLabel.textContent.trim();
@@ -506,7 +517,7 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
     isRecurring(event) ? 'Regeltermin' : '',
     wrapper.querySelector('strong').textContent,
     wrapper.querySelector('.booking-time').textContent,
-    cabinLabel.textContent,
+    cabinTexts ? cabinTexts.replaceAll('\n', ' · ') : cabinLabel.textContent,
     notesLabel.hidden ? '' : `Interne Notiz: ${notesLabel.textContent}`,
   ].filter(Boolean).join(' · ');
   wrapper.setAttribute('aria-label', wrapper.title);
@@ -525,6 +536,14 @@ function calendarResources() {
       : calendarPitches(state.resources, state.events, days);
   }
   return state.resources.filter((resource) => resource.type === state.resourceType);
+}
+
+function fitCabinText(card) {
+  const text = card.querySelector('.booking-cabin-text');
+  if (!text?.textContent) return;
+  text.hidden = false;
+  const bounds = text.getBoundingClientRect();
+  text.hidden = bounds.height > 0 && bounds.bottom > card.getBoundingClientRect().bottom - 1;
 }
 
 function renderResourceDay(hourHeight = DAY_HOUR_HEIGHT) {
@@ -617,6 +636,7 @@ function renderResourceDay(hourHeight = DAY_HOUR_HEIGHT) {
       ...[...grid.querySelectorAll('.resource-column-heading')].map(heading => heading.offsetHeight),
     );
     grid.style.setProperty('--resource-heading-height', `${headingHeight}px`);
+    grid.querySelectorAll('.resource-event').forEach(fitCabinText);
   };
   updateHeadingHeight();
   const headingHeight = Number.parseFloat(grid.style.getPropertyValue('--resource-heading-height'));
@@ -774,7 +794,10 @@ function showEvent(event) {
   const endDate = dateFormatter.format(end);
   set('[data-event-date]', startDate === endDate ? startDate : `${startDate} – ${endDate}`);
   set('[data-event-time]', `${timeFormatter.format(start)}–${timeFormatter.format(end)} Uhr`);
-  set('[data-event-cabins]', event.cabins || 'Keine Kabine');
+  const cabins = event.cabins_detail;
+  set('[data-event-cabins]', Array.isArray(cabins)
+    ? cabins.map(cabin => [cabin.name, cabin.label].filter(value => String(value || '').trim()).join(': ')).join('\n') || 'Keine Kabine'
+    : event.cabins || 'Keine Kabine');
   set(
     '[data-event-type]',
     event.event_type_name || bookingTypeInfo(event.event_type)?.name || (isBus ? 'Fahrzeug' : event.event_type),

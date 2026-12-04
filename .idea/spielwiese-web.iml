@@ -9,6 +9,14 @@
       <excludeFolder url="file://$MODULE_DIR$/vendor/phpmailer/phpmailer" />
       <excludeFolder url="file://$MODULE_DIR$/www/vendor/composer" />
       <excludeFolder url="file://$MODULE_DIR$/www/vendor/phpmailer/phpmailer" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/mpdf/mpdf" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/mpdf/psr-http-message-shim" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/mpdf/psr-log-aware-trait" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/myclabs/deep-copy" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/paragonie/random_compat" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/psr/http-message" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/psr/log" />
+      <excludeFolder url="file://$MODULE_DIR$/www/vendor/setasign/fpdi" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />

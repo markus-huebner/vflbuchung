@@ -235,7 +235,9 @@ final class Application
             $end->format(DATE_ATOM),
             'cabin',
             false,
-            false
+            false,
+            null,
+            true
         );
         $pdf = CabinCalendarPdf::render($events, $format, $start, $end);
         $localStart = $start->setTimezone(new \DateTimeZone('Europe/Berlin'));
@@ -271,6 +273,11 @@ final class Application
 
         if ($api === 'events' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             $user = $this->auth->currentUser();
+            if ((string) ($_GET['type'] ?? '') === 'cabin' && $user === null) {
+                http_response_code(401);
+                echo json_encode(['error' => 'Bitte melde dich an, um die Kabinenbelegung zu sehen.'], JSON_THROW_ON_ERROR);
+                return;
+            }
             $includePrivate = $user !== null && in_array($user['role'], ['admin', 'manager'], true);
             echo json_encode(
                 $this->bookings->events(
@@ -279,7 +286,8 @@ final class Application
                     (string) ($_GET['type'] ?? ''),
                     $includePrivate,
                     $user !== null,
-                    $user
+                    $user,
+                    $user !== null
                 ),
                 JSON_THROW_ON_ERROR
             );

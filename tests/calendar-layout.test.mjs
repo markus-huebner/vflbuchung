@@ -357,7 +357,7 @@ test('calendar resource selection persists in the current window session', () =>
   assert.match(calendarJs, /sessionStorage\.getItem\(calendarResourceTypeStorageKey\)/);
   assert.match(calendarJs, /new URLSearchParams\(window\.location\.search\)\.get\('calendar'\)/);
   assert.doesNotMatch(views, /data-calendar-link/);
-  assert.match(calendarJs, /\['pitch', 'bus', 'cabin'\]\.includes\(savedResourceType\)/);
+  assert.match(calendarJs, /availableResourceTypes\.includes\(savedResourceType\)/);
   assert.match(calendarJs, /sessionStorage\.setItem\(calendarResourceTypeStorageKey, state\.resourceType\)/);
   assert.match(views, /id="calendar-actions-menu"[\s\S]*?id="calendar-resource-controls"[\s\S]*?data-calendar-resource="pitch"[\s\S]*?data-calendar-resource="cabin"[\s\S]*?data-calendar-resource="bus"/);
   assert.match(views, /data-calendar-menu-option/);
@@ -374,6 +374,25 @@ test('calendar resource selection persists in the current window session', () =>
   assert.match(calendarJs, /data-dashboard-jump/);
   assert.match(calendarJs, /data-event-approve/);
   assert.match(calendarJs, /data-event-reject/);
+});
+
+test('anonymous calendar selection ignores cabin links and saved cabin views', () => {
+  const init = calendarJs.slice(calendarJs.indexOf('const state = {'), calendarJs.indexOf('const app = window.VereinApp'));
+  for (const [linked, saved, cabinAvailable, expected] of [
+    ['cabin', 'cabin', false, 'pitch'],
+    ['', 'cabin', false, 'pitch'],
+    ['bus', 'cabin', false, 'bus'],
+    ['cabin', '', true, 'cabin'],
+    ['', 'cabin', true, 'cabin'],
+  ]) {
+    const context = {
+      Date, URLSearchParams,
+      window: { location: { search: linked ? `?calendar=${linked}` : '' } },
+      document: { querySelector: () => cabinAvailable ? {} : null },
+      sessionStorage: { getItem: () => saved, setItem() {} },
+    };
+    assert.equal(runInNewContext(`${init}\nstate.resourceType`, context), expected);
+  }
 });
 
 test('club interface uses the football site palette without overriding event colors', () => {

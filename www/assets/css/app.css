@@ -69,7 +69,8 @@ body {
 
 .booking-title,
 .request-details,
-.event-notes {
+.event-notes,
+.event-cabins {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -622,14 +623,25 @@ body {
   line-height: 1;
 }
 
-.booking-card .booking-recurring-marker[hidden] {
+.booking-card .booking-recurring-marker[hidden],
+.booking-card .booking-cabin[hidden],
+.booking-card .booking-cabin-text[hidden] {
+  display: none;
+}
+
+.booking-card .booking-cabin-text:not([hidden]) + .booking-cabin {
   display: none;
 }
 
 @container booking-card (width < 110px) {
   .booking-card .booking-category,
-  .booking-card .booking-recurring-marker {
+  .booking-card .booking-recurring-marker,
+  .booking-card .booking-cabin-text {
     display: none;
+  }
+
+  .booking-card .booking-cabin-text:not([hidden]) + .booking-cabin:not([hidden]) {
+    display: block;
   }
 }
 
@@ -651,6 +663,7 @@ body {
 
 .booking-time,
 .booking-cabin,
+.booking-cabin-text,
 .booking-notes {
   font-size: .7rem;
   opacity: .92;
@@ -661,13 +674,18 @@ body {
   overflow-wrap: anywhere;
 }
 
+.booking-cabin-text {
+  white-space: pre-line;
+}
+
 .booking-category {
   font-size: .65rem;
   font-weight: 700;
 }
 
 .booking-category,
-.booking-cabin {
+.booking-cabin,
+.booking-cabin-text {
   overflow-wrap: anywhere;
 }
 

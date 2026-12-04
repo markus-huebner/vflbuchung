@@ -989,10 +989,27 @@ $details = $service->editableOccurrence($cabinSeries[0], $admin);
 check(count($details['cabins_detail']) === 2, 'The editor must return both cabin rows.');
 $customDetails = array_values(array_filter($details['cabins_detail'], static fn(array $c): bool => $c['is_custom']));
 check(count($customDetails) === 1 && $customDetails[0]['label'] === 'Gastverein', 'Preserve custom names and labels.');
-$events = $service->events('2041-01-03T00:00:00+01:00', '2041-01-04T00:00:00+01:00', 'cabin', false);
+$events = $service->events('2041-01-03T00:00:00+01:00', '2041-01-04T00:00:00+01:00', 'cabin', false, true, $actors['trainer'], true);
 $theseEvents = array_values(array_filter($events, static fn(array $event): bool => $event['occurrence_id'] === $cabinSeries[0]));
 check(count($theseEvents) === 2 && in_array('Gastverein', array_column($theseEvents, 'cabin_label'), true)
-    && in_array('Heim', array_column($theseEvents, 'cabin_label'), true), 'Expose each cabin label in the public calendar.');
+    && in_array('Heim', array_column($theseEvents, 'cabin_label'), true), 'Expose each cabin label to logged-in users.');
+foreach (['pitch', 'cabin'] as $calendarType) {
+    $calendarEvents = $service->events('2041-01-03T00:00:00+01:00', '2041-01-04T00:00:00+01:00', $calendarType, false, true, $actors['trainer'], true);
+    $calendarEvents = array_values(array_filter($calendarEvents, static fn(array $event): bool => $event['occurrence_id'] === $cabinSeries[0]));
+    check($calendarEvents !== [], 'The booking must be visible in each relevant calendar.');
+    foreach ($calendarEvents as $event) {
+        check(count($event['cabins_detail']) === 2
+            && in_array('Gastverein', array_column($event['cabins_detail'], 'label'), true)
+            && in_array('Heim', array_column($event['cabins_detail'], 'label'), true),
+            'Logged-in users must see each cabin and its individual label.');
+    }
+}
+$publicCabinEvents = $service->events('2041-01-03', '2041-01-04', 'pitch', false);
+$publicCabinEvents = array_values(array_filter($publicCabinEvents, static fn(array $event): bool => $event['occurrence_id'] === $cabinSeries[0]));
+check($publicCabinEvents !== [] && !str_contains(json_encode($publicCabinEvents, JSON_THROW_ON_ERROR), 'Gastverein')
+    && !str_contains(json_encode($publicCabinEvents, JSON_THROW_ON_ERROR), 'Heim')
+    && str_contains($publicCabinEvents[0]['cabins'], 'Gästekabine')
+    && !isset($publicCabinEvents[0]['cabins_detail']), 'Public events must preserve cabin names but omit all labels.');
 $visibleResources = (new App\ResourceService($pdo))->all();
 check(!in_array('Gästekabine', array_column($visibleResources, 'name'), true), 'Custom names must not enter the permanent resource list.');
 (new App\ResourceService($pdo))->reorder('cabin', $resources['cabin']);
@@ -1138,6 +1155,8 @@ $proposedSeries = createBooking('2044-01-10', [
     'frequency' => 'daily', 'limit_type' => 'count', 'count' => 3,
 ], $actors['trainer']);
 $service->approve($service->pendingSeriesAssignmentIds($proposedSeries[0], $manager), $manager, [$resources['cabin'][0]]);
+$labelProposalCabin = $pdo->prepare('UPDATE booking_cabin_assignments SET label = ? WHERE occurrence_id IN (?, ?, ?)');
+$labelProposalCabin->execute(['Vertraulicher Kabinentext', ...$proposedSeries]);
 $proposal = $confirmedChangeData($proposedSeries[1], 'future', [
     'starts_at' => '2044-01-11T12:00', 'ends_at' => '2044-01-11T13:30',
     'resource_ids' => [$resources['pitch'][2]], 'combined_title' => 'Sofort geändert',
@@ -1168,6 +1187,16 @@ $proposalEvents = array_values(array_filter(
 check(count($groupEvents) === 6 && count($proposalEvents) === 2,
     'The calendar must show the current series and both proposed occurrences together; got '
         . count($groupEvents) . ' total and ' . count($proposalEvents) . ' proposed.');
+check(!str_contains(json_encode($groupEvents, JSON_THROW_ON_ERROR), 'Vertraulicher Kabinentext'),
+    'Public current bookings and change proposals must not expose cabin labels.');
+$loggedInGroupEvents = array_values(array_filter(
+    $service->events('2044-01-11', '2044-01-14', 'pitch', false, true, $actors['trainer'], true),
+    static fn(array $event): bool => (int) $event['group_id'] === $proposedGroupId
+));
+$loggedInProposals = array_values(array_filter($loggedInGroupEvents, static fn(array $event): bool => $event['is_change_proposal'] ?? false));
+check(count($loggedInProposals) === 2
+    && str_contains(json_encode($loggedInProposals, JSON_THROW_ON_ERROR), 'Vertraulicher Kabinentext'),
+    'Logged-in users must see cabin labels in change proposals.');
 check(
     array_reduce($proposalEvents, static fn(bool $valid, array $event): bool => $valid
         && $event['resource_id'] === $resources['pitch'][2]

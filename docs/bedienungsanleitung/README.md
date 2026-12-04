@@ -71,11 +71,13 @@ Die öffentliche Ansicht ist schreibgeschützt: Es gibt dort keine Anfrageübers
 - Im Tagesplan bleibt „Platz 5“ einzeilig lesbar. Zusätze wie „Süd“, „West“ oder „Nord“ stehen in einer zweiten Überschriftszeile. Die Platz- und Kabinenbelegung verwenden in Tages- und Wochenansicht kompaktere Spalten; bei ausreichend Platz füllen sie weiterhin die gesamte verfügbare Breite aus. Auf schmalen Bildschirmen lassen sich die Spalten horizontal scrollen. Eine neue Wischgeste am rechten Scrollrand nach links wechselt zum nächsten Zeitraum; am linken Scrollrand nach rechts zum vorherigen Zeitraum. Eine Geste, die erst beim Scrollen den Rand erreicht, wechselt noch nicht den Zeitraum.
 - Erreicht der Kalender beim vertikalen Scrollen sein Ende, setzt sich dieselbe Wisch- oder Mausradbewegung unmittelbar auf der Seite fort, beispielsweise zu den Buchungsanfragen unter dem Kalender. Das gilt auch nach mehreren Wischbewegungen durch den Kalender; eine zusätzliche Seitenanimation verzögert den Übergang nicht. Du musst dafür weder neu ansetzen noch den Zeiger aus dem Kalender bewegen. Beim Zurückscrollen wird zuerst der Kalender wieder vollständig sichtbar, danach scrollt sein Inhalt nach oben. Schnelle Wischgesten laufen nach dem Loslassen weiter.
 - Der Schalter **Ganzen Tag anzeigen** zeigt bei Bedarf Zeiten außerhalb des Standardbereichs von 09:00 bis 21:00 Uhr. Die Stundenzeilen sind für eine kompaktere Darstellung um 20 % verkleinert.
-- Ein Klick auf einen Kalendereintrag öffnet die Details. Dort siehst du unter anderem Kategorie, Ressourcen, Beginn, Ende, Wiederholung und – falls vorhanden – zugeordnete Kabinen.
+- Ein Klick auf einen Kalendereintrag öffnet die Details. Dort siehst du unter anderem Kategorie, Ressourcen, Beginn, Ende, Wiederholung und – falls vorhanden – zugeordnete Kabinen mit ihrem jeweiligen Belegungstext, je eine Kabine pro Zeile.
 
 Offene Anfragen sind im Kalender zusätzlich als **Anfrage** gekennzeichnet und heller dargestellt. Überlappende Buchungen können nebeneinander erscheinen.
 
-Bei schmalen oder flachen Kalendereinträgen werden Kategorie und Serienkennzeichnung ausgeblendet, damit mehr Platz für die übrigen Buchungsangaben bleibt. Bei mehr Platz erscheinen sie wieder. Im Tooltip und in den Buchungsdetails bleiben Kategorie und Serieninformation verfügbar.
+Bei ausreichend Platz zeigen Platzbuchungen im Kalender jede Kabine mit ihrem Text in einer eigenen Zeile. Bei schmalen oder flachen Einträgen werden stattdessen nur die Kabinennamen angezeigt; die Texte bleiben im Tooltip und in den Buchungsdetails verfügbar. In der Kabinenansicht steht der jeweilige Text beim Buchungstitel.
+
+Kabinentexte und die Kabinenansicht sind nur nach der Anmeldung verfügbar. Ohne Anmeldung sind bei Platzbuchungen weiterhin die zugeordneten Kabinennamen sichtbar.
 
 ### Anfrageübersicht anpassen
 

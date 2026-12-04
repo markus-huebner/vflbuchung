@@ -569,6 +569,52 @@ test('calendar cards show occupied cabins without a prefix', () => {
   assert.equal(card.text('.booking-cabin'), 'Kabine 1, Kabine 2');
 });
 
+test('calendar cards show cabin texts when space allows and retain them in accessible descriptions', () => {
+  const card = setupBookingCard();
+  for (const compact of [false, true]) {
+    const element = card.create({
+      ...pitch,
+      cabins_detail: [
+        { name: 'Kabine 1', label: 'Heim' },
+        { name: 'Kabine 2', label: '<Gast & Gäste>' },
+        { name: 'Kabine 3', label: '' },
+      ],
+    }, compact);
+    assert.equal(card.text('.booking-cabin-text'), 'Kabine 1: Heim\nKabine 2: <Gast & Gäste>\nKabine 3');
+    assert.equal(card.hidden('.booking-cabin-text'), false);
+    assert.match(element.attributes['aria-label'], /Kabine 1: Heim · Kabine 2: <Gast & Gäste> · Kabine 3/);
+    assert.equal((element.attributes['aria-label'].match(/Kabine 1/g) || []).length, 1);
+  }
+  card.fill({ ...pitch, cabins_detail: [] });
+  assert.equal(card.hidden('.booking-cabin-text'), true);
+  card.setResourceType('cabin');
+  card.fill({ ...pitch, cabin_label: 'Heim', cabins_detail: [{ name: 'Kabine 1', label: 'Heim' }] });
+  assert.equal(card.hidden('.booking-cabin-text'), true);
+  assert.match(card.text('strong'), /Heim/);
+  assert.match(styles, /@container booking-card \(width < 110px\)\s*\{[^}]*\.booking-card \.booking-cabin-text/s);
+  assert.match(styles, /\.booking-cabin-text:not\(\[hidden\]\) \+ \.booking-cabin\s*\{\s*display:\s*none/s);
+  assert.match(styles, /\.booking-cabin-text:not\(\[hidden\]\) \+ \.booking-cabin:not\(\[hidden\]\)\s*\{\s*display:\s*block/s);
+  assert.match(styles, /\.booking-cabin-text\s*\{\s*white-space:\s*pre-line/s);
+  assert.match(source, /text\.hidden = bounds\.height > 0 && bounds\.bottom > card\.getBoundingClientRect\(\)\.bottom - 1/);
+});
+
+test('cabin text is hidden when it overflows and restored when the calendar card grows', () => {
+  const fitSource = source.slice(source.indexOf('function fitCabinText('), source.indexOf('function renderResourceDay('));
+  const context = vm.createContext({});
+  vm.runInContext(fitSource, context);
+  const label = { textContent: 'Kabine 1: Heim', hidden: false, getBoundingClientRect: () => ({ height: 20, bottom: 105 }) };
+  let cardBottom = 100;
+  const card = { querySelector: () => label, getBoundingClientRect: () => ({ bottom: cardBottom }) };
+  context.fitCabinText(card);
+  assert.equal(label.hidden, true);
+  cardBottom = 120;
+  context.fitCabinText(card);
+  assert.equal(label.hidden, false);
+  label.getBoundingClientRect = () => ({ height: 0, bottom: 0 });
+  context.fitCabinText(card);
+  assert.equal(label.hidden, false);
+});
+
 test('calendar cards display internal notes as text in both regular and compact cards', () => {
   const card = setupBookingCard();
   for (const compact of [false, true]) {
@@ -843,6 +889,25 @@ test('clicking a pitch shows all booking details as text in Berlin time', () => 
   assert.ok(ui.busFields.every(field => field.hidden));
   assert.ok(ui.pitchFields.every(field => !field.hidden));
   assert.equal(ui.dialog.querySelector('[data-cancel-form] input[name="assignment_id"]').value, 12);
+});
+
+test('read-only booking and proposal details show each cabin with its own text', () => {
+  const ui = setup();
+  const cabins = [
+    { name: 'Kabine 1', label: 'Heim' },
+    { name: 'Kabine, Süd', label: '<Gast & Gäste>' },
+    { name: 'Kabine 3', label: '' },
+  ];
+  for (const resourceType of ['pitch', 'cabin']) {
+    ui.setResourceType(resourceType);
+    for (const isChangeProposal of [false, true]) {
+      ui.show({ ...pitch, cabins_detail: cabins, is_change_proposal: isChangeProposal });
+      assert.equal(ui.text('cabins'), 'Kabine 1: Heim\nKabine, Süd: <Gast & Gäste>\nKabine 3');
+    }
+  }
+  ui.show({ ...pitch, cabins_detail: [] });
+  assert.equal(ui.text('cabins'), 'Keine Kabine');
+  assert.match(styles, /\.event-notes,\s*\.event-cabins\s*\{[^}]*white-space:\s*pre-wrap/);
 });
 
 test('own confirmed booking exposes text editing with the current values and series scope', () => {

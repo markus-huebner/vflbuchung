@@ -140,7 +140,8 @@ final class BookingService
         string $resourceType,
         bool $includePrivate,
         bool $includeNotes = false,
-        ?array $actor = null
+        ?array $actor = null,
+        bool $includeCabinTexts = false
     ): array
     {
         if (!in_array($resourceType, ['pitch', 'bus', 'cabin'], true)) {
@@ -268,10 +269,41 @@ final class BookingService
 
             return $row;
         }, $statement->fetchAll());
-        return array_merge(
-            $events,
-            $this->changeProposalEvents($start, $end, $resourceType, $typesByCode)
-        );
+        $occurrenceIds = array_values(array_unique(array_column($events, 'occurrence_id')));
+        $cabinsByOccurrence = [];
+        if ($includeCabinTexts && $occurrenceIds !== []) {
+            $placeholders = implode(',', array_fill(0, count($occurrenceIds), '?'));
+            $cabins = $this->pdo->prepare(
+                'SELECT bca.occurrence_id, c.name, bca.label
+                 FROM booking_cabin_assignments bca
+                 JOIN resources c ON c.id = bca.cabin_id
+                 WHERE bca.occurrence_id IN (' . $placeholders . ')
+                 ORDER BY c.name, c.id'
+            );
+            $cabins->execute($occurrenceIds);
+            foreach ($cabins->fetchAll() as $cabin) {
+                $cabinsByOccurrence[(int) $cabin['occurrence_id']][] = [
+                    'name' => $cabin['name'], 'label' => $cabin['label'],
+                ];
+            }
+        }
+        foreach ($events as &$event) {
+            if ($includeCabinTexts) {
+                $event['cabins_detail'] = $cabinsByOccurrence[$event['occurrence_id']] ?? [];
+            } else {
+                $event['cabin_label'] = null;
+            }
+        }
+        unset($event);
+        $proposals = $this->changeProposalEvents($start, $end, $resourceType, $typesByCode);
+        if (!$includeCabinTexts) {
+            foreach ($proposals as &$proposal) {
+                unset($proposal['cabins_detail']);
+                $proposal['cabin_label'] = null;
+            }
+            unset($proposal);
+        }
+        return array_merge($events, $proposals);
     }
 
     private function changeProposalEvents(
@@ -390,6 +422,16 @@ final class BookingService
                     static fn(int $id): ?string => isset($resources[$id]) ? $resources[$id]['name'] : null,
                     array_keys($cabinsById)
                 )));
+                $assignedCabins = [];
+                foreach ($cabinsById as $id => $assignedCabin) {
+                    if (isset($resources[$id])) {
+                        $assignedCabins[] = [
+                            'name' => $resources[$id]['name'],
+                            'label' => $assignedCabin['label'] ?? null,
+                        ];
+                    }
+                }
+                usort($assignedCabins, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
                 foreach ($matchingResources as $resource) {
                     $isCabin = $resourceType === 'cabin';
                     $cabin = $isCabin ? ($cabinsById[(int) $resource['id']] ?? null) : null;
@@ -416,6 +458,7 @@ final class BookingService
                         'is_attached_cabin' => $isCabin,
                         'cabin_id' => $isCabin ? (int) $resource['id'] : null,
                         'cabins' => $isCabin ? $resource['name'] : implode(', ', $assignedCabinNames),
+                        'cabins_detail' => $assignedCabins,
                         'cabin_label' => $cabin['label'] ?? null,
                         'recurrence_rule' => $recurrenceRule,
                         'is_change_proposal' => true,

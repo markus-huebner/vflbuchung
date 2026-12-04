@@ -221,7 +221,7 @@ final class Views
         <fieldset class="calendar-option-group" id="calendar-resource-controls">
           <legend class="calendar-option-heading">Kalender</legend>
           <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="pitch" data-calendar-resource="pitch" checked><span>Platzbelegung</span></label>
-          <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="cabin" data-calendar-resource="cabin"><span>Kabinenbelegung</span></label>
+          ' . ($user !== null ? '<label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="cabin" data-calendar-resource="cabin"><span>Kabinenbelegung</span></label>' : '') . '
           <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="bus" data-calendar-resource="bus"><span>Fahrzeugkalender</span></label>
         </fieldset>
       </section>
@@ -263,14 +263,14 @@ final class Views
     <div id="bus-day" class="resource-day-scroll"></div>
     <div id="bus-week" class="resource-week-scroll" hidden></div>
   </div>
-  <div data-calendar-view="cabin" hidden>
+  ' . ($user !== null ? '<div data-calendar-view="cabin" hidden>
     <div id="cabin-day" class="resource-day-scroll"></div>
     <div id="cabin-week" class="resource-week-scroll" hidden></div>
-  </div>
+  </div>' : '') . '
   <div class="calendar-legend">
     <div class="calendar-legend-items" data-calendar-legend="pitch">' . $bookingLegend . '</div>
     <div class="calendar-legend-items" data-calendar-legend="bus" hidden>' . $vehicleLegend . '</div>
-    <div class="calendar-legend-items" data-calendar-legend="cabin" hidden>' . $bookingLegend . '</div>
+    ' . ($user !== null ? '<div class="calendar-legend-items" data-calendar-legend="cabin" hidden>' . $bookingLegend . '</div>' : '') . '
     <span class="legend-recurring"><span aria-hidden="true">↻</span> Regeltermin</span>
   </div>
 </section>
@@ -465,7 +465,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
               <dt class="col-sm-4">Datum</dt><dd class="col-sm-8" data-event-date></dd>
               <dt class="col-sm-4">Uhrzeit</dt><dd class="col-sm-8" data-event-time></dd>
               <dt class="col-sm-4" data-event-resource-label>Plätze</dt><dd class="col-sm-8" data-event-resources></dd>
-              <dt class="col-sm-4" data-event-pitch-field>Kabinen</dt><dd class="col-sm-8" data-event-pitch-field data-event-cabins></dd>
+              <dt class="col-sm-4" data-event-pitch-field>Kabinen</dt><dd class="col-sm-8 event-cabins" data-event-pitch-field data-event-cabins></dd>
               <dt class="col-sm-4">Status</dt><dd class="col-sm-8" data-event-status></dd>
       <dt class="col-sm-4" data-event-pitch-field>Wiederholung</dt><dd class="col-sm-8" data-event-pitch-field data-event-recurrence></dd>
       ' . $privateDetails . '

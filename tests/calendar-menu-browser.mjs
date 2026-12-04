@@ -29,6 +29,7 @@ try {
   const pending = new Map();
   const exceptions = [];
   const fixtures = new Map();
+  let activeRole = null;
   const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++nextId;
     const timeout = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 20000);
@@ -50,13 +51,25 @@ try {
     } else if (message.method === 'Runtime.exceptionThrown') {
       exceptions.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     } else if (message.method === 'Fetch.requestPaused') {
-      const role = new URL(message.params.request.url).searchParams.get('menu-test');
-      void send('Fetch.fulfillRequest', {
-        requestId: message.params.requestId,
-        responseCode: 200,
-        responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
-        body: Buffer.from(fixtures.get(role)).toString('base64'),
-      }, message.sessionId).catch(error => exceptions.push(error.message));
+      const url = new URL(message.params.request.url);
+      if (message.params.resourceType === 'Document') {
+        activeRole = url.searchParams.get('menu-test');
+        void send('Fetch.fulfillRequest', {
+          requestId: message.params.requestId,
+          responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+          body: Buffer.from(fixtures.get(activeRole)).toString('base64'),
+        }, message.sessionId).catch(error => exceptions.push(error.message));
+      } else if (activeRole && activeRole !== 'public' && url.searchParams.get('type') === 'cabin') {
+        void send('Fetch.fulfillRequest', {
+          requestId: message.params.requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+          body: Buffer.from('[]').toString('base64'),
+        }, message.sessionId).catch(error => exceptions.push(error.message));
+      } else {
+        void send('Fetch.continueRequest', { requestId: message.params.requestId }, message.sessionId)
+          .catch(error => exceptions.push(error.message));
+      }
     }
   });
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
@@ -65,7 +78,10 @@ try {
   await command('Page.enable');
   await command('Runtime.enable');
   await command('Fetch.enable', {
-    patterns: [{ urlPattern: 'http://localhost:8100/?menu-test=*', resourceType: 'Document' }],
+    patterns: [
+      { urlPattern: 'http://localhost:8100/?menu-test=*', resourceType: 'Document' },
+      { urlPattern: 'http://localhost:8100/?api=events*' },
+    ],
   });
   const evaluate = async expression => {
     const result = await command('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -239,7 +255,7 @@ try {
     assert.ok(metrics.logoRight <= metrics.titleLeft && metrics.brandRight <= metrics.navigationLeft, `${label}: header elements must not overlap`);
     assert.ok(metrics.navigationRight <= metrics.viewport && metrics.document <= metrics.viewport, `${label}: header must fit the viewport`);
   };
-  for (const type of ['pitch', 'bus', 'cabin']) {
+  for (const type of ['pitch', 'bus']) {
     await resize(320);
     await command('Page.navigate', { url: `http://localhost:8100/?calendar=${type}` });
     await waitFor(`new URL(location.href).searchParams.get('calendar') === '${type}' && document.querySelector('[data-calendar-view="${type}"]')?.hidden === false && document.querySelector('#${type}-day .resource-time-axis') && document.querySelector('[data-calendar-resource="${type}"]:checked')`);
@@ -253,7 +269,8 @@ try {
   await evaluate(`document.querySelector('.navbar-brand img').click()`);
   await waitFor(`new URL(location.href).searchParams.get('calendar') === 'pitch' && document.querySelector('[data-calendar-view="pitch"]')?.hidden === false && document.querySelector('[data-calendar-resource="pitch"]:checked')`);
   await command('Page.navigate', { url: 'http://localhost:8100/?calendar=cabin' });
-  await waitFor(`new URL(location.href).searchParams.get('calendar') === 'cabin' && document.querySelector('[data-calendar-view="cabin"]')?.hidden === false`);
+  await waitFor(`new URL(location.href).searchParams.get('calendar') === 'pitch' && document.querySelector('[data-calendar-view="pitch"]')?.hidden === false`);
+  assert.equal(await evaluate(`document.querySelector('[data-calendar-resource="cabin"]')`), null);
   await open();
   await evaluate(`document.querySelector('[data-calendar-resource="pitch"]').click()`);
   await waitFor(`!document.querySelector('[data-calendar-view="pitch"]').hidden && !document.querySelector('#calendar-actions-menu').open`);
@@ -289,12 +306,12 @@ try {
     assert.ok(width.document <= 390 && width.viewport <= 390, `${role}: mobile layout must not exceed the 390px device width`);
     assert.equal(await evaluate(`document.querySelector('#calendar-actions-menu').open`), false);
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-calendar-actions-panel]')).display`), 'none');
-    assert.equal(await evaluate(`document.querySelectorAll('#calendar-actions-menu [data-calendar-resource]').length`), 3);
-    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#calendar-resource-controls [data-calendar-resource]'), option => option.dataset.calendarResource)`), ['pitch', 'cabin', 'bus']);
+    assert.equal(await evaluate(`document.querySelectorAll('#calendar-actions-menu [data-calendar-resource]').length`), role === 'public' ? 2 : 3);
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#calendar-resource-controls [data-calendar-resource]'), option => option.dataset.calendarResource)`), role === 'public' ? ['pitch', 'bus'] : ['pitch', 'cabin', 'bus']);
     assert.equal(await evaluate(`document.querySelectorAll('#calendar-actions-menu [data-calendar-resource]:checked').length`), 1);
     assert.equal(await evaluate(`document.querySelector('#calendar-resource-controls').closest('#calendar-actions-menu') !== null`), true);
     assert.equal(await evaluate(`document.querySelector('#calendar-resource-switcher')`), null);
-    assert.equal(await evaluate(`document.querySelectorAll('#calendar-resource-controls input[type="radio"]').length`), 3);
+    assert.equal(await evaluate(`document.querySelectorAll('#calendar-resource-controls input[type="radio"]').length`), role === 'public' ? 2 : 3);
     assert.equal(await evaluate(`document.querySelectorAll('#calendar-view-controls input[type="radio"]').length`), 2);
     assert.equal(await evaluate(`document.querySelectorAll('#calendar-view-controls input:checked').length`), 1);
     await checkAccountMenu(role);
@@ -345,32 +362,32 @@ try {
     assert.equal(await evaluate(`document.querySelectorAll('[data-view]:checked').length`), 1);
     assert.equal(await evaluate(`document.querySelector('#full-day-toggle-wrap').hidden`), false);
     assert.equal(await evaluate(`document.querySelector('#calendar-actions-menu').open`), false);
-    await open();
-    await evaluate(`document.querySelector('[data-calendar-resource="cabin"]').click()`);
-    await waitFor(`!document.querySelector('[data-calendar-view="cabin"]').hidden && !document.querySelector('#cabin-week').hidden && !document.querySelector('#calendar-actions-menu').open`);
-    assert.equal(await evaluate(`new URL(location.href).searchParams.get('calendar')`), 'cabin');
-    assert.equal(await evaluate(`document.querySelector('#cabin-week table thead th').textContent`), 'Kabine');
-    assert.equal(await evaluate(`sessionStorage.getItem('vflbuchung:calendar-resource-type')`), 'cabin');
-    await open();
-    await evaluate(`document.querySelector('[data-view="day"]').click()`);
-    await waitFor(`!document.querySelector('#cabin-day').hidden && !document.querySelector('#calendar-view-controls').disabled`);
-    await checkHourGrid('cabin');
-    await command('Page.reload');
-    await waitFor(`document.querySelector('[data-calendar-resource="cabin"]:checked') && !document.querySelector('[data-calendar-view="cabin"]').hidden && document.querySelector('#cabin-day .resource-time-axis')`);
-    assert.equal(await evaluate(`document.querySelector('[data-calendar-legend="cabin"]').hidden`), false);
     if (role !== 'public') {
+      await open();
+      await evaluate(`document.querySelector('[data-calendar-resource="cabin"]').click()`);
+      await waitFor(`!document.querySelector('[data-calendar-view="cabin"]').hidden && !document.querySelector('#cabin-week').hidden && !document.querySelector('#calendar-actions-menu').open`);
+      assert.equal(await evaluate(`new URL(location.href).searchParams.get('calendar')`), 'cabin');
+      assert.equal(await evaluate(`document.querySelector('#cabin-week table thead th').textContent`), 'Kabine');
+      assert.equal(await evaluate(`sessionStorage.getItem('vflbuchung:calendar-resource-type')`), 'cabin');
+      await open();
+      await evaluate(`document.querySelector('[data-view="day"]').click()`);
+      await waitFor(`!document.querySelector('#cabin-day').hidden && !document.querySelector('#calendar-view-controls').disabled`);
+      await checkHourGrid('cabin');
+      await command('Page.reload');
+      await waitFor(`document.querySelector('[data-calendar-resource="cabin"]:checked') && !document.querySelector('[data-calendar-view="cabin"]').hidden && document.querySelector('#cabin-day .resource-time-axis')`);
+      assert.equal(await evaluate(`document.querySelector('[data-calendar-legend="cabin"]').hidden`), false);
       await evaluate(`document.querySelector('[data-calendar-print]').click()`);
       assert.equal(await evaluate(`document.querySelector('#cabin-pdf-dialog').open`), true);
       assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-cabin-pdf-format]'), button => button.dataset.cabinPdfFormat)`), ['standard', 'tournament']);
       await evaluate(`document.querySelector('[data-cabin-pdf-close]').click()`);
       assert.equal(await evaluate(`document.querySelector('#cabin-pdf-dialog').open`), false);
+      await open();
+      await evaluate(`document.querySelector('[data-calendar-resource="bus"]').click()`);
+      await waitFor(`!document.querySelector('[data-calendar-view="bus"]').hidden && !document.querySelector('#calendar-actions-menu').open`);
+      await open();
+      await evaluate(`document.querySelector('[data-view="week"]').click()`);
+      await waitFor(`!document.querySelector('#bus-week').hidden && !document.querySelector('#calendar-view-controls').disabled`);
     }
-    await open();
-    await evaluate(`document.querySelector('[data-calendar-resource="bus"]').click()`);
-    await waitFor(`!document.querySelector('[data-calendar-view="bus"]').hidden && !document.querySelector('#calendar-actions-menu').open`);
-    await open();
-    await evaluate(`document.querySelector('[data-view="week"]').click()`);
-    await waitFor(`!document.querySelector('#bus-week').hidden && !document.querySelector('#calendar-view-controls').disabled`);
     if (role !== 'public') {
       for (const mode of ['pitch', 'bus']) {
         await evaluate(`document.querySelector('#booking-create-menu > summary').click()`);

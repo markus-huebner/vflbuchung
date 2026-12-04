@@ -497,15 +497,20 @@ foreach ([null, ['role' => 'trainer'], ['role' => 'manager'], ['role' => 'admin'
     check(
         $xpath->query('//*[@id="calendar-actions-menu"]/summary[@aria-label="Kalender und Ansicht einstellen"]')->length === 1
             && $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-calendar-actions-panel]')->length === 1
-            && $xpath->query('//*[@id="calendar-resource-controls"]//input[@data-calendar-resource]')->length === 3
+            && $xpath->query('//*[@id="calendar-resource-controls"]//input[@data-calendar-resource]')->length === ($user === null ? 2 : 3)
             && $xpath->query('//*[@id="calendar-resource-controls"]//input[@checked]')->length === 1
-            && $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-calendar-menu-option]')->length === 6
+            && $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-calendar-menu-option]')->length === ($user === null ? 5 : 6)
             && $xpath->query('//input[@name="calendar-view"][@type="radio"]')->length === 2
             && $xpath->query('//input[@name="calendar-view"][@checked]')->length === 1
             && $xpath->query('//*[@id="full-day-toggle"]')->length === 1
             && $xpath->query('//*[@id="calendar-view-controls"]//*[@data-view="day"]')->length === 1
             && $xpath->query('//*[@id="calendar-view-controls"]//*[@data-view="week"]')->length === 1,
         'Every role must have one accessible responsive calendar actions menu and one set of controls.'
+    );
+    check(
+        $xpath->query('//*[@data-calendar-resource="cabin" or @data-calendar-view="cabin" or @data-calendar-legend="cabin"]')->length
+            === ($user === null ? 0 : 3),
+        'The cabin calendar must be available only to logged-in users.'
     );
     check(
         $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-booking-option]')->length === 0
