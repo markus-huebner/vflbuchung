@@ -70,6 +70,12 @@ function checkTournamentHeader(GdImage $image): void
 
 $start = new DateTimeImmutable('2041-01-03T00:00:00+01:00');
 $end = new DateTimeImmutable('2041-01-04T00:00:00+01:00');
+$class = new ReflectionClass(CabinCalendarPdf::class);
+foreach (['FONT_PATH' => 'DejaVuSans.ttf', 'BOLD_FONT_PATH' => 'DejaVuSans-Bold.ttf'] as $constant => $file) {
+    $font = $class->getConstant($constant);
+    checkPdf(realpath($font) === realpath(getcwd() . '/www/assets/fonts/' . $file) && is_readable($font),
+        'The PDF font must be readable from the project directory: ' . $file);
+}
 $four = array_map(static fn(int $hour): array => eventFor($hour), [8, 9, 10, 11]);
 $emptyPdf = CabinCalendarPdf::render([], 'tournament', $start, $end);
 checkPdf(pageCount($emptyPdf) === 1, 'An empty export needs one explanatory page.');
@@ -114,7 +120,6 @@ $groups = $group->invoke(null, $four, $start, $end);
 $header = (new ReflectionMethod(CabinCalendarPdf::class, 'tournamentHeaderLayout'))->invoke(null, 'Kabine 1');
 $layoutMethod = new ReflectionMethod(CabinCalendarPdf::class, 'tournamentBookingLayout');
 $layout = $layoutMethod->invoke(null, $groups['2041-01-03']['cabins']['Kabine 1'], 2239 - $header['bottom']);
-$class = new ReflectionClass(CabinCalendarPdf::class);
 checkPdf($class->getConstant('TOURNAMENT_MIN_FONT_SIZE') / $class->getConstant('FONT_SCALE') >= 19,
     'The minimum tournament font must be at least 19 points on A4.');
 checkPdf($layout !== null && count($layout['rows']) === 4 && $layout['font_size'] >= 40, 'Four rows need a readable minimum font size.');
@@ -128,7 +133,7 @@ checkPdf($layout['time_font_size'] <= $layout['font_size'] * 0.62,
 checkPdf($layout['used_height'] <= 2239 - $header['bottom'], 'The rows must fit within the page margins.');
 $wrap = new ReflectionMethod(CabinCalendarPdf::class, 'wrapText');
 $textWidth = new ReflectionMethod(CabinCalendarPdf::class, 'textWidth');
-$boldFont = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
+$boldFont = $class->getConstant('BOLD_FONT_PATH');
 $extra = (2239 - $header['bottom'] - $layout['used_height']) / count($layout['rows']);
 $y = (float) $header['bottom'];
 foreach ($layout['rows'] as $row) {

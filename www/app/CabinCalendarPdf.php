@@ -23,8 +23,8 @@ final class CabinCalendarPdf
     private const BODY_LINE_HEIGHT = 36;
     private const BODY_ROW_PADDING = 26;
     private const FONT_SCALE = 2.0833333333;
-    private const FONT_PATH = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
-    private const BOLD_FONT_PATH = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
+    private const FONT_PATH = __DIR__ . '/../assets/fonts/DejaVuSans.ttf';
+    private const BOLD_FONT_PATH = __DIR__ . '/../assets/fonts/DejaVuSans-Bold.ttf';
     private const TOURNAMENT_MAX_BOOKINGS = 4;
     private const TOURNAMENT_DATE_TOP = 300;
     private const TOURNAMENT_MIN_FONT_SIZE = 40;
