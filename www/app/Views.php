@@ -93,6 +93,7 @@ final class Views
     {
         return '<dialog id="mail-feedback-dialog" aria-labelledby="mail-feedback-title" aria-describedby="mail-feedback-message">
   <div class="dialog-body mail-feedback-body" role="status" aria-live="polite">
+    <span class="mail-feedback-spinner" data-mail-feedback-spinner aria-hidden="true" hidden></span>
     <span class="mail-feedback-icon" data-mail-feedback-icon aria-hidden="true" hidden>✓</span>
     <h2 class="h5" id="mail-feedback-title" data-mail-feedback-title>Bitte warten</h2>
     <p id="mail-feedback-message" data-mail-feedback-message></p>

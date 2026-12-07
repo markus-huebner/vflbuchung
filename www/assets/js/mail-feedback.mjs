@@ -3,6 +3,7 @@ export function initMailFeedback(document, window) {
   if (!dialog) return null;
   const title = dialog.querySelector('[data-mail-feedback-title]');
   const message = dialog.querySelector('[data-mail-feedback-message]');
+  const spinner = dialog.querySelector('[data-mail-feedback-spinner]');
   const icon = dialog.querySelector('[data-mail-feedback-icon]');
   const ok = dialog.querySelector('[data-mail-feedback-ok]');
   let waiting = false;
@@ -15,6 +16,7 @@ export function initMailFeedback(document, window) {
     waiting = isWaiting;
     title.textContent = isWaiting ? 'Bitte warten' : 'Erfolgreich';
     message.textContent = text;
+    spinner.hidden = !isWaiting;
     icon.hidden = isWaiting;
     ok.hidden = isWaiting;
     dialog.setAttribute('aria-busy', String(isWaiting));
