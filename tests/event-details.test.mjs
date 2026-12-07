@@ -138,7 +138,7 @@ function setup() {
       if (selector === '[data-own-text-form]') return ownForm;
       if (!fields.has(selector)) {
         fields.set(selector, {
-          textContent: '', value: '', hidden: false,
+          textContent: '', value: '', hidden: false, dataset: {},
           elements: { occurrence_id: {}, cabin_id: {}, scope: {}, assignment_id: { value: '' } },
         });
       }
@@ -931,6 +931,16 @@ test('read-only booking and proposal details show each cabin with its own text',
   ui.show({ ...pitch, cabins_detail: [] });
   assert.equal(ui.text('cabins'), 'Keine Kabine');
   assert.match(styles, /\.event-notes,\s*\.event-cabins\s*\{[^}]*white-space:\s*pre-wrap/);
+});
+
+test('cancellation forms use the event notification flag', () => {
+  const ui = setup();
+  for (const sendsMail of [true, false]) {
+    ui.show({ ...pitch, cancel_sends_mail: sendsMail });
+    for (const selector of ['[data-cancel-form]', '[data-cancel-cabin-form]']) {
+      assert.equal(ui.dialog.querySelector(selector).dataset.mailNotification, String(sendsMail));
+    }
+  }
 });
 
 test('own confirmed booking exposes text editing with the current values and series scope', () => {

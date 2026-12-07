@@ -644,7 +644,15 @@ expect(str_contains($decoded, 'Kabinen') && str_contains($decoded, 'Kabinenhinwe
     && str_contains($decoded, 'Datum (erster betroffener Termin): 01.02.2038')
     && str_contains($decoded, 'Uhrzeit: 10:00 – 11:00 Uhr'),
     'Approval emails must include cabins, internal notes and recurrence details.');
-$messages = $capture(static fn(): array => $bookings->cancelCabin((int) $cabinRequest['occurrence_id'], $cabin, $actors['manager']));
+$events = $bookings->events('2038-02-01', '2038-02-02', 'cabin', true, true, $actors['manager'], true);
+$event = array_values(array_filter($events, static fn(array $item): bool => $item['occurrence_id'] === $cabinRequest['occurrence_id']))[0];
+expect($event['cancel_sends_mail'] === true && !array_key_exists('requester_email', $event),
+    'Managers must see the cancellation notification flag without exposing the email address.');
+$cabinCancelResult = null;
+$messages = $capture(static function () use ($bookings, $cabinRequest, $cabin, $actors, &$cabinCancelResult): array {
+    return $cabinCancelResult = $bookings->cancelCabin((int) $cabinRequest['occurrence_id'], $cabin, $actors['manager']);
+});
+expect($cabinCancelResult['mail_attempted'] === true, 'Requested cabin cancellation must attempt an email.');
 $decoded = quoted_printable_decode($messages[0]);
 expect(str_contains($decoded, 'aria-label="Kabinenbelegung"') && str_contains($decoded, 'Kabinenhinweis')
     && str_contains($decoded, 'Kabine wurde aus deiner Buchung entfernt'), 'Cabin cancellation must identify the cabin and its booking.');

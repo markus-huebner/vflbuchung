@@ -873,13 +873,15 @@ $targetEvent = array_values(array_filter(
 ))[0];
 $cancelResult = $service->cancel($targetEvent['assignment_id'], $manager, 'future');
 check($cancelResult['cancelled'] === 3, 'Future cancellation must remove the selected resource from this and later occurrences.');
+check($cancelResult['mail_attempted'] === false, 'Direct booking cancellation must not attempt an email.');
 $seriesEvents = $service->events('2033-05-01', '2033-05-05', 'pitch', false);
 check(
     count(array_filter($seriesEvents, fn(array $event): bool => $event['resource_id'] === $resources['pitch'][0])) === 1
         && count(array_filter($seriesEvents, fn(array $event): bool => $event['resource_id'] === $resources['pitch'][1])) === 4,
     'Future cancellation must preserve the earlier occurrence and other resource assignments.'
 );
-$service->cancelCabin($cancelSeries[1], $resources['cabin'][0], $manager, 'future');
+$cabinCancelResult = $service->cancelCabin($cancelSeries[1], $resources['cabin'][0], $manager, 'future');
+check($cabinCancelResult['mail_attempted'] === false, 'Direct cabin cancellation must not attempt an email.');
 $cabinAssignments = $pdo->prepare(
     'SELECT COUNT(*) FROM booking_cabin_assignments WHERE cabin_id = :cabin_id AND occurrence_id IN (:first, :second, :third, :fourth)'
 );

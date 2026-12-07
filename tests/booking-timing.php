@@ -81,6 +81,72 @@ try {
                 throw new RuntimeException('Missing or invalid timing: ' . $phase);
             }
         }
+        if ($role === 'admin') {
+            $calendarContext = stream_context_create(['http' => [
+                'header' => "Cookie: verein_session=$sessionId\r\n",
+            ]]);
+            $events = json_decode(file_get_contents(
+                'http://' . $address . '/?api=events&type=pitch&start=2049-01-03&end=2049-01-04',
+                false,
+                $calendarContext
+            ), true, 512, JSON_THROW_ON_ERROR);
+            $event = array_values(array_filter($events, static fn(array $item): bool => $item['occurrence_id'] === $result['occurrence_id']))[0];
+            if ($event['cancel_sends_mail'] !== false) {
+                throw new RuntimeException('Direct bookings must not indicate a cancellation email.');
+            }
+            $body = http_build_query(['_csrf' => $token, 'assignment_id' => $event['assignment_id']]);
+            $context = stream_context_create(['http' => [
+                'method' => 'POST', 'ignore_errors' => true,
+                'header' => "Content-Type: application/x-www-form-urlencoded\r\nCookie: verein_session=$sessionId\r\n",
+                'content' => $body, 'follow_location' => 0,
+            ]]);
+            file_get_contents('http://' . $address . '/?action=booking-cancel', false, $context);
+            if (!str_contains($http_response_header[0], '303')) {
+                throw new RuntimeException('Direct booking deletion did not redirect.');
+            }
+            $page = file_get_contents('http://' . $address . '/', false, $calendarContext);
+            if ($page === false || str_contains($page, 'data-mail-feedback-success')) {
+                throw new RuntimeException('Deleting a direct booking must not show a mail success dialog.');
+            }
+
+            $body = http_build_query([
+                '_csrf' => $token, 'event_type' => 'training', 'resource_mode' => 'pitch',
+                'resource_ids' => [$resourceId], 'title' => 'Angefragte Testbuchung',
+                'starts_at' => '2049-01-03T10:00', 'ends_at' => '2049-01-03T11:00',
+                'frequency' => 'none',
+            ]);
+            $context = stream_context_create(['http' => [
+                'method' => 'POST', 'ignore_errors' => true,
+                'header' => "Content-Type: application/x-www-form-urlencoded\r\nCookie: verein_session=$sessionId\r\n",
+                'content' => $body,
+            ]]);
+            $created = json_decode(file_get_contents('http://' . $address . '/?api=booking-create', false, $context), true, 512, JSON_THROW_ON_ERROR);
+            $pdo->prepare('UPDATE users SET email = ? WHERE id = ?')->execute(['trainer@example.test', $actors['trainer']]);
+            $pdo->prepare('UPDATE booking_groups g JOIN booking_occurrences o ON o.group_id = g.id SET g.requested_by = ? WHERE o.id = ?')
+                ->execute([$actors['trainer'], $created['occurrence_id']]);
+            $events = json_decode(file_get_contents(
+                'http://' . $address . '/?api=events&type=pitch&start=2049-01-03&end=2049-01-04',
+                false, $calendarContext
+            ), true, 512, JSON_THROW_ON_ERROR);
+            $event = array_values(array_filter($events, static fn(array $item): bool => $item['occurrence_id'] === $created['occurrence_id']))[0];
+            if ($event['cancel_sends_mail'] !== true) {
+                throw new RuntimeException('Requested bookings with a recipient must indicate a cancellation email.');
+            }
+            $context = stream_context_create(['http' => [
+                'method' => 'POST', 'ignore_errors' => true,
+                'header' => "Content-Type: application/x-www-form-urlencoded\r\nCookie: verein_session=$sessionId\r\n",
+                'content' => http_build_query(['_csrf' => $token, 'assignment_id' => $event['assignment_id']]),
+                'follow_location' => 0,
+            ]]);
+            file_get_contents('http://' . $address . '/?action=booking-cancel', false, $context);
+            if (!str_contains($http_response_header[0], '303')) {
+                throw new RuntimeException('Requested booking deletion did not redirect.');
+            }
+            $page = file_get_contents('http://' . $address . '/', false, $calendarContext);
+            if ($page === false || !str_contains($page, 'data-mail-feedback-success')) {
+                throw new RuntimeException('Successful cancellation email must show the mail success dialog.');
+            }
+        }
         if ($role === 'trainer') {
             $assignment = $pdo->prepare('SELECT id FROM booking_resource_assignments WHERE occurrence_id = ?');
             $assignment->execute([$result['occurrence_id']]);

@@ -45,9 +45,12 @@ export function initMailFeedback(document, window) {
 export function isMailForm(form) {
   if (form.method.toLowerCase() !== 'post') return false;
   const action = new URL(form.action).searchParams.get('action');
+  if (action === 'booking-cancel' || action === 'booking-cabin-cancel') {
+    return form.dataset.mailNotification === 'true';
+  }
   return [
     'register', 'registration-approve', 'registration-reject', 'password-request',
-    'user-invite', 'booking-approve', 'request-edit', 'booking-reject', 'booking-delete', 'booking-cancel',
-    'booking-own-cancel', 'booking-change-decision', 'booking-cabin-cancel',
+    'user-invite', 'booking-approve', 'request-edit', 'booking-reject', 'booking-delete',
+    'booking-own-cancel', 'booking-change-decision',
   ].includes(action);
 }

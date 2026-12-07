@@ -875,9 +875,13 @@ function showEvent(event) {
   const cancelScope = detailsDialog.querySelector('[data-cancel-form] input[name="scope"]');
   if (cancelScope) cancelScope.value = 'one';
   const cancelForm = detailsDialog.querySelector('[data-cancel-form]');
-  if (cancelForm) cancelForm.hidden = changeProposal || pending || Boolean(event.is_attached_cabin);
+  if (cancelForm) {
+    cancelForm.hidden = changeProposal || pending || Boolean(event.is_attached_cabin);
+    cancelForm.dataset.mailNotification = String(Boolean(event.cancel_sends_mail));
+  }
   const cancelCabinForm = detailsDialog.querySelector('[data-cancel-cabin-form]');
   if (cancelCabinForm) {
+    cancelCabinForm.dataset.mailNotification = String(Boolean(event.cancel_sends_mail));
     cancelCabinForm.hidden = changeProposal || pending || event.occurrence_status === 'pending' || !event.is_attached_cabin;
     cancelCabinForm.elements.occurrence_id.value = event.occurrence_id;
     cancelCabinForm.elements.cabin_id.value = event.cabin_id || '';

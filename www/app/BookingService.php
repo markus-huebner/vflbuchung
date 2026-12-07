@@ -163,6 +163,7 @@ final class BookingService
         $start = Recurrence::toDatabase(Recurrence::parseDateTime($startValue));
         $end = Recurrence::toDatabase(Recurrence::parseDateTime($endValue));
         $detailFields = ", a.status AS status, o.status AS occurrence_status, g.recurrence_rule, g.requested_by,
+               (SELECT requester.email FROM users requester WHERE requester.id = g.requested_by) AS requester_email,
                (SELECT GROUP_CONCAT(r2.name ORDER BY r2.sort_order, r2.id SEPARATOR ', ')
                 FROM booking_resource_assignments a2
                 JOIN resources r2 ON r2.id = a2.resource_id
@@ -276,6 +277,9 @@ final class BookingService
             $row['can_edit_own_text'] = ($actor['role'] ?? '') === 'trainer'
                 && $row['requested_by'] !== null && (int) $row['requested_by'] === (int) $actor['id']
                 && $row['occurrence_status'] === 'confirmed' && $row['status'] === 'confirmed';
+            $row['cancel_sends_mail'] = in_array($actor['role'] ?? '', ['admin', 'manager'], true)
+                && trim((string) ($row['requester_email'] ?? '')) !== '';
+            unset($row['requester_email']);
             unset($row['requested_by']);
             $row['display_title'] = self::publicTitle($row);
 
@@ -1077,6 +1081,7 @@ final class BookingService
 
         return [
             'cancelled' => count($assignments),
+            'mail_attempted' => trim((string) ($mailDetails['requester_email'] ?? '')) !== '',
             'mail_errors' => $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
                 array_merge($mailDetails, ['affected_count' => count($assignments)]),
                 'Ressource entfernt'
@@ -1187,7 +1192,8 @@ final class BookingService
             throw $exception;
         }
 
-        return ['cancelled' => $deleted, 'mail_errors' => $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
+        return ['cancelled' => $deleted, 'mail_attempted' => trim((string) ($mailDetails['requester_email'] ?? '')) !== '',
+            'mail_errors' => $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
             array_merge($mailDetails, ['affected_count' => $deleted]), 'Kabine entfernt'
         )];
     }

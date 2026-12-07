@@ -838,6 +838,7 @@ final class Application
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
                     'message' => $cancelledMessage
                         . ($result['mail_errors'] !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
+                    'mail_success' => $result['mail_attempted'] && $result['mail_errors'] === [],
                 ];
                 $this->redirect('/');
 
@@ -910,6 +911,7 @@ final class Application
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
                     'message' => 'Die Kabinenbelegung wurde gelöscht.'
                         . ($result['mail_errors'] !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
+                    'mail_success' => $result['mail_attempted'] && $result['mail_errors'] === [],
                 ];
                 $this->redirect('/');
 
@@ -1213,8 +1215,8 @@ final class Application
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
             && in_array((string) ($_GET['action'] ?? ''), [
                 'register', 'registration-approve', 'registration-reject', 'password-request',
-                'user-invite', 'booking-approve', 'request-edit', 'booking-reject', 'booking-delete', 'booking-cancel',
-                'booking-own-cancel', 'booking-change-decision', 'booking-cabin-cancel',
+                'user-invite', 'booking-approve', 'request-edit', 'booking-reject', 'booking-delete',
+                'booking-own-cancel', 'booking-change-decision',
             ], true)
             && isset($_SESSION['_flash'])
             && in_array($_SESSION['_flash']['type'] ?? '', ['success', 'info'], true)) {
