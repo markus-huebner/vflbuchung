@@ -629,6 +629,23 @@ body {
   display: none;
 }
 
+.mail-feedback-body {
+  text-align: center;
+  min-width: min(20rem, 75vw);
+}
+
+.mail-feedback-icon {
+  display: block;
+  color: #198754;
+  font-size: 2.5rem;
+  line-height: 1;
+  margin-bottom: .75rem;
+}
+
+.mail-feedback-icon[hidden] {
+  display: none;
+}
+
 .booking-card .booking-cabin-text:not([hidden]) + .booking-cabin {
   display: none;
 }

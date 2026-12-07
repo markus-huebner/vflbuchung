@@ -49,7 +49,10 @@ final class Views
         $nav .= '</div>';
 
         $flashHtml = '';
-        if ($flash !== null && ($flash['message'] ?? '') !== '' && ($flash['type'] ?? 'info') !== 'success') {
+        if ($flash !== null && ($flash['message'] ?? '') !== '' && ($flash['mail_success'] ?? false)) {
+            $flashHtml = '<div class="alert alert-success" role="status" data-mail-feedback-success>'
+                . Security::escape($flash['message']) . '</div>';
+        } elseif ($flash !== null && ($flash['message'] ?? '') !== '' && ($flash['type'] ?? 'info') !== 'success') {
             $flashHtml = '<div class="alert alert-' . Security::escape($flash['type'] ?? 'info') . '" role="status">'
                 . Security::escape($flash['message']) . '</div>';
         }
@@ -80,9 +83,22 @@ final class Views
 <nav class="navbar navbar-expand navbar-club"><div class="container-fluid">' . $nav . '</div></nav>
 <main class="' . $pageShellClass . '">' . $flashHtml . $content . '</main>
 ' . self::actionConfirmationDialog() . '
+' . self::mailFeedbackDialog() . '
 ' . (($user['role'] ?? '') === 'admin' ? self::deletePeriodDialog($csrfToken) : '') . '
 </body>
 </html>';
+    }
+
+    private static function mailFeedbackDialog(): string
+    {
+        return '<dialog id="mail-feedback-dialog" aria-labelledby="mail-feedback-title" aria-describedby="mail-feedback-message">
+  <div class="dialog-body mail-feedback-body" role="status" aria-live="polite">
+    <span class="mail-feedback-icon" data-mail-feedback-icon aria-hidden="true" hidden>✓</span>
+    <h2 class="h5" id="mail-feedback-title" data-mail-feedback-title>Bitte warten</h2>
+    <p id="mail-feedback-message" data-mail-feedback-message></p>
+    <button class="btn btn-success" type="button" data-mail-feedback-ok hidden>OK</button>
+  </div>
+</dialog>';
     }
 
     private static function actionConfirmationDialog(): string

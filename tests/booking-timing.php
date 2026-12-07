@@ -81,6 +81,29 @@ try {
                 throw new RuntimeException('Missing or invalid timing: ' . $phase);
             }
         }
+        if ($role === 'trainer') {
+            $assignment = $pdo->prepare('SELECT id FROM booking_resource_assignments WHERE occurrence_id = ?');
+            $assignment->execute([$result['occurrence_id']]);
+            $body = http_build_query(['_csrf' => $token, 'assignment_id' => $assignment->fetchColumn()]);
+            $context = stream_context_create(['http' => [
+                'method' => 'POST', 'ignore_errors' => true,
+                'header' => "Content-Type: application/x-www-form-urlencoded\r\nCookie: verein_session=$sessionId\r\n",
+                'content' => $body, 'follow_location' => 0,
+            ]]);
+            file_get_contents('http://' . $address . '/?action=booking-delete', false, $context);
+            if (!str_contains($http_response_header[0], '303')) {
+                throw new RuntimeException('Request deletion did not redirect.');
+            }
+            $context = stream_context_create(['http' => [
+                'header' => "Cookie: verein_session=$sessionId\r\n",
+            ]]);
+            $page = file_get_contents('http://' . $address . '/?page=dashboard', false, $context);
+            if ($page === false || !str_contains($page, 'data-mail-feedback-success')
+                || !str_contains($page, 'Die offene Anfrage wurde gelöscht.')
+                || !str_contains($page, 'data-mail-feedback-ok')) {
+                throw new RuntimeException('Successful mail-related actions must expose the success acknowledgement.');
+            }
+        }
     }
     echo "Booking timing HTTP checks passed.\n";
 } finally {

@@ -79,6 +79,8 @@ Bei ausreichend Platz zeigen Platzbuchungen im Kalender jede Kabine mit ihrem Te
 
 Kabinentexte und die Kabinenansicht sind nur nach der Anmeldung verfügbar. Ohne Anmeldung sind bei Platzbuchungen weiterhin die zugeordneten Kabinennamen sichtbar.
 
+Bei Aktionen, die eine E-Mail auslösen können, erscheint während der Verarbeitung „Bitte warten“. Nach erfolgreicher Verarbeitung wird eine Bestätigung mit grünem Haken angezeigt, die mit **OK** geschlossen wird. Bei Versandfehlern erscheint stattdessen ein Hinweis; eine bereits gespeicherte Buchung bleibt erhalten.
+
 ### Anfrageübersicht anpassen
 
 Die Anfrageübersicht befindet sich neben dem Kalender. Ziehe den Trenner zwischen beiden Bereichen, um die Breite zu ändern. Alternativ kannst du den Trenner mit den Pfeiltasten bedienen. Die Breite und die Auswahl zwischen Platz- und Fahrzeugkalender bleiben im aktuellen Browserfenster auch nach dem Neuladen erhalten.

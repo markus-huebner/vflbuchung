@@ -301,18 +301,20 @@ function setupBookingSubmission({ kind = 'booking-edit', success = true, request
   const requests = [];
   const navigation = [];
   const storage = new Map();
+  const mailFeedbackEvents = [];
   const submit = { disabled: false };
   let refreshes = 0;
   let dashboardRefreshes = 0;
   const location = { href: 'https://calendar.example/?page=dashboard', assign: url => navigation.push(url) };
   const form = {
-    dataset: {},
+    dataset: { userRole: 'trainer' },
     elements: {
       combined_title: { value: 'Team' },
       event_type: { value: 'training' },
       resource_mode: { value: 'pitch' },
     },
     reportValidity: () => true,
+    querySelectorAll: () => [],
     querySelector: selector => selector === '[data-booking-submit]' ? submit
       : selector === '.cabin-row' ? null : {},
   };
@@ -333,6 +335,11 @@ function setupBookingSubmission({ kind = 'booking-edit', success = true, request
     syncCombinedTitle() {},
     updateBookingFields() {},
     app: {},
+    mailFeedback: {
+      wait: () => mailFeedbackEvents.push('wait'),
+      close: () => mailFeedbackEvents.push('close'),
+      success: text => mailFeedbackEvents.push(text),
+    },
     FormData: class { set() {} },
     URL,
     document: { querySelector: () => requestList ? {} : null },
@@ -365,7 +372,7 @@ function setupBookingSubmission({ kind = 'booking-edit', success = true, request
   vm.runInContext(`${submitBookingSource}; submitBooking`, context);
   return {
     submit: () => context.submitBooking({ preventDefault() {} }),
-    dialog, form, button: submit, feedback, announcements, requests, navigation, storage,
+    dialog, form, button: submit, feedback, announcements, requests, navigation, storage, mailFeedbackEvents,
     refreshes: () => refreshes, dashboardRefreshes: () => dashboardRefreshes,
   };
 }
@@ -387,6 +394,22 @@ test('creation and request edits also close after saving', async () => {
     assert.equal(ui.refreshes(), 1);
     assert.deepEqual(ui.requests, [`/?api=${kind}`]);
   }
+});
+
+test('mail-related saves show waiting and a success acknowledgement, but not for mail errors', async () => {
+  const creation = setupBookingSubmission({ kind: 'booking-create', pending: true });
+  await creation.submit();
+  assert.deepEqual(creation.mailFeedbackEvents, ['wait', 'Anfrage wurde übermittelt.']);
+  const approval = setupBookingSubmission({ kind: 'request-edit', approveRequest: true });
+  await approval.submit();
+  assert.deepEqual(approval.mailFeedbackEvents, ['wait', 'Die Anfrage wurde freigegeben.']);
+  const mailFailure = setupBookingSubmission({ kind: 'booking-create', mailErrors: ['failed'] });
+  await mailFailure.submit();
+  assert.deepEqual(mailFailure.mailFeedbackEvents, ['wait', 'close']);
+  assert.equal(mailFailure.announcements[0].type, 'warning');
+  const saveFailure = setupBookingSubmission({ kind: 'booking-create', success: false });
+  await saveFailure.submit();
+  assert.deepEqual(saveFailure.mailFeedbackEvents, ['wait', 'close']);
 });
 
 test('failed saves keep the editor open and allow correction', async () => {

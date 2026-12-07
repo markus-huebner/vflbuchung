@@ -1210,6 +1210,16 @@ final class Application
 
     private function redirect(string $location): never
     {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
+            && in_array((string) ($_GET['action'] ?? ''), [
+                'register', 'registration-approve', 'registration-reject', 'password-request',
+                'user-invite', 'booking-approve', 'request-edit', 'booking-reject', 'booking-delete', 'booking-cancel',
+                'booking-own-cancel', 'booking-change-decision', 'booking-cabin-cancel',
+            ], true)
+            && isset($_SESSION['_flash'])
+            && in_array($_SESSION['_flash']['type'] ?? '', ['success', 'info'], true)) {
+            $_SESSION['_flash']['mail_success'] = true;
+        }
         header('Location: ' . $location, true, 303);
         exit;
     }

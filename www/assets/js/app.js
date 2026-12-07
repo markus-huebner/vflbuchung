@@ -18,6 +18,7 @@ import { initTimePicker } from './time-picker.mjs';
 import { createSuggestionPicker } from './suggestion-picker.mjs';
 import { calendarCabins, calendarPitches, sortCabins } from './cabin-resources.mjs';
 import { initUserSearch } from './user-search.mjs';
+import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
 
 const state = {
   date: new Date(),
@@ -44,6 +45,7 @@ if (availableResourceTypes.includes(linkedResourceType)) {
 }
 
 const app = window.VereinApp || {};
+const mailFeedback = initMailFeedback(document, window);
 const bookingTypesByCode = new Map((app.bookingTypes || []).map((type) => [type.code, type]));
 
 const setupMailTransport = document.querySelector('#setup-mail-transport');
@@ -1282,6 +1284,9 @@ async function submitBooking(event) {
   bookingError();
   bookingForm.dataset.saved = '';
   submit.disabled = true;
+  const maySendMail = (!editing && bookingForm.dataset.userRole === 'trainer')
+    || (isRequestEdit && approveRequest) || Boolean(editingBooking?.is_trainer_change);
+  if (maySendMail) mailFeedback?.wait();
   try {
     const formData = new FormData(bookingForm);
     if (!editing) {
@@ -1306,11 +1311,12 @@ async function submitBooking(event) {
     });
     const result = await response.json();
     if (!response.ok) {
+      if (maySendMail) mailFeedback?.close();
       bookingError(result.error || 'Die Buchung konnte nicht gespeichert werden.');
       return;
     }
     const wasApproved = isRequestEdit && result.approved > 0;
-    const label = wasApproved ? ''
+    const label = wasApproved ? 'Die Anfrage wurde freigegeben.'
       : isRequestEdit ? 'Die Anfrage wurde geändert.'
       : trainerChange ? (result.pending ? 'Die Änderungsanfrage wurde übermittelt.'
         : result.existing_pending ? 'Die Texte wurden gespeichert; die offene Anfrage bleibt bestehen.'
@@ -1332,6 +1338,10 @@ async function submitBooking(event) {
     }
     if (message) announce(message, mailFailed ? 'warning' : 'success');
     dialog.close();
+    if (maySendMail) {
+      if (mailFailed) mailFeedback?.close();
+      else mailFeedback?.success(label);
+    }
     try {
       if (shouldRefreshRequestDashboard) {
         if (result.pending && result.occurrence_id) {
@@ -1356,6 +1366,7 @@ async function submitBooking(event) {
       announce(refreshMessage, 'warning');
     }
   } catch (error) {
+    if (maySendMail && bookingForm.dataset.saved !== 'true') mailFeedback?.close();
     bookingError(error.message || 'Die Buchung konnte nicht gespeichert werden.');
   } finally {
     if (bookingForm.dataset.saved !== 'true') submit.disabled = false;
@@ -2153,6 +2164,9 @@ function initControls() {
   });
   actionConfirmDialog?.addEventListener('cancel', () => {
     pendingConfirmationForm = null;
+  });
+  document.addEventListener('submit', event => {
+    if (!event.defaultPrevented && isMailForm(event.target)) mailFeedback?.wait();
   });
   const openBookingEditor = async (scope) => {
     if (!selectedEvent || !bookingForm) return;
