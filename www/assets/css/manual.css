@@ -1,0 +1,92 @@
+.manual-page {
+  max-width: 1100px;
+}
+
+.manual-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.manual-content > :first-child {
+  margin-top: 0;
+}
+
+.manual-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1.25rem;
+  margin-bottom: 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--club-line);
+}
+
+.manual-navigation a {
+  font-weight: 600;
+}
+
+.manual-content h1 {
+  font-size: clamp(1.7rem, 4vw, 2.4rem);
+}
+
+.manual-content h2 {
+  margin-top: 2.5rem;
+  padding-bottom: .5rem;
+  border-bottom: 1px solid var(--club-line);
+}
+
+.manual-content h3 {
+  margin-top: 1.75rem;
+}
+
+.manual-content h4 {
+  margin-top: 1.25rem;
+}
+
+.manual-content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1rem auto;
+  border: 1px solid var(--club-line);
+  border-radius: .5rem;
+}
+
+.manual-content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.manual-content th,
+.manual-content td {
+  padding: .5rem .75rem;
+  border: 1px solid var(--club-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.manual-content thead th {
+  background: var(--club-surface);
+}
+
+.manual-content > p,
+.manual-content li {
+  line-height: 1.65;
+}
+
+@media print {
+  .navbar-club {
+    display: none;
+  }
+
+  .manual-page {
+    max-width: none;
+    padding: 0;
+  }
+
+  .manual-content {
+    border: 0;
+    box-shadow: none !important;
+  }
+}

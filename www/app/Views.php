@@ -517,7 +517,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
   <button class="btn btn-success w-100" type="submit">Anmelden</button>
 </form>
 <a class="btn btn-outline-secondary w-100 mt-2" href="/">Zurück</a>
-<p class="mt-3 mb-0"><a href="/?page=forgot">Passwort vergessen?</a> · <a href="/?page=register">Registrieren</a></p></section>';
+<p class="mt-3 mb-0"><a href="/?page=forgot">Passwort vergessen?</a> · <a href="/?page=register">Registrieren</a></p>
+<p class="mt-3 mb-0"><a href="/anleitung/">Online-Bedienungsanleitung</a></p></section>';
     }
 
     public static function register(string $csrf, array $input = [], array $suggestions = []): string
@@ -534,6 +535,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         return '<section class="panel-card mx-auto p-4" style="max-width:480px">
 <h1 class="h3">Registrieren</h1>
 <p>Die Rolle wird bei der Freigabe vergeben. Anschließend erhältst du eine E-Mail, um dein Passwort einzurichten.</p>
+<p><a href="/anleitung/registrierung/">Registrierungsprozess Schritt für Schritt</a></p>
 <form method="post" action="/?action=register">
   <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
   <div class="mb-3"><label class="form-label" for="register-name">Name</label><input class="form-control" id="register-name" name="name" value="' . Security::escape($input['name'] ?? '') . '" maxlength="241" required></div>

@@ -2,7 +2,7 @@
   "name": "vereinsbelegung",
   "private": true,
   "scripts": {
-    "build": "esbuild www/assets/js/app.js --bundle --minify --outdir=www/assets/build"
+    "build": "esbuild www/assets/js/app.js --bundle --minify --outdir=www/assets/build && node scripts/build-manual.mjs"
   },
   "dependencies": {
     "@fullcalendar/core": "^6.1.19",
@@ -12,6 +12,7 @@
     "bootstrap": "^5.3.8"
   },
   "devDependencies": {
-    "esbuild": "^0.25.11"
+    "esbuild": "^0.25.11",
+    "marked": "^18.4.1"
   }
 }

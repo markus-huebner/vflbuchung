@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Anfragen und Buchungen verwalten sowie Ressourcen und Benutzer administrieren.">
+  <title>Anleitung für Verwalter und Admins · Platz- und Busbelegung</title>
+  <link rel="stylesheet" href="/assets/build/app.css">
+  <link rel="stylesheet" href="/assets/css/manual.css">
+</head>
+<body>
+  <nav class="navbar navbar-expand navbar-club" aria-label="Hauptnavigation">
+    <div class="container-fluid">
+      <a class="navbar-brand fw-semibold" href="/?calendar=pitch">
+        <img class="navbar-brand-logo" src="/assets/images/vfl-kaufering-wappen.png" alt="Wappen des VfL Kaufering">
+        <span class="navbar-brand-title">Platz- und Busbelegung</span>
+      </a>
+      <div class="navbar-nav ms-auto flex-row align-items-center gap-3">
+        <a class="nav-link" href="/?calendar=pitch">Kalender</a>
+        <a class="nav-link" href="/?page=login">Anmelden</a>
+      </div>
+    </div>
+  </nav>
+  <main class="page-shell manual-page">
+    <article class="panel-card p-4 p-md-5 manual-content">
+<nav class="manual-navigation" aria-label="Anleitungen">
+  <a href="/anleitung/registrierung/">Registrierung</a>
+  <a href="/anleitung/trainer/">Trainer</a>
+  <a href="/anleitung/verwalter-admin/">Verwalter / Admin</a>
+</nav>
+<h1 id="anleitung-für-verwalter-und-admins">Anleitung für Verwalter und Admins</h1>
+<p>Verwalter können Buchungen anlegen, Anfragen bearbeiten und bestätigte Termine verwalten. Admins können das ebenfalls und zusätzlich Benutzer, Ressourcen und Buchungsarten administrieren.</p>
+<h2 id="kalender-und-anfrageübersicht">Kalender und Anfrageübersicht</h2>
+<p><img src="/anleitung/bilder/admin-kalender-anfragen.png" alt="Kalender mit offener Anfrage und Aktionen für Verwalter"></p>
+<p>Im Kalendermenü wechselst du zwischen <strong>Platzbelegung</strong>, <strong>Kabinenbelegung</strong> und <strong>Fahrzeugkalender</strong> sowie <strong>Tag</strong> und <strong>Woche</strong>. <strong>Ganzen Tag anzeigen</strong> erweitert die Tagesansicht. Die Anfrageübersicht zeigt offene Buchungs- und Änderungsanfragen; <strong>Alle Anfragen anzeigen</strong> blendet zusätzlich abgeschlossene Einträge ein. Den Trenner neben dem Kalender kannst du mit der Maus oder Tastatur verschieben.</p>
+<h2 id="buchungen-direkt-anlegen">Buchungen direkt anlegen</h2>
+<p>Klicke auf <strong>+</strong> und wähle <strong>Platzbelegung</strong> oder <strong>Fahrzeug</strong>. Eine direkt angelegte Buchung wird sofort bestätigt und erscheint nicht als Anfrage in der Anfrageübersicht.</p>
+<h3 id="eigene-platz--und-kabinennamen-als-freitext">Eigene Platz- und Kabinennamen als Freitext</h3>
+<p>Bei einer Platzbelegung lassen sich neben verwalteten Ressourcen auch <strong>eigene Platz- und Kabinennamen als Freitext</strong> eingeben. Im Platzfeld kannst du einen Vorschlag auswählen oder einen Namen eintippen, zum Beispiel „Trainingsplatz West“. Mit <strong>Platz hinzufügen</strong> ergänzt du weitere Platzzeilen. Unter <strong>Kabinen (optional)</strong> lassen sich über <strong>Kabine hinzufügen</strong> ebenfalls zusätzliche Zeilen anlegen; gib den Kabinennamen direkt ein und optional einen Belegungstext wie „Heim“, „Gast“ oder „Schiedsrichter“.</p>
+<p><img src="/anleitung/bilder/admin-platz-kabine-freitext-dialog.png" alt="Buchungsdialog mit frei eingegebenen Platz- und Kabinennamen"></p>
+<p>Freie Namen werden als buchungsbezogene Ressourcen gespeichert und im gebuchten Zeitraum im passenden Kalender angezeigt. Sie erscheinen nicht als regulär verwaltete Ressource in den Einstellungen und stehen Trainern nicht zur Auswahl. Wenn ein Name dauerhaft verwaltet werden soll, lege ihn in den Einstellungen unter <strong>Plätze</strong> oder <strong>Kabinen</strong> an; ein bereits verwendeter buchungsbezogener Name wird dabei übernommen und seine Buchungen bleiben erhalten. Trainer können keine freien Namen eingeben; ihre Platzfelder erlauben nur die Auswahl vorhandener Plätze.</p>
+<p>Wähle die Kategorie <strong>Training</strong>, <strong>Spiel</strong> oder <strong>Extern</strong>, ergänze Mannschaft/Hinweis, Datum und Uhrzeit. Neue Buchungen starten mit 90 Minuten Dauer; Platzbuchungen müssen am selben Tag enden. Bei einer Fahrzeugbuchung wählst du das Fahrzeug und gibst Mannschaft/Hinweis sowie den Zeitraum an. Interne Notizen sind öffentlich nicht sichtbar. Platzserien können täglich, wöchentlich, monatlich oder jährlich wiederkehren; lege Intervall sowie Enddatum oder Terminanzahl fest. Eine Serie ist auf 5.000 Termine begrenzt. Zeitliche Überschneidungen werden nicht verhindert.</p>
+<p>Ein eigener Platz- oder Kabinenname muss zwischen 1 und 120 Zeichen lang sein. Wähle <strong>Platz hinzufügen</strong> oder <strong>Kabine hinzufügen</strong>, wenn eine Buchung mehrere Ressourcen benötigt. Dieselbe Ressource kann innerhalb einer Buchung nicht doppelt zugeordnet werden.</p>
+<h2 id="anfragen-prüfen-freigeben-oder-ablehnen">Anfragen prüfen, freigeben oder ablehnen</h2>
+<p>Öffne eine offene Anfrage in der Übersicht oder klicke auf <strong>Freigeben</strong>. Prüfe Buchungsart, Mannschaft/Hinweis, Datum, Uhrzeit und Ressourcen. Bei einer Platzanfrage kannst du freie Plätze und optionale Kabinen ergänzen oder ändern; Änderungen werden beim Freigeben übernommen.</p>
+<p><img src="/anleitung/bilder/admin-freigabe-dialog.png" alt="Freigabedialog einer offenen Platzanfrage"></p>
+<p>Wähle <strong>Freigeben</strong>, um die angezeigten Angaben zu bestätigen. Mit <strong>Ablehnen</strong> lehnst du die Anfrage ab; die Aktion wird vorab bestätigt. Bei Serien betrifft die Entscheidung alle noch offenen Termine der Serie. Bei Anfragen mit mehreren Plätzen betrifft sie alle offenen Platzzuordnungen. Eine Änderung, Freigabe, Ablehnung oder Löschung über den Kalender kann sich dagegen nur auf den ausgewählten Termin beziehen.</p>
+<p>Änderungsanfragen stehen unter der ursprünglichen Buchung. Prüfe den gewünschten Termin, Ressourcen, Kategorie und Serienumfang. <strong>Freigeben</strong> übernimmt die Änderung; <strong>Ablehnen</strong> lässt die Buchung unverändert. Hat sich die Buchung seit der Anfrage geändert, kann sie nicht freigegeben werden; der Trainer muss die Anfrage erneut stellen.</p>
+<h2 id="bestätigte-buchungen-verwalten">Bestätigte Buchungen verwalten</h2>
+<p>Öffne einen bestätigten Kalendereintrag und wähle <strong>Ändern</strong>, um Termin, Kategorie, Plätze, Kabinen, Fahrzeug, Wiederholung oder interne Notiz zu bearbeiten. Bei Serienterminen bestimmst du, ob die Änderung nur diesen Termin oder diesen und zukünftige Termine betrifft. Nach erfolgreichem Speichern wird der Kalender aktualisiert. Beim Löschen einer Serie wählst du ebenfalls den Umfang; anschließend bestätigst du die Löschung. Wird der letzte Platz einer Platzbuchung entfernt, wird auch der Termin mit seinen Kabinenzuordnungen gelöscht.</p>
+<p>Direkt angelegte Buchungen erscheinen nicht in der Anfrageübersicht. Wenn eine Aktion eine E-Mail-Benachrichtigung auslöst, zeigt die Anwendung während der Verarbeitung einen Wartehinweis und danach Erfolg oder einen Versandfehler an. Ein Versandfehler macht eine bereits gespeicherte Buchung nicht rückgängig.</p>
+<p>Admins können unter <strong>Einstellungen → Zeitraum löschen</strong> alle Termine, nur bestätigte Buchungen oder nur offene Anfragen für einen Zeitraum löschen. Von- und Bis-Datum sind eingeschlossen. Die Löschung ist dauerhaft, versendet keine E-Mails und erfordert zwei Bestätigungen.</p>
+<h2 id="admin-benutzer-und-ressourcen">Admin: Benutzer und Ressourcen</h2>
+<p>Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen.</p>
+<h3 id="benutzerverwaltung">Benutzerverwaltung</h3>
+<p>Unter <strong>Benutzerverwaltung</strong> kannst du nach Name, Benutzername oder E-Mail suchen, Benutzer einladen, Benutzer ohne E-Mail-Adresse anlegen, Rollen und Kontostatus verwalten sowie Passwörter zurücksetzen. Beim Einladen wird ein Link zum selbstständigen Einrichten des Passworts verschickt. Beim Anlegen ohne E-Mail-Adresse vergibst du ein Startpasswort. Der letzte aktive Admin kann nicht gelöscht werden. Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie bestehen.</p>
+<h3 id="plätze-fahrzeuge-und-kabinen">Plätze, Fahrzeuge und Kabinen</h3>
+<p>In der Ressourcenverwaltung kannst du Ressourcen hinzufügen, umbenennen, deaktivieren oder wieder aktivieren sowie die Reihenfolge innerhalb einer Kategorie ändern. Deaktivierte Ressourcen können nicht neu gebucht werden. Aktive Standardkabinen erscheinen immer im Kabinenplan; andere Kabinen erscheinen bei Belegung. Zum Sortieren kannst du den Griff ziehen oder per Tastatur bedienen. Die Reihenfolge gilt im Kalender; freie Namen folgen alphabetisch.</p>
+<p>Wenn ein vorhandener Freitextname dauerhaft verwendet werden soll, lege ihn hier als Ressource an. Wird ein Platz oder eine Kabine auf einen bereits verwendeten freien Namen umbenannt, übernimmt die Anwendung dessen Buchungen auf die verwaltete Ressource. Beim Löschen einer Ressource werden auch die mit ihr verknüpften Buchungen entfernt.</p>
+<h3 id="buchungsarten">Buchungsarten</h3>
+<p>Unter <strong>Buchungsarten</strong> kannst du die verfügbaren Kategorien konfigurieren. Die Auswahl der Buchungsart im Dialog steuert Kategorie, Farbe und Darstellung der Kalendereinträge.</p>
+<h2 id="profil-und-kalenderausgabe">Profil und Kalenderausgabe</h2>
+<p><strong>Mein Profil</strong> im Benutzermenü ermöglicht allen angemeldeten Benutzern, Namen und E-Mail-Adresse zu ändern. Der Benutzername kann dort nicht geändert werden.</p>
+<p>In der Kabinenansicht kannst du über die PDF-Schaltfläche das Standard- oder Turnierformat für den gewählten Tag beziehungsweise die Woche ausgeben.</p>
+<h2 id="unterschiede-zwischen-verwalter-und-admin">Unterschiede zwischen Verwalter und Admin</h2>
+<p>Verwalter können Platz-, Kabinen- und Fahrzeugbelegungen verwalten sowie Anfragen freigeben oder ablehnen. Admins haben zusätzlich Zugriff auf Benutzerverwaltung, Ressourcen, Buchungsarten und das Löschen von Terminen nach Zeitraum. Die Registrierungsanleitung ist separat unter <a href="/anleitung/registrierung/">Registrierungsprozess</a> verfügbar.</p>
+
+    </article>
+  </main>
+</body>
+</html>

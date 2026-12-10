@@ -2,7 +2,7 @@
 
 Responsives Buchungssystem für Fußballplätze, Kabinen und Vereinsbus. Öffentliche Besucher sehen bestätigte Buchungen und offene Buchungsanfragen ohne Anmeldung; interne Benutzer melden sich für Anfragen und Verwaltung an.
 
-Eine ausführliche Anleitung zur Bedienung für öffentliche Besucher, Trainer, Verwalter und Admins findest du in der [Bedienungsanleitung](docs/bedienungsanleitung/README.md).
+Die [Online-Anleitungen](docs/bedienungsanleitung/README.md) sind in drei eigene Seiten aufgeteilt: [Registrierungsprozess](http://localhost:8100/anleitung/registrierung/), [Anleitung für Trainer](http://localhost:8100/anleitung/trainer/) und [Anleitung für Verwalter/Admins](http://localhost:8100/anleitung/verwalter-admin/). Die Registrierungsanleitung ist außerdem im Registrierungsformular verlinkt.
 
 ## Lokal mit Docker starten
 
