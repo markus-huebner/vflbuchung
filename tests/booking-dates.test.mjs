@@ -17,11 +17,18 @@ class Field extends EventTarget {
 function fixture(start = '', end = '') {
   const fields = {
     date: new Field(start.slice(0, 10)),
+    endDate: new Field(end.slice(0, 10)),
     startTime: new Field(start.slice(11, 16)),
     endTime: new Field(end.slice(11, 16)),
+    multiDay: new Field(),
+    endDateWrap: { hidden: true },
   };
+  fields.multiDay.checked = false;
   const selectors = {
     '[data-booking-date]': fields.date,
+    '[data-booking-end-date]': fields.endDate,
+    '[data-booking-multi-day]': fields.multiDay,
+    '[data-booking-end-date-wrap]': fields.endDateWrap,
     '[data-booking-time="start"]': fields.startTime,
     '[data-booking-time="end"]': fields.endTime,
   };
@@ -66,6 +73,38 @@ test('changing the shared date updates both submitted timestamps', () => {
   assert.equal(form.elements.ends_at.value, '2026-11-03T16:30');
 });
 
+test('multi-day option reveals an end date and submits the selected date and time', () => {
+  const { fields, form, change } = fixture('2026-10-24T15:00', '2026-10-24T16:30');
+  fields.multiDay.checked = true;
+  fields.multiDay.dispatchEvent(new Event('change'));
+  assert.equal(fields.endDateWrap.hidden, false);
+  assert.equal(fields.endDate.disabled, false);
+  assert.equal(fields.endDate.required, true);
+  change('endDate', '2026-10-26', 'change');
+  assert.equal(form.elements.ends_at.value, '2026-10-26T16:30');
+  assert.equal(fields.endDate.min, '2026-10-24');
+  assert.equal(fields.endTime.validationMessage, '');
+});
+
+test('editing a multi-day range keeps its end date and duration when the start changes', () => {
+  const { fields, form, change, dates } = fixture('2026-10-24T15:00', '2026-10-26T16:30');
+  dates.setRange('2026-10-24T15:00', '2026-10-26T16:30');
+  assert.equal(fields.multiDay.checked, true);
+  assert.equal(fields.endDate.value, '2026-10-26');
+  change('date', '2026-11-03', 'change');
+  assert.equal(form.elements.starts_at.value, '2026-11-03T15:00');
+  assert.equal(form.elements.ends_at.value, '2026-11-05T16:30');
+});
+
+test('a multi-day end date before the start date is invalid', () => {
+  const { fields, change } = fixture('2026-10-24T15:00', '2026-10-24T16:30');
+  fields.multiDay.checked = true;
+  fields.multiDay.dispatchEvent(new Event('change'));
+  change('endDate', '2026-10-23', 'change');
+  assert.equal(fields.endDate.validationMessage, 'Das Enddatum muss am oder nach dem Beginn liegen.');
+  assert.equal(fields.endTime.validationMessage, '');
+});
+
 test('a manually changed end time defines the duration for subsequent start changes', () => {
   const { form, dates, change } = fixture();
   dates.setRange('2026-10-24T15:00');
@@ -80,12 +119,14 @@ test('existing bookings retain their duration when they are moved', () => {
   assert.equal(form.elements.ends_at.value, '2026-10-24T14:15');
 });
 
-test('the end timestamp always uses the shared date', () => {
+test('an existing multi-day booking restores its separate end date', () => {
   const { form, fields, dates } = fixture('2026-10-24T10:00', '2026-10-26T11:30');
   dates.setRange('2026-10-24T10:00', '2026-10-26T11:30');
   assert.equal(fields.date.value, '2026-10-24');
+  assert.equal(fields.multiDay.checked, true);
+  assert.equal(fields.endDate.value, '2026-10-26');
   assert.equal(form.elements.starts_at.value, '2026-10-24T10:00');
-  assert.equal(form.elements.ends_at.value, '2026-10-24T11:30');
+  assert.equal(form.elements.ends_at.value, '2026-10-26T11:30');
 });
 
 test('a duration that crosses midnight keeps the end on the shared date and is invalid', () => {
@@ -93,6 +134,7 @@ test('a duration that crosses midnight keeps the end on the shared date and is i
   dates.setRange('2026-10-24T23:30');
   assert.equal(form.elements.starts_at.value, '2026-10-24T23:30');
   assert.equal(form.elements.ends_at.value, '2026-10-24T01:00');
+  assert.equal(fields.multiDay.checked, false);
   assert.equal(fields.endTime.validationMessage, 'Das Ende muss nach dem Beginn liegen.');
 });
 

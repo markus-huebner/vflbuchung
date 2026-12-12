@@ -23,6 +23,25 @@ body {
   font-family: "Archivo", system-ui, sans-serif;
 }
 
+[data-booking-date-label-multi] {
+  display: none;
+}
+
+[data-booking-dates]:has([data-booking-multi-day]:checked) [data-booking-date-label-single] {
+  display: none;
+}
+
+[data-booking-dates]:has([data-booking-multi-day]:checked) [data-booking-date-label-multi] {
+  display: inline;
+}
+
+@media (min-width: 768px) {
+  [data-booking-dates]:has([data-booking-multi-day]:checked) .booking-date-field {
+    flex: 0 0 25%;
+    max-width: 25%;
+  }
+}
+
 .btn-primary {
   --bs-btn-bg: #b40f16;
   --bs-btn-border-color: #b40f16;

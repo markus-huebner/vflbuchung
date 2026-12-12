@@ -498,11 +498,61 @@ check(
     'Direct manager and admin bookings must not appear in the request list.'
 );
 
-fails(fn() => $service->create([
+$overnightBus = createBooking('2031-11-01', [
     'event_type' => 'bus', 'resource_mode' => 'bus', 'resource_ids' => [$resources['bus'][0]],
     'title' => 'Overnight bus', 'starts_at' => '2031-11-01T22:00',
     'ends_at' => '2031-11-02T01:00', 'frequency' => 'none',
-], $admin), 'am selben Tag enden');
+])[0];
+$overnightDetails = $service->editableOccurrence($overnightBus, $admin);
+check(
+    (new DateTimeImmutable($overnightDetails['end']))->format('Y-m-d\TH:i') === '2031-11-02T01:00',
+    'A booking can end on the next day.'
+);
+
+$multiDayRequest = createBooking('2031-11-04', [
+    'starts_at' => '2031-11-04T10:00', 'ends_at' => '2031-11-06T11:30',
+], $actors['trainer'])[0];
+$multiDayRequestDetails = $service->editableOccurrence($multiDayRequest, $actors['trainer']);
+check(
+    (new DateTimeImmutable($multiDayRequestDetails['end']))->format('Y-m-d\TH:i') === '2031-11-06T11:30',
+    'A multi-day booking request can be created.'
+);
+
+$multiDaySeries = createBooking('2031-11-08', [
+    'starts_at' => '2031-11-08T10:00', 'ends_at' => '2031-11-10T11:30',
+    'frequency' => 'daily', 'limit_type' => 'count', 'count' => 2,
+]);
+$multiDaySeriesDates = $pdo->prepare(
+    'SELECT starts_at, ends_at FROM booking_occurrences WHERE id IN (?, ?) ORDER BY occurrence_no'
+);
+$multiDaySeriesDates->execute($multiDaySeries);
+$multiDaySeriesDates = $multiDaySeriesDates->fetchAll(PDO::FETCH_ASSOC);
+check(
+    count($multiDaySeriesDates) === 2
+        && $multiDaySeriesDates[1]['starts_at'] === Recurrence::toDatabase(new DateTimeImmutable('2031-11-09T10:00:00+01:00'))
+        && $multiDaySeriesDates[1]['ends_at'] === Recurrence::toDatabase(new DateTimeImmutable('2031-11-11T11:30:00+01:00')),
+    'Recurring multi-day bookings must preserve the occurrence duration.'
+);
+$service->editOccurrence($multiDaySeries[0], editData($multiDaySeries[0], [
+    'starts_at' => '2031-11-12T10:30', 'ends_at' => '2031-11-14T12:00',
+], 'all'), $manager);
+$multiDayEditedSeries = $pdo->prepare(
+    'SELECT starts_at, ends_at FROM booking_occurrences WHERE id IN (?, ?) ORDER BY occurrence_no'
+);
+$multiDayEditedSeries->execute($multiDaySeries);
+$multiDayEditedSeries = $multiDayEditedSeries->fetchAll(PDO::FETCH_ASSOC);
+check(
+    count($multiDayEditedSeries) === 2
+        && $multiDayEditedSeries[1]['starts_at'] === Recurrence::toDatabase(new DateTimeImmutable('2031-11-13T10:30:00+01:00'))
+        && $multiDayEditedSeries[1]['ends_at'] === Recurrence::toDatabase(new DateTimeImmutable('2031-11-15T12:00:00+01:00')),
+    'Editing a multi-day series must preserve each occurrence duration.'
+);
+
+fails(fn() => $service->create([
+    'event_type' => 'bus', 'resource_mode' => 'bus', 'resource_ids' => [$resources['bus'][0]],
+    'title' => 'Invalid bus', 'starts_at' => '2031-11-01T22:00',
+    'ends_at' => '2031-11-01T21:00', 'frequency' => 'none',
+], $admin), 'nach dem Beginn liegen');
 
 $id = createBooking('2031-04-01', ['cabin_ids' => [$resources['cabin'][0]]])[0];
 $service->editOccurrence($id, editData($id, [

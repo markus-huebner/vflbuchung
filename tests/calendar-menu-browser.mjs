@@ -111,8 +111,9 @@ try {
         headingHeight: root.querySelector('.resource-time-axis-heading').getBoundingClientRect().height,
       };
     })()`);
-    const first = 10;
-    const last = 21;
+    const first = Number(metrics.labels[0].slice(0, 2));
+    const last = first + metrics.labels.length;
+    assert.ok(first <= 10 && last >= 21, 'The day view must include the default 10:00–21:00 range');
     assert.deepEqual(metrics.labels, Array.from({ length: last - first }, (_, index) => `${String(first + index).padStart(2, '0')}:00`));
     const hourHeight = Math.max(64 * 0.8, (metrics.viewportHeight - metrics.headingHeight - 4) / (last - first));
     assert.ok(Math.abs(metrics.rowHeight - hourHeight) < 0.05, JSON.stringify(metrics));
@@ -390,6 +391,49 @@ try {
         assert.equal(await evaluate(`document.querySelector('#booking-form').elements.resource_mode.value`), mode);
         assert.equal(await evaluate(`Boolean(document.activeElement.closest('#booking-dialog'))`), true);
         if (mode === 'pitch') {
+          await resize(1200);
+          const multiDayFields = await evaluate(`(() => {
+            const form = document.querySelector('#booking-form');
+            const toggle = form.querySelector('[data-booking-multi-day]');
+            const endDate = form.querySelector('[data-booking-end-date]');
+            const endDateWrap = form.querySelector('[data-booking-end-date-wrap]');
+            const startDate = form.querySelector('[data-booking-date]');
+            const singleLabel = form.querySelector('[data-booking-date-label-single]');
+            const multiLabel = form.querySelector('[data-booking-date-label-multi]');
+            const initial = [toggle.checked, endDateWrap.hidden, endDate.disabled];
+            const fields = [
+              form.querySelector('[data-booking-start-date-wrap]'),
+              form.querySelector('[data-booking-time-wrap="start"]'),
+              endDateWrap,
+              form.querySelector('[data-booking-time-wrap="end"]'),
+            ];
+            const singleDayLabels = [
+              getComputedStyle(singleLabel).display !== 'none',
+              getComputedStyle(multiLabel).display === 'none',
+            ];
+            toggle.click();
+            const visible = !endDateWrap.hidden && !endDate.disabled && endDate.required;
+            const multiDayLabels = [
+              getComputedStyle(singleLabel).display === 'none',
+              getComputedStyle(multiLabel).display !== 'none',
+            ];
+            const boxes = fields.map(field => field.getBoundingClientRect());
+            const sameRow = boxes.every(box => Math.abs(box.top - boxes[0].top) < 1);
+            const ordered = boxes.every((box, index) => index === 0 || boxes[index - 1].right <= box.left + 1);
+            const nextDate = new Date(startDate.value + 'T12:00:00Z');
+            nextDate.setUTCDate(nextDate.getUTCDate() + 2);
+            const expected = nextDate.toISOString().slice(0, 10);
+            endDate.value = expected;
+            endDate.dispatchEvent(new Event('input', { bubbles: true }));
+            endDate.dispatchEvent(new Event('change', { bubbles: true }));
+            const submitted = form.elements.ends_at.value.slice(0, 10);
+            toggle.click();
+            const reset = endDateWrap.hidden && endDate.disabled
+              && form.elements.ends_at.value.slice(0, 10) === startDate.value;
+            return [initial, visible, submitted === expected, reset, singleDayLabels, multiDayLabels, sameRow, ordered];
+          })()`);
+          assert.deepEqual(multiDayFields, [[false, true, true], true, true, true, [true, true], [true, true], true, true]);
+          await resize(390);
           const pitchFields = await evaluate(`(() => {
             const form = document.querySelector('#booking-form');
             const row = form.querySelector('.pitch-row');

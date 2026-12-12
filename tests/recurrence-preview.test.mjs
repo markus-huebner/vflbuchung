@@ -77,7 +77,7 @@ test('changing a relevant input requests a new preview with the editing scope', 
   form.elements.scope.value = 'all';
   form.elements.count.value = '4';
   const event = new Event('input');
-  Object.defineProperty(event, 'target', { value: { matches: selector => selector.includes('[name="count"]') } });
+  Object.defineProperty(event, 'target', { value: { matches: selector => selector.includes('[data-booking-end-date]') } });
   form.dispatchEvent(event);
   await delay(310);
   assert.equal(output.value, '05.03.2034');

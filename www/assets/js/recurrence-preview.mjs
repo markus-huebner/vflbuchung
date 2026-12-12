@@ -50,7 +50,7 @@ export function initRecurrencePreview(form) {
   }
 
   const changed = event => {
-    if (event.target.matches('[data-booking-date], [data-booking-time], [name="frequency"], [name="interval"], [name="limit_type"], [name="until"], [name="count"], [name="scope"]')) {
+    if (event.target.matches('[data-booking-date], [data-booking-end-date], [data-booking-multi-day], [data-booking-time], [name="frequency"], [name="interval"], [name="limit_type"], [name="until"], [name="count"], [name="scope"]')) {
       update();
     }
   };

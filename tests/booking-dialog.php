@@ -63,8 +63,32 @@ function checkDateTimeFields(DOMXPath $xpath, string $form): void
             && $dates->item(0)->hasAttribute('required'),
         'Booking forms must have exactly one required date field.'
     );
+    check(
+        $xpath->query($form . '//input[@data-booking-multi-day][@type="checkbox"]')->length === 1
+            && $xpath->query($form . '//input[@data-booking-end-date][@type="date"]')->length === 1
+            && $xpath->query($form . '//*[@data-booking-end-date-wrap][@hidden]')->length === 1
+            && $xpath->evaluate('string(' . $form . '//input[@data-booking-multi-day]/following-sibling::span[1])') === 'mehrtägig'
+            && $xpath->query($form . '//input[@data-booking-multi-day]/ancestor::label/following-sibling::div[@class="row g-2 booking-date-fields"]')->length === 1,
+        'Booking forms must offer an optional multi-day end date.'
+    );
+    $fieldOrder = $xpath->query($form . '//*[@data-booking-dates]//*[@data-booking-start-date-wrap] | '
+        . $form . '//*[@data-booking-dates]//*[@data-booking-time-wrap] | '
+        . $form . '//*[@data-booking-dates]//*[@data-booking-end-date-wrap]');
+    check(
+        $fieldOrder->length === 4
+            && $fieldOrder->item(0)->hasAttribute('data-booking-start-date-wrap')
+            && $fieldOrder->item(1)->getAttribute('data-booking-time-wrap') === 'start'
+            && $fieldOrder->item(2)->hasAttribute('data-booking-end-date-wrap')
+            && $fieldOrder->item(3)->getAttribute('data-booking-time-wrap') === 'end',
+        'Date and time fields must be ordered as start date, start time, end date, end time.'
+    );
     $dateId = $dates->item(0)->getAttribute('id');
-    check($xpath->query($form . '//label[@for="' . $dateId . '"]')->length === 1, "$dateId: Missing date label.");
+    check(
+        $xpath->query($form . '//label[@for="' . $dateId . '"]')->length === 1
+            && $xpath->evaluate('string(' . $form . '//label[@for="' . $dateId . '"]/span[@data-booking-date-label-single])') === 'Datum'
+            && $xpath->evaluate('string(' . $form . '//label[@for="' . $dateId . '"]/span[@data-booking-date-label-multi])') === 'Startdatum',
+        "$dateId: Missing date labels."
+    );
     foreach (['start', 'end'] as $part) {
         $inputs = $xpath->query($form . '//input[@data-booking-time="' . $part . '"]');
         check(

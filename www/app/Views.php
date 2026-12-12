@@ -398,16 +398,33 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
     private static function bookingDateTimeFields(string $prefix, string $startsAt = '', string $endsAt = ''): string
     {
         $dateId = Security::escape($prefix . '-date');
-        $html = '<div class="row g-2" data-booking-dates>'
-            . '<div class="col-md-4"><label class="form-label" for="' . $dateId . '">Datum</label>'
+        $endDateId = Security::escape($prefix . '-end-date');
+        $multiDay = $startsAt !== '' && $endsAt !== '' && substr($startsAt, 0, 10) !== substr($endsAt, 0, 10);
+        $html = '<div data-booking-dates>'
+            . '<label class="calendar-option mb-2">'
+            . '<input class="form-check-input" type="checkbox" data-booking-multi-day'
+            . ($multiDay ? ' checked' : '') . '><span>mehrtägig</span></label>'
+            . '<div class="row g-2 booking-date-fields">'
+            . '<div class="col-12 col-md-4 booking-date-field" data-booking-start-date-wrap>'
+            . '<label class="form-label" for="' . $dateId . '">'
+            . '<span data-booking-date-label-single>Datum</span>'
+            . '<span data-booking-date-label-multi>Startdatum</span></label>'
             . '<input class="form-control" id="' . $dateId . '" type="date" data-booking-date value="'
             . Security::escape(substr($startsAt, 0, 10)) . '" required></div>';
         foreach ([
             ['part' => 'start', 'label' => 'Beginn', 'name' => 'starts_at', 'value' => $startsAt],
             ['part' => 'end', 'label' => 'Ende', 'name' => 'ends_at', 'value' => $endsAt],
         ] as $field) {
+            if ($field['part'] === 'end') {
+                $html .= '<div class="col-12 col-md-4 booking-date-field" data-booking-end-date-wrap'
+                    . ($multiDay ? '' : ' hidden') . '>'
+                    . '<label class="form-label" for="' . $endDateId . '">Enddatum</label>'
+                    . '<input class="form-control" id="' . $endDateId . '" type="date" data-booking-end-date'
+                    . ' value="' . Security::escape(substr($endsAt, 0, 10)) . '"'
+                    . ($multiDay ? ' required' : ' disabled') . '></div>';
+            }
             $id = Security::escape($prefix . '-' . $field['part'] . '-time');
-            $html .= '<div class="col-md-4"><label class="form-label" for="' . $id . '">'
+            $html .= '<div class="col-12 col-md-4 booking-date-field" data-booking-time-wrap="' . $field['part'] . '"><label class="form-label" for="' . $id . '">'
                 . $field['label'] . '</label>'
                 . '<div class="time-input-wrap" data-time-picker>'
                 . '<input class="form-control time-picker-input" id="' . $id . '" type="text" inputmode="text"'
@@ -423,7 +440,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . Security::escape($field['value']) . '">';
         }
 
-        return $html . '</div>';
+        return $html . '</div></div>';
     }
 
     private static function eventDialog(?array $user, string $csrf): string

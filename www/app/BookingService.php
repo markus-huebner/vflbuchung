@@ -1886,8 +1886,8 @@ final class BookingService
     {
         $start = Recurrence::parseLocalDateTime((string) ($data['starts_at'] ?? ''));
         $end = Recurrence::parseLocalDateTime((string) ($data['ends_at'] ?? ''));
-        if ($end <= $start || $start->format('Y-m-d') !== $end->format('Y-m-d')) {
-            throw new RuntimeException('Bitte gib einen gültigen Beginn und ein gültiges Ende am selben Tag an.');
+        if ($end <= $start) {
+            throw new RuntimeException('Bitte gib einen gültigen Beginn und ein gültiges Ende an.');
         }
         $input = ['start' => $start, 'end' => $end, 'rule' => $this->recurrenceRule($data, false, $start)];
         $id = $data['occurrence_id'] ?? '';
@@ -1971,9 +1971,6 @@ final class BookingService
             $start = Recurrence::fromDatabase($row['starts_at'])
                 ->setTimezone(new DateTimeZone('Europe/Berlin'))->add($shift);
             $end = $start->modify('+' . $duration . ' seconds');
-            if ($start->format('Y-m-d') !== $end->format('Y-m-d')) {
-                throw new RuntimeException('Buchungen müssen am selben Tag enden.');
-            }
             $schedule[] = ['start' => $start, 'end' => $end];
         }
         if ($schedule === []) {
@@ -2157,9 +2154,6 @@ final class BookingService
             $nextNumber = (int) $maximum->fetchColumn() + 1;
             $updated = [];
             foreach ($schedule as $index => $dates) {
-                if ($dates['start']->format('Y-m-d') !== $dates['end']->format('Y-m-d')) {
-                    throw new RuntimeException('Buchungen müssen am selben Tag enden.');
-                }
                 $values = $input['details'] + [
                     'starts_at' => Recurrence::toDatabase($dates['start']),
                     'ends_at' => Recurrence::toDatabase($dates['end']),
@@ -2316,10 +2310,6 @@ final class BookingService
         if ($end <= $start) {
             throw new RuntimeException('Das Ende muss nach dem Beginn liegen.');
         }
-        if ($start->format('Y-m-d') !== $end->format('Y-m-d')) {
-            throw new RuntimeException('Buchungen müssen am selben Tag enden.');
-        }
-
         return [
             'resource_mode' => $resourceMode,
             'resource_ids' => $resourceIds,
