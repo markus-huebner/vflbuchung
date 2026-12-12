@@ -38,6 +38,11 @@ $data = "E-Junioren\tSportzentrum\tKaufering\t03.10.2026\t18:00\t1\tVfL Kauferin
     . "Herren\tSportzentrum\tKaufering\t06.10.2026\t10:00\t7\tVfL Kaufering\tGast\n";
 $rows = SpielplusImport::parse("\xFF\xFE" . mb_convert_encoding($header . $data, 'UTF-16LE', 'UTF-8'));
 check(count($rows) === 7, 'The preview must include every record.');
+$filenameHtml = Views::spielplusImport('csrf', $rows, $importer->mappings($rows), [], null, 'spielplan <test>.csv');
+check(str_contains($filenameHtml, 'Ausgewählte Datei: <strong>spielplan &lt;test&gt;.csv</strong>'),
+    'The preview must display and escape the uploaded filename.');
+check(!str_contains(Views::spielplusImport('csrf', [], [], [], null, 'alt.csv'), 'alt.csv'),
+    'A filename must not be shown without a preview.');
 check(array_column($rows, 'status') === [
     'Importieren', 'Importieren', 'Nicht in Kaufering', 'Nicht in Kaufering',
     'Altersklasse nicht erkannt', 'Datum oder Uhrzeit ungültig', 'Importieren',
@@ -186,7 +191,8 @@ try {
     $importer->import($badRows, $map, $actor, ['0', '1']);
     throw new RuntimeException('An invalid booking should fail.');
 } catch (RuntimeException $exception) {
-    check(str_contains($exception->getMessage(), 'Spielauswahl'), 'Invalid and previously imported bookings must be rejected: ' . $exception->getMessage());
+    check(str_contains($exception->getMessage(), 'Spielauswahl') || str_contains($exception->getMessage(), 'Spielvorschau'),
+        'Invalid and previously imported bookings must be rejected: ' . $exception->getMessage());
 }
 check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 3, 'A failed batch must roll back earlier bookings.');
 $longParsed = SpielplusImport::parse($header . "E-Junioren\tSportzentrum\tKaufering\t07.10.2026\t18:00\t8\tVfL Kaufering\t" . str_repeat('Ä', 200) . "\n");
@@ -263,6 +269,17 @@ check($importer->import($duplicates, [$teamKey => [$pitch]], $actor, ['2', '5', 
 $rechecked = $importer->classify($duplicates);
 check($rechecked[2]['status'] === 'Bereits importiert' && $rechecked[3]['status'] === 'Duplikat in der Datei'
     && $rechecked[5]['status'] === 'Importieren', 'Repeated imports must identify saved keys but allow empty keys.');
+check(isset($importer->mappings([$rechecked[2]])[$teamKey]),
+    'Team settings must be available even when all games are already imported.');
+check(isset($importer->mappings([$rechecked[0]])[$teamKey]),
+    'Team settings must be available for postponed games.');
+$unknownTeam = $rechecked[0];
+$unknownTeam['Heimmannschaft'] = 'Weitere Mannschaft';
+$unknownTeam['Mannschaftsart'] = 'Unbekannt';
+$unknownKey = SpielplusImport::teamKey($unknownTeam['Heimmannschaft'], $unknownTeam['Mannschaftsart']);
+check(array_key_exists($unknownKey, $importer->mappings([$unknownTeam]))
+    && $importer->mappings([$unknownTeam])[$unknownKey]['duration'] === null,
+    'Teams with an unknown age category must be editable without inventing a duration.');
 try {
     $importer->import($duplicates, [$teamKey => [$pitch]], $actor, ['2']);
     throw new RuntimeException('A duplicate import should fail.');
@@ -302,6 +319,31 @@ check((string) $pdo->query("SELECT resource_id FROM booking_resource_assignments
     'The updated booking must use the current pitch mapping.');
 check($importer->classify($changedRows)[0]['status'] === 'Bereits importiert',
     'After an update the current source data must become the new baseline.');
+$importer->saveMapping($importer->classify($changedRows), $teamKey, [], '30', '75', 'E1 Kaufering');
+$emptyMapping = $importer->classify($changedRows);
+check($emptyMapping[0]['status'] === 'Geändert' && $emptyMapping[0]['changes']['Plätze']['new'] === 'Keine',
+    'Removing every mapped pitch must display the proposed change but require a new assignment.');
+$importer->saveMapping($emptyMapping, $teamKey, [$pitch2], '30', '75', 'E1 Kaufering');
+check($importer->classify($changedRows)[0]['status'] === 'Bereits importiert', 'Reverting a mapping must remove its pitch change.');
+$importer->saveMapping($importer->classify($changedRows), $teamKey, [$pitch], '30', '75', 'E1 Kaufering');
+$pitchChanged = $importer->classify($changedRows);
+check($pitchChanged[0]['status'] === 'Geändert'
+    && $pitchChanged[0]['changes']['Plätze'] === ['old' => 'Zweiter Platz', 'new' => 'Testplatz'],
+    'Changed team assignments must be shown as old and new pitches for imported games.');
+$pitchHtml = Views::spielplusImport('csrf', $pitchChanged, $importer->mappings($pitchChanged), [
+    ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
+]);
+check(str_contains($pitchHtml, 'Alt: Zweiter Platz<br>Neu: Testplatz'), 'The preview must display the changed pitch.');
+check((string) $pdo->query("SELECT resource_id FROM booking_resource_assignments WHERE occurrence_id = {$occurrenceId}")->fetchColumn() === $pitch2,
+    'Saving a team mapping must not immediately change the existing booking.');
+$importer->import($pitchChanged, [$teamKey => [$pitch]], $actor, ['0']);
+$pitchUpdated = $pdo->query("SELECT title, starts_at, ends_at, game_start_time, private_notes FROM booking_occurrences WHERE id = {$occurrenceId}")->fetch();
+check($pitchUpdated['title'] === $updated['title'] && $pitchUpdated['starts_at'] === $updated['starts_at']
+    && $pitchUpdated['game_start_time'] === $updated['game_start_time'] && $pitchUpdated['private_notes'] === 'Notiz behalten'
+    && (string) $pdo->query("SELECT resource_id FROM booking_resource_assignments WHERE occurrence_id = {$occurrenceId}")->fetchColumn() === $pitch,
+    'A pitch-only update must change the assignment and preserve the other booking data.');
+check($importer->classify($changedRows)[0]['status'] === 'Bereits importiert', 'Updated pitch assignments must no longer be marked changed.');
+$importer->saveMapping($importer->classify($changedRows), $teamKey, [$pitch2], '30', '75', 'E1 Kaufering');
 $postponed = $changedRows;
 $postponed[0]['Spielstätte'] = 'VERLEGT';
 check($importer->classify($postponed)[0]['status'] === 'Spiel verlegt',
@@ -310,8 +352,13 @@ $legacyRow = [$duplicates[4]];
 $pdo->prepare('UPDATE spielplus_import_keys SET source_data = NULL WHERE game_key = ?')
     ->execute([hash('sha256', '8')]);
 $legacyRow[0]['Uhrzeit'] = '20:00';
-check($importer->classify($legacyRow)[0]['status'] === 'Bereits importiert',
-    'Legacy imports without source data must remain protected from duplicate imports.');
+$legacyChanged = $importer->classify($legacyRow);
+check($legacyChanged[0]['status'] === 'Geändert' && array_keys($legacyChanged[0]['changes']) === ['Plätze'],
+    'Legacy imports without source data must detect pitch changes without inventing source changes.');
+$importer->import($legacyChanged, [$teamKey => [$pitch2]], $actor, ['0']);
+check($importer->classify($legacyRow)[0]['status'] === 'Bereits importiert'
+    && $pdo->query("SELECT source_data FROM spielplus_import_keys WHERE game_key = SHA2('8', 256)")->fetchColumn() === null,
+    'Updating legacy pitches must not establish an unverified source baseline or create duplicates.');
 $stale = $importer->classify($changedRows);
 $later = $changedRows;
 $later[0]['Uhrzeit'] = '20:00';

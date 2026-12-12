@@ -42,7 +42,14 @@ test('dialog saves selections persistently, updates preview and discards cancell
     dataset: { spielplusPreviewRow: 'team1', spielplusRowIndex: '0' },
     classList: { toggle: (name, value) => { row.skipped = value; } },
     querySelector: selector => ({ '[data-spielplus-status]': status })[selector],
+    addEventListener: (event, handler) => { callbacks[`row:${event}`] = handler; },
   };
+  const games = [
+    { value: '2', checked: true, disabled: false, dataset: { spielplusGame: 'team1' },
+      closest: () => row, addEventListener() {} },
+    { value: '3', checked: false, disabled: false, dataset: { spielplusGame: 'team1' },
+      closest: () => row, addEventListener() {} },
+  ];
   const start = {};
   const end = {};
   const title = {};
@@ -55,6 +62,7 @@ test('dialog saves selections persistently, updates preview and discards cancell
   const toggle = Object.assign(element('toggle'), {
     getAttribute: () => 'spielplus-preview-0',
     setAttribute: (name, value) => { toggle[name] = value; },
+    closest: () => row,
   });
   const mapping = {
     dataset: { spielplusMapping: 'team1' },
@@ -73,7 +81,7 @@ test('dialog saves selections persistently, updates preview and discards cancell
     getElementById: () => details,
     querySelector: () => null,
     querySelectorAll: selector => ({
-      '[data-spielplus-game]': [],
+      '[data-spielplus-game]': games,
       '[data-spielplus-team-select]': [],
       '[data-spielplus-mapping]': [mapping],
       '[data-spielplus-preview-pitches]': [preview, other],
@@ -83,6 +91,8 @@ test('dialog saves selections persistently, updates preview and discards cancell
     })[selector],
   };
   const previousFetch = globalThis.fetch;
+  const previousStorage = globalThis.sessionStorage;
+  const previousWindow = globalThis.window;
   let submitted;
   globalThis.fetch = async (url, options) => {
     submitted = options.body;
@@ -96,6 +106,18 @@ test('dialog saves selections persistently, updates preview and discards cancell
     callbacks['toggle:click']();
     assert.equal(details.hidden, true);
     assert.equal(toggle['aria-expanded'], 'false');
+    const cell = { closest: () => null };
+    callbacks['row:dblclick']({ target: cell });
+    assert.equal(details.hidden, false);
+    assert.equal(toggle['aria-expanded'], 'true');
+    callbacks['row:dblclick']({ target: cell });
+    assert.equal(details.hidden, true);
+    assert.equal(toggle['aria-expanded'], 'false');
+    callbacks['row:dblclick']({ target: { closest: () => toggle } });
+    assert.equal(details.hidden, true);
+    callbacks['row:dblclick']({ target: cell });
+    callbacks['toggle:click']();
+    assert.equal(details.hidden, true);
     callbacks['edit:click']();
     assert.equal(dialog.open, true);
     inputs[0].checked = inputs[1].checked = true;
@@ -104,6 +126,7 @@ test('dialog saves selections persistently, updates preview and discards cancell
     internalName.value = 'E1';
     await callbacks['save:click']();
     assert.deepEqual(submitted.getAll('resource_ids[]'), ['1', '2']);
+    assert.deepEqual(submitted.getAll('selected_games[]'), ['2']);
     assert.equal(submitted.get('team_key'), 'team1');
     assert.equal(submitted.get('warmup'), '30');
     assert.equal(submitted.get('internal_name'), 'E1');
@@ -131,8 +154,22 @@ test('dialog saves selections persistently, updates preview and discards cancell
     assert.equal(error.hidden, false);
     callbacks['dialog:close']();
     assert.equal(inputs[1].checked, true);
+    let reloaded = false;
+    let storedFilters;
+    globalThis.sessionStorage = { setItem: (key, value) => { storedFilters = [key, value]; } };
+    globalThis.window = { location: { reload: () => { reloaded = true; } } };
+    globalThis.fetch = async (url, options) => {
+      submitted = options.body;
+      return { ok: true, json: async () => ({ success: true, refresh: true }) };
+    };
+    await callbacks['save:click']();
+    assert.deepEqual(submitted.getAll('selected_games[]'), ['2']);
+    assert.deepEqual(storedFilters, ['spielplus-filters', '']);
+    assert.equal(reloaded, true);
   } finally {
     globalThis.fetch = previousFetch;
+    globalThis.sessionStorage = previousStorage;
+    globalThis.window = previousWindow;
   }
 });
 

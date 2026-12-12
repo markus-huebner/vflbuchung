@@ -90,7 +90,9 @@ final class Views
 </html>';
     }
 
-    public static function spielplusImport(string $csrf, array $rows, array $mapping, array $resources, ?array $selection = null): string
+    public static function spielplusImport(
+        string $csrf, array $rows, array $mapping, array $resources, ?array $selection = null, ?string $filename = null
+    ): string
     {
         $escape = static fn(string $value): string => Security::escape($value);
         $html = '<section class="panel-card p-4"><h1 class="h3">SpielPlus-Import</h1>'
@@ -104,9 +106,10 @@ final class Views
             return $html;
         }
         $html .= '<section class="panel-card p-4 mt-3"><h2 class="h4">Vorschau: ' . count($rows) . ' Datensätze</h2>'
+            . ($filename !== null && $filename !== '' ? '<p>Ausgewählte Datei: <strong>' . $escape($filename) . '</strong></p>' : '')
             . '<p>Nur VfL-Heimspiele in Kaufering mit gültigen Angaben werden importiert. '
             . 'Verlegte und unveränderte bereits importierte Spiele werden ausgeschlossen. Geänderte Spiele können aktualisiert werden. '
-            . 'Bei früheren Importen ohne gespeicherte Spieldaten ist kein Änderungsvergleich möglich; Spiele ohne Kennung können nicht auf Duplikate geprüft werden. '
+            . 'Bei früheren Importen ohne gespeicherte Spieldaten ist kein Vergleich der SpielPlus-Daten möglich; Spiele ohne Kennung können nicht auf Duplikate geprüft werden. '
             . 'Warm-up und Spieldauer können je Mannschaft angepasst werden. Überschneidungen werden nicht verhindert.</p>'
             . '<form method="post" action="/?action=spielplus-import">'
             . '<input type="hidden" name="_csrf" value="' . $escape($csrf) . '">';
@@ -140,7 +143,7 @@ final class Views
                     }
                 }
                 $html .= '</ul></td><td><span data-spielplus-warmup-label>' . (int) $team['warmup']
-                    . '</span> Min.</td><td><span data-spielplus-duration-label>' . (int) $team['duration']
+                    . '</span> Min.</td><td><span data-spielplus-duration-label>' . ($team['duration'] === null ? '–' : (string) (int) $team['duration'])
                     . '</span> Min.</td><td><input class="form-check-input" type="checkbox" data-spielplus-team-select="'
                     . $escape($key) . '" aria-label="' . $escape('Alle Spiele ' . $team['age'] . ' – ' . $team['team'] . ' auswählen')
                     . '"></td><td><button class="btn btn-sm btn-outline-primary" type="button" data-spielplus-edit>'
@@ -167,7 +170,7 @@ final class Views
                     . '_warmup" data-spielplus-warmup value="' . (int) $team['warmup'] . '"></div>'
                     . '<div class="mt-3"><label class="form-label" for="' . $escape($key) . '_duration">Spieldauer (Minuten)</label>'
                     . '<input class="form-control" type="number" min="1" max="720" step="1" required id="' . $escape($key)
-                    . '_duration" data-spielplus-duration value="' . (int) $team['duration'] . '"></div>'
+                    . '_duration" data-spielplus-duration value="' . ($team['duration'] === null ? '' : (string) (int) $team['duration']) . '"></div>'
                     . '<p class="text-danger mt-2 mb-0" role="alert" data-spielplus-error hidden></p></div>'
                     . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-spielplus-cancel>Abbrechen</button>'
                     . '<button type="button" class="btn btn-primary" data-spielplus-save>Speichern</button></div></dialog></td></tr>';
@@ -197,7 +200,8 @@ final class Views
             $changed = $row['status'] === 'Geändert';
             $eligible = $row['status'] === 'Importieren' || $changed;
             $key = SpielplusImport::teamKey($row['Heimmannschaft'], $row['Mannschaftsart']);
-            $titleTruncated = mb_strlen(($mapping[$key]['internal_name'] ?? $row['Heimmannschaft']) . ' / ' . $row['Gastmannschaft']) > 180;
+            $titleTruncated = !isset($row['booking_preview'])
+                && mb_strlen(($mapping[$key]['internal_name'] ?? $row['Heimmannschaft']) . ' / ' . $row['Gastmannschaft']) > 180;
             $names = [];
             foreach ($mapping[$key]['ids'] ?? [] as $id) {
                 if (isset($pitchNames[$id])) {
@@ -227,7 +231,7 @@ final class Views
                 $html .= '<td' . ($field === 'status' && $eligible ? ' data-spielplus-status' : '') . '>'
                     . $escape($value) . '</td>';
             }
-            $booking = SpielplusImport::bookingData($row, $mapping[$key] ?? null);
+            $booking = $row['booking_preview'] ?? SpielplusImport::bookingData($row, $mapping[$key] ?? null);
             $html .= '<td>';
             if ($booking !== null) {
                 $html .= '<button class="btn btn-sm btn-outline-secondary" type="button" data-spielplus-toggle aria-expanded="false" aria-controls="spielplus-preview-' . $index . '">▾ Vorschau</button>'
@@ -246,7 +250,7 @@ final class Views
                     . $escape($names === [] ? 'Noch nicht zugeordnet' : implode(', ', $names)) . '</dd>'
                     . '</dl>';
                 if ($changed) {
-                    $html .= '<h4 class="h6 mt-3">Geänderte SpielPlus-Daten</h4><dl class="spielplus-preview-details mb-0">';
+                    $html .= '<h4 class="h6 mt-3">Geänderte Daten</h4><dl class="spielplus-preview-details mb-0">';
                     foreach ($row['changes'] as $field => $difference) {
                         $html .= '<dt>' . $escape($field) . '</dt><dd>Alt: ' . $escape($difference['old'])
                             . '<br>Neu: ' . $escape($difference['new']) . '</dd>';

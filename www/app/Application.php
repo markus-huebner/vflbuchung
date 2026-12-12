@@ -282,13 +282,37 @@ final class Application
                 throw new RuntimeException('Die Platzauswahl oder Vorschau ist ungültig.');
             }
             $importer = new SpielplusImport($this->pdo, $this->bookings);
+            $before = $importer->classify($rows);
             $previews = $importer->saveMapping(
-                $importer->classify($rows), $key, $ids, $_POST['warmup'] ?? null, $_POST['duration'] ?? null, $_POST['internal_name'] ?? null
+                $before, $key, $ids, $_POST['warmup'] ?? null, $_POST['duration'] ?? null, $_POST['internal_name'] ?? null
             );
+            $after = $importer->classify($rows);
+            $refresh = false;
+            foreach ($after as $index => $row) {
+                if ($row['status'] !== $before[$index]['status']
+                    || ($row['changes'] ?? []) !== ($before[$index]['changes'] ?? [])) {
+                    $refresh = true;
+                    break;
+                }
+            }
+            if ($refresh) {
+                $selected = $_POST['selected_games'] ?? [];
+                if (!is_array($selected)) {
+                    throw new RuntimeException('Die Spielauswahl ist ungültig.');
+                }
+                $selected = array_values(array_filter($selected, 'is_string'));
+                foreach ($after as $index => $row) {
+                    if ($row['status'] === 'Geändert' && $before[$index]['status'] === 'Bereits importiert') {
+                        $selected[] = (string) $index;
+                    }
+                }
+                $_SESSION['_spielplus_rows'] = $after;
+                $_SESSION['_spielplus_selection'] = array_values(array_unique($selected));
+            }
             if (isset($_SESSION['_spielplus_mapping']) && is_array($_SESSION['_spielplus_mapping'])) {
                 $_SESSION['_spielplus_mapping'][$key] = $ids;
             }
-            echo json_encode(['success' => true, 'previews' => $previews], JSON_THROW_ON_ERROR);
+            echo json_encode(['success' => true, 'previews' => $previews, 'refresh' => $refresh], JSON_THROW_ON_ERROR);
             return;
         }
 
@@ -481,7 +505,7 @@ final class Application
         switch ($action) {
             case 'spielplus-preview':
                 $this->requireRole(['admin', 'manager']);
-                unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'], $_SESSION['_spielplus_selection']);
+                unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'], $_SESSION['_spielplus_selection'], $_SESSION['_spielplus_filename']);
                 $file = $_FILES['spielplan'] ?? null;
                 if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
                     || !is_uploaded_file((string) ($file['tmp_name'] ?? ''))) {
@@ -495,6 +519,8 @@ final class Application
                     throw new RuntimeException('Die Datei konnte nicht gelesen werden.');
                 }
                 $_SESSION['_spielplus_rows'] = SpielplusImport::parse($contents);
+                $filename = is_string($file['name'] ?? null) ? $file['name'] : '';
+                $_SESSION['_spielplus_filename'] = basename(str_replace('\\', '/', $filename));
                 $this->redirect('/?page=spielplus');
 
             case 'spielplus-import':
@@ -508,7 +534,7 @@ final class Application
                 $_SESSION['_spielplus_mapping'] = $mapping;
                 $_SESSION['_spielplus_selection'] = array_values(array_filter($selection, 'is_string'));
                 $count = (new SpielplusImport($this->pdo, $this->bookings))->import($rows, $mapping, $actor, $selection);
-                unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'], $_SESSION['_spielplus_selection']);
+                unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'], $_SESSION['_spielplus_selection'], $_SESSION['_spielplus_filename']);
                 $_SESSION['_flash'] = ['type' => 'info', 'message' => $count . ' Spiele wurden importiert oder aktualisiert.'];
                 $this->redirect('/?page=spielplus');
 
@@ -1104,7 +1130,8 @@ final class Application
                 }
                 unset($team);
                 $content = Views::spielplusImport(
-                    $this->csrf, $rows, $mapping, $this->resources->all(), $_SESSION['_spielplus_selection'] ?? null
+                    $this->csrf, $rows, $mapping, $this->resources->all(), $_SESSION['_spielplus_selection'] ?? null,
+                    $_SESSION['_spielplus_filename'] ?? null
                 );
                 break;
 

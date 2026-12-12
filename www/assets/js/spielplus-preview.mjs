@@ -1,6 +1,13 @@
 export function initSpielplusPreview(root) {
   const table = root.querySelector('[data-spielplus-table]');
-  for (const filter of root.querySelectorAll('[data-spielplus-filter]')) {
+  const filters = Array.from(root.querySelectorAll('[data-spielplus-filter]'));
+  const savedFilters = globalThis.sessionStorage?.getItem('spielplus-filters');
+  if (savedFilters !== null && savedFilters !== undefined) {
+    const active = savedFilters.split(',');
+    filters.forEach(filter => { filter.checked = active.includes(filter.dataset.spielplusFilter); });
+    globalThis.sessionStorage.removeItem('spielplus-filters');
+  }
+  for (const filter of filters) {
     const updateFilter = () => table.classList.toggle(`spielplus-hide-${filter.dataset.spielplusFilter}`, !filter.checked);
     filter.addEventListener('change', updateFilter);
     updateFilter();
@@ -8,10 +15,14 @@ export function initSpielplusPreview(root) {
   const all = root.querySelector('[data-spielplus-select-all]');
   const games = Array.from(root.querySelectorAll('[data-spielplus-game]')).filter(game => !game.disabled);
   for (const button of root.querySelectorAll('[data-spielplus-toggle]')) {
-    button.addEventListener('click', () => {
+    const togglePreview = () => {
       const preview = root.getElementById(button.getAttribute('aria-controls'));
       preview.hidden = !preview.hidden;
       button.setAttribute('aria-expanded', String(!preview.hidden));
+    };
+    button.addEventListener('click', togglePreview);
+    button.closest('tr').addEventListener('dblclick', event => {
+      if (!event.target.closest('button, input, select, textarea, a, label')) togglePreview();
     });
   }
   const teamSelections = Array.from(root.querySelectorAll('[data-spielplus-team-select]'));
@@ -123,6 +134,7 @@ export function initSpielplusPreview(root) {
       data.append('duration', duration.value);
       data.append('internal_name', internalName.value);
       inputs.filter(input => input.checked).forEach(input => data.append('resource_ids[]', input.value));
+      games.filter(game => game.checked).forEach(game => data.append('selected_games[]', game.value));
       error.hidden = true;
       save.disabled = true;
       cancel.disabled = true;
@@ -130,6 +142,12 @@ export function initSpielplusPreview(root) {
         const response = await fetch('/?api=spielplus-mapping', { method: 'POST', body: data });
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || 'Die Zuordnung konnte nicht gespeichert werden.');
+        if (result.refresh) {
+          globalThis.sessionStorage?.setItem('spielplus-filters', filters.filter(filter => filter.checked)
+            .map(filter => filter.dataset.spielplusFilter).join(','));
+          window.location.reload();
+          return;
+        }
         saved = inputs.map(input => input.checked);
         savedWarmup = warmup.value;
         savedDuration = duration.value;
