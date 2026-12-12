@@ -105,18 +105,24 @@ function checkDateTimeFields(DOMXPath $xpath, string $form): void
     }
 }
 
-function checkRequiredTitle(DOMXPath $xpath, string $form): void
+function checkRequiredTitle(DOMXPath $xpath, string $form, bool $checkNonWhitespace = true): void
 {
     $fields = $xpath->query($form . '//textarea[@name="combined_title"]');
-    check($fields->length === 1, 'The booking form must offer one multi-line title field.');
+    check($fields->length === 1, 'The dialog must offer one title field.');
     $field = $fields->item(0);
     check($field instanceof DOMElement, 'The title field must be a textarea element.');
     check($field->hasAttribute('required'), 'The team / note field must be required.');
+    if ($checkNonWhitespace) {
+        check(
+            $field->hasAttribute('data-required-non-whitespace'),
+            'Whitespace-only team / note values must be rejected.'
+        );
+    }
+    check($field->getAttribute('rows') === '1', 'The team / note field must start on one line.');
     check(
-        $field->hasAttribute('data-required-non-whitespace'),
-        'Whitespace-only team / note values must be rejected.'
+        $field->getAttribute('placeholder') === 'Mannschaft bzw. Mannschaft / Gegner',
+        'The team / note field must show the correct hint.'
     );
-    check((int) $field->getAttribute('rows') >= 2, 'The team / note field must be multi-line.');
     check(
         $xpath->evaluate('string(' . $form . '//label[@for="' . $field->getAttribute('id') . '"])') === 'Mannschaft / Hinweis',
         'The title field must be labelled Mannschaft / Hinweis.'
@@ -195,6 +201,9 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
     );
     checkDateTimeFields($xpath, $form);
     checkRequiredTitle($xpath, $form);
+    if ($trainer) {
+        checkRequiredTitle($xpath, '//*[@id="own-text-form"]', false);
+    }
     check(
         $xpath->query($form . '//*[@id="recurrence-fields"]/div[contains(@class, "row")][./div[1][contains(@class, "col-sm-4")]//*[@id="frequency"]][./div[2][@data-recurrence-interval][contains(@class, "col-sm-4")]//*[@id="interval"]][./div[3][@id="weekday-choices"][contains(@class, "col-sm-4")]//*[@id="recurrence-weekday"]]')->length === 1
             && $xpath->query($form . '//*[@data-recurrence-interval][@hidden]')->length === 1,

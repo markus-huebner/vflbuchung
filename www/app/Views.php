@@ -366,7 +366,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
     <div class="row g-3">
       <input type="hidden" id="resource-mode" name="resource_mode" value="pitch">
       <div class="col-md-4" id="booking-event-type-choice"><label class="form-label" for="event-type-select">Kategorie</label><select class="form-select" id="event-type-select" name="event_type">' . $eventTypes . '<option value="bus" hidden>Fahrzeug</option></select></div>
-      <div class="col-12"><label class="form-label" id="booking-title-label" for="event-title">Mannschaft / Hinweis</label><textarea class="form-control" id="event-title" name="combined_title" maxlength="180" rows="2" required data-required-non-whitespace data-initial-value=""></textarea><input type="hidden" name="title"><input type="hidden" name="team_name"></div>
+      <div class="col-12"><label class="form-label" id="booking-title-label" for="event-title">Mannschaft / Hinweis</label><textarea class="form-control" id="event-title" name="combined_title" maxlength="180" rows="1" placeholder="Mannschaft bzw. Mannschaft / Gegner" required data-required-non-whitespace data-initial-value=""></textarea><input type="hidden" name="title"><input type="hidden" name="team_name"></div>
       <div class="col-12">' . self::bookingDateTimeFields('booking') . '</div>
       <div class="col-12">
         <div id="resource-choices" class="resource-choices mt-2"></div>
@@ -444,7 +444,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '<input type="hidden" name="occurrence_id"><input type="hidden" name="original_title">'
                 . '<input type="hidden" name="original_team_name"><input type="hidden" name="original_private_notes">'
                 . '<div class="mb-3"><label class="form-label" for="own-text-title">Mannschaft / Hinweis</label>'
-                . '<textarea class="form-control" id="own-text-title" name="combined_title" rows="2" maxlength="303" required></textarea></div>'
+                . '<textarea class="form-control" id="own-text-title" name="combined_title" rows="1" maxlength="303" placeholder="Mannschaft bzw. Mannschaft / Gegner" required></textarea></div>'
                 . '<div class="mb-3"><label class="form-label" for="own-text-notes">Interne Notiz (optional)</label>'
                 . '<textarea class="form-control" id="own-text-notes" name="private_notes" rows="2" maxlength="4000"></textarea></div>'
                 . '<div class="mb-3" data-own-text-scope hidden><label class="form-label" for="own-text-scope">Änderungsumfang</label>'
