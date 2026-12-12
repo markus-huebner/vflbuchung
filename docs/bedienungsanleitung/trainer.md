@@ -6,7 +6,7 @@ Diese Anleitung beschreibt die für Trainer verfügbaren Funktionen. Melde dich 
 
 ![Kalenderansicht mit Belegungsplan und eigener Anfrageübersicht](bilder/trainer-kalender.png)
 
-Im Menü des Kalenders wechselst du zwischen **Platzbelegung** und **Fahrzeugkalender**. Über die Pfeile wechselst du zum vorherigen oder nächsten Zeitraum, **Heute** springt zum aktuellen Datum und das Datumsfeld öffnet die Datumsauswahl. **Tag** und **Woche** wählst du im Ansichtsmenü; dort kannst du in der Tagesansicht auch **Ganzen Tag anzeigen** einschalten. Ein Klick auf einen Kalendereintrag öffnet dessen Details.
+Im Menü des Kalenders wechselst du zwischen **Platzbelegung** und **Fahrzeugkalender**. Über die Pfeile wechselst du zum vorherigen oder nächsten Zeitraum, **Heute** springt zum aktuellen Datum und das Datumsfeld öffnet die Datumsauswahl. **Tag** und **Woche** wählst du im Ansichtsmenü. Die Tagesansicht zeigt standardmäßig 10:00 bis 21:00 Uhr und erweitert den Zeitraum automatisch, wenn ein Termin darüber hinausgeht. Ein Klick auf einen Kalendereintrag öffnet dessen Details.
 
 Die Anfrageübersicht zeigt standardmäßig deine offenen Anfragen. **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Anfragen ein. Längere Listen sind in Seiten mit jeweils zehn Einträgen aufgeteilt; Termine, die mehr als drei Monate zurückliegen, werden nicht angezeigt. Ziehe den Trenner neben dem Kalender, um die Breite der Übersicht zu ändern. Die gewählte Breite bleibt im aktuellen Browserfenster erhalten.
 

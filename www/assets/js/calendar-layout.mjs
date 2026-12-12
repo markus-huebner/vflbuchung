@@ -5,13 +5,28 @@ const berlinTime = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
-export const DEFAULT_DAY_START_HOUR = 9;
+export const DEFAULT_DAY_START_HOUR = 10;
 export const DEFAULT_DAY_END_HOUR = 21;
 export const DAY_HOUR_HEIGHT = 51.2;
 
 function minutesOfDay(value) {
   const parts = Object.fromEntries(berlinTime.formatToParts(new Date(value)).map(part => [part.type, part.value]));
   return Number(parts.hour) * 60 + Number(parts.minute);
+}
+
+export function dayHourRange(events, date) {
+  let firstHour = DEFAULT_DAY_START_HOUR;
+  let lastHour = DEFAULT_DAY_END_HOUR;
+  for (const event of events) {
+    const segment = eventDaySegment(event, date);
+    if (!segment) continue;
+    const start = minutesOfDay(segment.start);
+    let end = minutesOfDay(segment.end);
+    if (end === 0 && new Date(segment.end) > new Date(segment.start)) end = 24 * 60;
+    firstHour = Math.min(firstHour, Math.floor(start / 60));
+    lastHour = Math.max(lastHour, Math.ceil(end / 60));
+  }
+  return { firstHour, lastHour };
 }
 
 export function eventDaySegment(event, date) {

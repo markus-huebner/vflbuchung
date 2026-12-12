@@ -98,7 +98,7 @@ try {
   const resize = width => command('Emulation.setDeviceMetricsOverride', {
     width, height: 900, deviceScaleFactor: 1, mobile: width <= 700,
   });
-  const checkHourGrid = async (type, fullDay = false) => {
+  const checkHourGrid = async (type) => {
     const metrics = await evaluate(`(() => {
       const root = document.querySelector('#${type}-day');
       const hours = Array.from(root.querySelectorAll('.resource-time-axis .resource-hour'));
@@ -111,8 +111,8 @@ try {
         headingHeight: root.querySelector('.resource-time-axis-heading').getBoundingClientRect().height,
       };
     })()`);
-    const first = fullDay ? 0 : 9;
-    const last = fullDay ? 24 : 21;
+    const first = 10;
+    const last = 21;
     assert.deepEqual(metrics.labels, Array.from({ length: last - first }, (_, index) => `${String(first + index).padStart(2, '0')}:00`));
     const hourHeight = Math.max(64 * 0.8, (metrics.viewportHeight - metrics.headingHeight - 4) / (last - first));
     assert.ok(Math.abs(metrics.rowHeight - hourHeight) < 0.05, JSON.stringify(metrics));
@@ -325,8 +325,8 @@ try {
     }
     await open();
     assert.equal(await evaluate(`(() => { const r=document.querySelector('[data-calendar-actions-panel]').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);
-    assert.equal(await evaluate(`document.querySelector('#full-day-toggle-wrap').closest('[data-calendar-view-group]') !== null`), true);
-    assert.equal(await evaluate(`document.querySelector('#full-day-toggle-wrap .form-check-label').textContent`), 'Ganzen Tag anzeigen');
+    assert.equal(await evaluate(`document.querySelector('[data-calendar-view-group]') !== null`), true);
+    assert.equal(await evaluate(`document.querySelector('#full-day-toggle')`), null);
     assert.equal(await evaluate(`document.querySelector('[data-calendar-settings-group]')`), null);
     const rows = await evaluate(`Array.from(document.querySelectorAll('[data-calendar-actions-panel] .calendar-menu-row, [data-calendar-actions-panel] .booking-create-option, [data-calendar-actions-panel] .calendar-option')).filter(element => element.getBoundingClientRect().height > 0).map(element => { const style=getComputedStyle(element); return [style.minHeight, style.padding, style.borderRadius, style.fontSize]; })`);
     assert.ok(rows.length >= 3);
@@ -338,16 +338,8 @@ try {
     await checkCalendarHeight();
     assert.equal(await evaluate(`document.querySelectorAll('[data-calendar-resource]:checked').length`), 1);
     await open();
-    await evaluate(`document.querySelector('#full-day-toggle').click()`);
-    await waitFor(`document.querySelector('#bus-day .resource-time-axis')?.textContent.includes('00:00') && !document.querySelector('#calendar-actions-menu').open`);
-    await checkHourGrid('bus', true);
-    await open();
-    await evaluate(`document.querySelector('#full-day-toggle').click()`);
-    await waitFor(`!document.querySelector('#bus-day .resource-time-axis')?.textContent.includes('00:00') && !document.querySelector('#calendar-actions-menu').open`);
-    await checkHourGrid('bus');
-    await open();
     await evaluate(`document.querySelector('[data-view="week"]').click()`);
-    await waitFor(`!document.querySelector('#bus-week').hidden && document.querySelector('#full-day-toggle').disabled && !document.querySelector('#calendar-view-controls').disabled`);
+    await waitFor(`!document.querySelector('#bus-week').hidden && !document.querySelector('#calendar-view-controls').disabled`);
     await checkCalendarHeight();
     const weekWidths = await evaluate(`(() => {
       const table = document.querySelector('#bus-week table');
@@ -360,7 +352,7 @@ try {
     assert.ok(weekWidths.days.every(width => width >= 100), 'Every weekday must retain a readable column width');
     assert.ok(Math.max(...weekWidths.days) - Math.min(...weekWidths.days) < 1, 'Weekday columns must stay equally wide');
     assert.equal(await evaluate(`document.querySelectorAll('[data-view]:checked').length`), 1);
-    assert.equal(await evaluate(`document.querySelector('#full-day-toggle-wrap').hidden`), false);
+    assert.equal(await evaluate(`document.querySelector('#full-day-toggle-wrap')`), null);
     assert.equal(await evaluate(`document.querySelector('#calendar-actions-menu').open`), false);
     if (role !== 'public') {
       await open();
@@ -540,14 +532,15 @@ try {
       const headings = await evaluate(`(() => {
         ${daySource}
         const DAY_HOUR_HEIGHT = 51.2;
-        const DEFAULT_DAY_START_HOUR = 9;
+        const DEFAULT_DAY_START_HOUR = 10;
         const DEFAULT_DAY_END_HOUR = 21;
+        const dayHourRange = () => ({ firstHour: DEFAULT_DAY_START_HOUR, lastHour: DEFAULT_DAY_END_HOUR });
         const layoutDayEvents = () => [];
         const calendarPitches = resources => resources.filter(resource => resource.type === 'pitch');
         let resourceHeadingObserver;
         const names = ['Platz 1 Süd', 'Platz 1 Nord', 'Platz 2', 'Platz 3', 'Platz 4 Ost', 'Platz 4 West', 'Platz 5'];
         const state = {
-          resourceType: '${resourceType}', view: 'day', date: new Date(), events: [], showFullDay: false,
+          resourceType: '${resourceType}', view: 'day', date: new Date(), events: [],
           resources: names.map((name, id) => ({ name, id, type: '${resourceType}' })),
         };
         const previousFontSize = document.documentElement.style.fontSize;

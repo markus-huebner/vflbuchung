@@ -508,10 +508,10 @@ foreach ([null, ['role' => 'trainer'], ['role' => 'manager'], ['role' => 'admin'
             && $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-calendar-actions-panel]')->length === 1
             && $xpath->query('//*[@id="calendar-resource-controls"]//input[@data-calendar-resource]')->length === ($user === null ? 2 : 3)
             && $xpath->query('//*[@id="calendar-resource-controls"]//input[@checked]')->length === 1
-            && $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-calendar-menu-option]')->length === ($user === null ? 5 : 6)
+            && $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-calendar-menu-option]')->length === ($user === null ? 4 : 5)
             && $xpath->query('//input[@name="calendar-view"][@type="radio"]')->length === 2
             && $xpath->query('//input[@name="calendar-view"][@checked]')->length === 1
-            && $xpath->query('//*[@id="full-day-toggle"]')->length === 1
+            && $xpath->query('//*[@id="full-day-toggle"]')->length === 0
             && $xpath->query('//*[@id="calendar-view-controls"]//*[@data-view="day"]')->length === 1
             && $xpath->query('//*[@id="calendar-view-controls"]//*[@data-view="week"]')->length === 1,
         'Every role must have one accessible responsive calendar actions menu and one set of controls.'
@@ -523,7 +523,7 @@ foreach ([null, ['role' => 'trainer'], ['role' => 'manager'], ['role' => 'admin'
     );
     check(
         $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-booking-option]')->length === 0
-            && $xpath->query('//*[@id="calendar-actions-menu"]//*[@id="full-day-toggle"]')->length === 1
+            && $xpath->query('//*[@id="calendar-actions-menu"]//*[@id="full-day-toggle"]')->length === 0
             && $xpath->query('//*[@id="calendar-actions-menu"]//*[@id="calendar-view-controls"]')->length === 1,
         'The burger menu must contain only view settings on every screen size.'
     );

@@ -1,11 +1,3 @@
-export function syncCalendarActionsMenu(root = document) {
-  const week = root.querySelector('[data-view="week"]')?.checked || false;
-  const fullDay = root.querySelector('#full-day-toggle');
-  const fullDayWrap = root.querySelector('#full-day-toggle-wrap');
-  if (fullDay) fullDay.disabled = week;
-  if (fullDayWrap) fullDayWrap.hidden = false;
-}
-
 export function initCalendarActionsMenu(root = document) {
   const doc = root.ownerDocument || root;
   const menus = [
@@ -40,5 +32,4 @@ export function initCalendarActionsMenu(root = document) {
       if (menu.open && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
     });
   });
-  syncCalendarActionsMenu(root);
 }

@@ -6,7 +6,7 @@ Verwalter können Buchungen anlegen, Anfragen bearbeiten und bestätigte Termine
 
 ![Kalender mit offener Anfrage und Aktionen für Verwalter](bilder/admin-kalender-anfragen.png)
 
-Im Kalendermenü wechselst du zwischen **Platzbelegung**, **Kabinenbelegung** und **Fahrzeugkalender** sowie **Tag** und **Woche**. **Ganzen Tag anzeigen** erweitert die Tagesansicht. Die Anfrageübersicht zeigt offene Buchungs- und Änderungsanfragen; **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Einträge ein. Den Trenner neben dem Kalender kannst du mit der Maus oder Tastatur verschieben.
+Im Kalendermenü wechselst du zwischen **Platzbelegung**, **Kabinenbelegung** und **Fahrzeugkalender** sowie **Tag** und **Woche**. Die Tagesansicht zeigt standardmäßig 10:00 bis 21:00 Uhr und erweitert den Zeitraum automatisch, wenn ein Termin darüber hinausgeht. Die Anfrageübersicht zeigt offene Buchungs- und Änderungsanfragen; **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Einträge ein. Den Trenner neben dem Kalender kannst du mit der Maus oder Tastatur verschieben.
 
 ## Buchungen direkt anlegen
 

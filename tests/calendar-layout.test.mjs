@@ -6,6 +6,7 @@ import {
   DEFAULT_DAY_END_HOUR,
   DEFAULT_DAY_START_HOUR,
   DAY_HOUR_HEIGHT,
+  dayHourRange,
   eventDaySegment,
   layoutDayEvents,
 } from '../www/assets/js/calendar-layout.mjs';
@@ -271,11 +272,27 @@ test('vehicle calendar uses the shared resource day and week layouts', () => {
   assert.match(calendarJs, /eventDaySegment\(event,\s*date\)/);
 });
 
-test('resource calendars default to 09:00–21:00 and can show the full day', () => {
-  assert.equal(DEFAULT_DAY_START_HOUR, 9);
+test('resource calendars default to 10:00–21:00 and expand to include every appointment', () => {
+  assert.equal(DEFAULT_DAY_START_HOUR, 10);
   assert.equal(DEFAULT_DAY_END_HOUR, 21);
-  assert.match(calendarJs, /state\.showFullDay \? 0 : DEFAULT_DAY_START_HOUR/);
-  assert.match(calendarJs, /state\.showFullDay \? 24 : DEFAULT_DAY_END_HOUR/);
+  assert.match(calendarJs, /dayHourRange\(state\.events,\s*state\.date\)/);
+  assert.doesNotMatch(calendarJs, /showFullDay|full-day-toggle/);
+  assert.doesNotMatch(views, /Ganzen Tag anzeigen|full-day-toggle/);
+  assert.deepEqual(dayHourRange([], new Date('2026-10-24T12:00:00+02:00')), {
+    firstHour: 10, lastHour: 21,
+  });
+  assert.deepEqual(dayHourRange([
+    event(1, '08:30', '09:30'),
+    event(2, '21:30', '22:15'),
+  ], new Date('2026-10-24T12:00:00+02:00')), {
+    firstHour: 8, lastHour: 23,
+  });
+  assert.deepEqual(dayHourRange([
+    event(1, '10:00', '11:00'),
+    event(2, '20:30', '21:00'),
+  ], new Date('2026-10-24T12:00:00+02:00')), {
+    firstHour: 10, lastHour: 21,
+  });
 
   const entries = layoutDayEvents([
     event(1, '08:30', '09:30'),
@@ -284,9 +301,9 @@ test('resource calendars default to 09:00–21:00 and can show the full day', ()
     event(4, '07:30', '09:00'),
     event(5, '19:00', '20:00'),
   ], DEFAULT_DAY_START_HOUR, DEFAULT_DAY_END_HOUR);
-  assert.deepEqual(entries.map(entry => entry.event.assignment_id), [1, 5, 2]);
-  assert.equal(entries[0].top, 0);
-  assert.ok(entries.every(entry => entry.top + entry.height <= 12 * DAY_HOUR_HEIGHT));
+  assert.deepEqual(entries.map(entry => entry.event.assignment_id), [5, 2]);
+  assert.equal(entries[0].top, 9 * DAY_HOUR_HEIGHT);
+  assert.ok(entries.every(entry => entry.top + entry.height <= 11 * DAY_HOUR_HEIGHT));
 });
 
 test('hour rows and event positions use a compact minimum height', () => {
@@ -478,6 +495,19 @@ test('multi-day events are clipped to each overlapping resource calendar day', (
     allDay: false,
   });
   assert.equal(eventDaySegment(event, new Date(2026, 9, 28, 12)), null);
+});
+
+test('appointments spanning a calendar day expand the range to include all hours', () => {
+  const event = {
+    start: '2026-10-23T22:00:00+02:00',
+    end: '2026-10-25T02:00:00+02:00',
+  };
+  assert.deepEqual(dayHourRange([event], new Date('2026-10-24T12:00:00+02:00')), {
+    firstHour: 0, lastHour: 24,
+  });
+  assert.deepEqual(dayHourRange([event], new Date('2026-10-25T12:00:00+02:00')), {
+    firstHour: 0, lastHour: 21,
+  });
 });
 
 test('positions use Berlin wall time regardless of timestamp offset or browser timezone', () => {

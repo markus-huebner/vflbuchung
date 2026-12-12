@@ -96,8 +96,7 @@ try {
     await waitFor(`window.VereinApp?.isLoggedIn && document.querySelector('.resource-day-grid') && document.querySelector('#request-dashboard')`);
     await evaluate(`document.querySelector('[data-calendar-resource="pitch"]').click()`);
     await waitFor(`!document.querySelector('[data-calendar-view="pitch"]').hidden && !document.querySelector('[data-calendar-resource="pitch"]').disabled`);
-    await evaluate(`(() => { const toggle = document.querySelector('#full-day-toggle'); if (!toggle.checked) toggle.click(); })()`);
-    await waitFor(`document.querySelector('#pitch-day .resource-time-axis')?.textContent.includes('00:00')`);
+    await waitFor(`document.querySelector('#pitch-day .resource-time-axis')?.textContent.includes('10:00')`);
     await evaluate(`(() => {
       window.calendarDragTrace = [];
       let lastY;

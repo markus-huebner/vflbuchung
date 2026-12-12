@@ -249,10 +249,6 @@ final class Views
           <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-view" value="day" data-view="day" checked><span>Tag</span></label>
           <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-view" value="week" data-view="week"><span>Woche</span></label>
         </fieldset>
-        <label class="form-check form-switch calendar-menu-row mb-0" id="full-day-toggle-wrap" data-calendar-menu-option>
-          <input class="form-check-input" type="checkbox" id="full-day-toggle">
-          <span class="form-check-label">Ganzen Tag anzeigen</span>
-        </label>
       </section>
     </div>
   </details>

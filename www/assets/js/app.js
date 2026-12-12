@@ -4,13 +4,12 @@ import '../css/app.css';
 import { initBookingDates } from './booking-dates.mjs';
 import { initRecurrencePreview } from './recurrence-preview.mjs';
 import { initDeletePeriod } from './delete-period.mjs';
-import { initCalendarActionsMenu, syncCalendarActionsMenu } from './calendar-actions.mjs';
+import { initCalendarActionsMenu } from './calendar-actions.mjs';
 import { initCalendarScrollChaining, initCalendarSwipeNavigation, shiftCalendarDate } from './calendar-navigation.mjs';
 import { initDatePicker } from './date-picker.mjs';
 import {
-  DEFAULT_DAY_END_HOUR,
-  DEFAULT_DAY_START_HOUR,
   DAY_HOUR_HEIGHT,
+  dayHourRange,
   eventDaySegment,
   layoutDayEvents,
 } from './calendar-layout.mjs';
@@ -23,7 +22,6 @@ import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
 const state = {
   date: new Date(),
   view: 'day',
-  showFullDay: false,
   resourceType: 'pitch',
   resources: [],
   events: [],
@@ -319,10 +317,6 @@ function renderCalendar() {
     button.checked = button.dataset.view === state.view;
   });
   const label = document.querySelector('#calendar-range');
-  const fullDayToggle = document.querySelector('#full-day-toggle');
-  const fullDayToggleWrap = document.querySelector('#full-day-toggle-wrap');
-  if (fullDayToggle) fullDayToggle.checked = state.showFullDay;
-  if (fullDayToggleWrap) fullDayToggleWrap.hidden = state.view !== 'day';
   if (label) {
     const { start, end } = rangeForView();
     const endLabel = new Date(end);
@@ -346,7 +340,6 @@ function renderCalendar() {
   } else {
     renderResourceWeek();
   }
-  syncCalendarActionsMenu();
 }
 
 function renderPrintCabinTable() {
@@ -565,8 +558,7 @@ function renderResourceDay(hourHeight = DAY_HOUR_HEIGHT) {
   const axisHeading = document.createElement('div');
   axisHeading.className = 'resource-time-axis-heading';
   axis.append(axisHeading);
-  const firstHour = state.showFullDay ? 0 : DEFAULT_DAY_START_HOUR;
-  const lastHour = state.showFullDay ? 24 : DEFAULT_DAY_END_HOUR;
+  const { firstHour, lastHour } = dayHourRange(state.events, state.date);
   const hourCount = lastHour - firstHour;
   const layouts = resources.map(resource => {
     const events = state.events
@@ -1926,7 +1918,6 @@ function initControls() {
       } finally {
         resourceOptions.forEach((choice) => { choice.disabled = false; });
         if (viewControls) viewControls.disabled = false;
-        syncCalendarActionsMenu();
       }
     });
   });
@@ -1944,10 +1935,6 @@ function initControls() {
     } catch (error) {
       announce(error.message, 'danger');
     }
-  });
-  document.querySelector('#full-day-toggle')?.addEventListener('change', async (event) => {
-    state.showFullDay = event.target.checked;
-    renderCalendar();
   });
   const bookingMenu = document.querySelector('#booking-create-menu');
   document.querySelectorAll('[data-booking-option]').forEach((button) => {
