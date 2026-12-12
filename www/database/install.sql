@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS booking_occurrences (
     title VARCHAR(180) NOT NULL,
     team_name VARCHAR(120) NULL,
     game_start_time TIME NULL,
+    is_spielplus_import TINYINT(1) NOT NULL DEFAULT 0,
     private_notes TEXT NULL,
     starts_at DATETIME NOT NULL,
     ends_at DATETIME NOT NULL,
@@ -175,6 +176,16 @@ CREATE TABLE IF NOT EXISTS booking_occurrences (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 ALTER TABLE booking_occurrences MODIFY event_type VARCHAR(40) NOT NULL;
+
+CREATE TABLE IF NOT EXISTS spielplus_import_keys (
+    game_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    occurrence_id BIGINT UNSIGNED NOT NULL,
+    source_data JSON NULL,
+    PRIMARY KEY (game_key),
+    UNIQUE KEY uq_spielplus_occurrence (occurrence_id),
+    CONSTRAINT fk_spielplus_occurrence FOREIGN KEY (occurrence_id)
+        REFERENCES booking_occurrences (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS booking_resource_assignments (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

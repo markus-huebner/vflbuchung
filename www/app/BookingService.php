@@ -39,7 +39,10 @@ final class BookingService
         }
 
         $phaseStart = hrtime(true);
-        $this->pdo->beginTransaction();
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
         try {
             if ($resourceMode === 'pitch') {
                 $resourceIds = $this->resolvePitchRows($pitchRows);
@@ -121,9 +124,11 @@ final class BookingService
                 }
             }
 
-            $this->pdo->commit();
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
         } catch (Throwable $exception) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $exception;
@@ -914,7 +919,7 @@ final class BookingService
         if (($actor['role'] ?? '') !== 'admin') {
             throw new RuntimeException('Für das Löschen fehlen die Rechte.');
         }
-        if (!in_array($selection, ['all', 'confirmed', 'pending'], true)) {
+        if (!in_array($selection, ['all', 'confirmed', 'pending', 'spielplus'], true)) {
             throw new RuntimeException('Die Auswahl der zu löschenden Termine ist ungültig.');
         }
         foreach ([$from, $until] as $date) {
@@ -933,15 +938,16 @@ final class BookingService
             'end' => Recurrence::toDatabase($end->modify('+1 day')),
         ];
         $range = 'o.starts_at >= :start AND o.starts_at < :end';
-        $status = $selection === 'all' ? '' : ' AND a.status = :status';
-        if ($selection !== 'all') {
+        $status = in_array($selection, ['all', 'spielplus'], true) ? '' : ' AND a.status = :status';
+        $source = $selection === 'spielplus' ? ' AND o.is_spielplus_import = 1' : '';
+        if (!in_array($selection, ['all', 'spielplus'], true)) {
             $parameters['status'] = $selection;
         }
         $this->pdo->beginTransaction();
         try {
             $groups = $this->pdo->prepare(
                 "SELECT g.id FROM booking_groups g
-                 WHERE EXISTS (SELECT 1 FROM booking_occurrences o WHERE o.group_id = g.id AND {$range})
+                 WHERE EXISTS (SELECT 1 FROM booking_occurrences o WHERE o.group_id = g.id AND {$range}{$source})
                  ORDER BY g.id FOR UPDATE"
             );
             $groups->execute(array_intersect_key($parameters, array_flip(['start', 'end'])));
@@ -949,15 +955,15 @@ final class BookingService
             $assignments = $this->pdo->prepare(
                 "SELECT a.id, a.occurrence_id FROM booking_resource_assignments a
                  JOIN booking_occurrences o ON o.id = a.occurrence_id
-                 WHERE {$range}{$status} ORDER BY o.id, a.id FOR UPDATE"
+                 WHERE {$range}{$status}{$source} ORDER BY o.id, a.id FOR UPDATE"
             );
             $assignments->execute($parameters);
             $rows = $assignments->fetchAll();
             $assignmentIds = array_map('intval', array_column($rows, 'id'));
             $occurrenceIds = array_values(array_unique(array_map('intval', array_column($rows, 'occurrence_id'))));
-            if ($selection === 'all') {
+            if (in_array($selection, ['all', 'spielplus'], true)) {
                 $occurrences = $this->pdo->prepare(
-                    "SELECT o.id FROM booking_occurrences o WHERE {$range} ORDER BY o.id FOR UPDATE"
+                    "SELECT o.id FROM booking_occurrences o WHERE {$range}{$source} ORDER BY o.id FOR UPDATE"
                 );
                 $occurrences->execute($parameters);
                 $occurrenceIds = array_map('intval', $occurrences->fetchAll(PDO::FETCH_COLUMN));
@@ -2072,8 +2078,8 @@ final class BookingService
                 );
                 $clone = $this->pdo->prepare(
                     "INSERT INTO booking_occurrences
-                        (group_id, occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, status)
-                     SELECT group_id, :occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, 'pending'
+                        (group_id, occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, status, is_spielplus_import)
+                     SELECT group_id, :occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, 'pending', is_spielplus_import
                      FROM booking_occurrences WHERE id = :id"
                 );
                 $move = $this->pdo->prepare(
@@ -2136,9 +2142,9 @@ final class BookingService
             $insert = $this->pdo->prepare(
                 "INSERT INTO booking_occurrences
                     (group_id, occurrence_no, event_type, title, team_name,
-                     game_start_time, private_notes, starts_at, ends_at, status)
+                     game_start_time, private_notes, starts_at, ends_at, status, is_spielplus_import)
                  VALUES (:group_id, :occurrence_no, :event_type, :title, :team_name,
-                        :game_start_time, :private_notes, :starts_at, :ends_at, :status)"
+                        :game_start_time, :private_notes, :starts_at, :ends_at, :status, :is_spielplus_import)"
             );
             $maximum = $this->pdo->prepare(
                 'SELECT COALESCE(MAX(occurrence_no), -1) FROM booking_occurrences WHERE group_id = :id'
@@ -2162,6 +2168,7 @@ final class BookingService
                     $update->execute($values + ['id' => $id]);
                 } else {
                     $insert->execute($values + [
+                        'is_spielplus_import' => $target['is_spielplus_import'],
                         'group_id' => $groupId,
                         'occurrence_no' => $nextNumber++,
                         'status' => $expectedStatus,
@@ -2362,6 +2369,9 @@ final class BookingService
             }
             [$hour, $minute] = array_map('intval', explode(':', $gameStartTime));
             $gameStart = $start->setTime($hour, $minute);
+            if ($gameStart < $start) {
+                $gameStart = $gameStart->modify('+1 day');
+            }
             if ($gameStart < $start || $gameStart >= $end) {
                 throw new RuntimeException('Der Anstoß muss innerhalb des gebuchten Zeitraums liegen.');
             }
@@ -2768,7 +2778,7 @@ final class BookingService
         $statement = $this->pdo->prepare(
             'SELECT o.id, o.group_id, o.occurrence_no, o.event_type, o.title, o.team_name, o.game_start_time,
                     o.private_notes, o.starts_at, o.ends_at,
-                    o.status, o.rejection_reason, o.created_at, o.updated_at,
+                    o.status, o.rejection_reason, o.created_at, o.updated_at, o.is_spielplus_import,
                     g.recurrence_rule, g.requested_by,
                     u.email AS requester_email,
                     u.name AS requester_name

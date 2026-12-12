@@ -24,6 +24,18 @@ Wähle die Kategorie **Training**, **Spiel** oder **Extern**, ergänze Mannschaf
 
 Ein eigener Platz- oder Kabinenname muss zwischen 1 und 120 Zeichen lang sein. Wähle **Platz hinzufügen** oder **Kabine hinzufügen**, wenn eine Buchung mehrere Ressourcen benötigt. Dieselbe Ressource kann innerhalb einer Buchung nicht doppelt zugeordnet werden.
 
+## Spiele aus SpielPlus importieren
+
+Verwalter und Admins öffnen **Einstellungen → SpielPlus-Import**, wählen den SpielPlus-CSV-Export (maximal 2 MB) und zeigen die Vorschau an. Unter **Spieltermine anzeigen** können bereits importierte, verlegte und nicht in Kaufering stattfindende Spiele getrennt ein- und ausgeblendet werden. Alle drei Gruppen sind zunächst ausgeblendet. Geänderte Spiele bleiben sichtbar. Über die Kontrollkästchen in der Spalte **Import** können die Spiele einzeln ausgewählt werden; geeignete Spiele sind zunächst markiert. **Alle** in der Tabellenüberschrift wählt alle geeigneten Spiele an oder ab. In der Platzzuordnung kann außerdem jede Mannschaft mit ihrem Kontrollkästchen gesammelt an- oder abgewählt werden. Importiert werden nur ausgewählte Spiele mit VfL Kaufering als Heimmannschaft und Kaufering als Spielort. Nicht erkannte Mannschaftsarten oder ungültige Angaben werden mit Grund angezeigt und ausgelassen.
+
+Die Tabelle zur Platzzuordnung zeigt Mannschaftsart, Heimmannschaft, internen Namen, Plätze und Zeiten. Über **Bearbeiten** änderst du den internen Namen sowie Plätze, Warm-up und Spieldauer. Der interne Name ist anfangs der SpielPlus-Name und wird zusammen mit der Gastmannschaft in die Buchung übernommen; bereits importierte Spiele bleiben unverändert. Vorgaben sind 60 Minuten Warm-up und 90 Minuten Spieldauer bis E-Jugend beziehungsweise 120 Minuten ab D-Jugend und für Erwachsene. Warm-up ist zwischen 0 und 720 Minuten, Spieldauer zwischen 1 und 720 Minuten möglich. **Speichern** übernimmt diese Einstellungen sofort und sitzungsübergreifend, auch ohne Import; **Abbrechen** verwirft Änderungen. Gleichnamige Mannschaften unterschiedlicher Mannschaftsarten werden getrennt zugeordnet. Für jedes ausgewählte Spiel muss mindestens ein Platz zugeordnet sein. Über **Vorschau** lassen sich die Buchungsdaten als Karte aufklappen. Ausgewählte Spiele mit Platzzuordnung sind grün markiert, abgewählte importierbare Spiele grau und nicht importierbare oder ausgewählte Spiele ohne Platzzuordnung rot. Überschneidungen werden nicht verhindert.
+
+Spiele mit „verlegt“ in der Spielstätte sowie Duplikate anhand der Spielkennung werden ausgeschlossen. Innerhalb der Datei bleibt der erste gültige Datensatz einer Spielkennung auswählbar. Bereits importierte Spiele werden über die beim Import gespeicherte Kennung erkannt; nach Löschen der Buchung ist ein erneuter Import möglich. Spielkennungen früherer Importe wurden nicht gespeichert und können nicht automatisch geprüft werden. Spiele ohne Kennung bleiben importierbar, können aber nicht auf Duplikate geprüft werden.
+
+Für neu importierte Spiele mit Spielkennung werden die SpielPlus-Daten für einen späteren Vergleich gespeichert. Ändert sich ein weiterhin importierbares Spiel, erscheint es gelb; die Vorschau zeigt nur die geänderten Felder mit alten und neuen Werten. Ausgewählte Änderungen aktualisieren die bestehende Buchung mit den aktuellen Mannschafts-, Platz- und Zeiteinstellungen. Interne Notizen und Kabinen bleiben erhalten. Bei älteren Importen ohne gespeicherte Spieldaten ist kein zuverlässiger Änderungsvergleich möglich; sie gelten weiterhin als bereits importiert. Verlegte Spiele bleiben vom Import ausgeschlossen und bestehende Buchungen unverändert.
+
+Der Buchungstitel ist auf 180 Zeichen begrenzt. Sind die Mannschaftsnamen zusammen länger, werden sie für den Buchungstitel gekürzt; die vollständigen SpielPlus-Angaben bleiben in der Importtabelle sichtbar. Die Vorschau zeigt den tatsächlich importierten Titel und weist auf die Kürzung hin.
+
 ## Anfragen prüfen, freigeben oder ablehnen
 
 Öffne eine offene Anfrage in der Übersicht oder klicke auf **Freigeben**. Prüfe Buchungsart, Mannschaft/Hinweis, Datum, Uhrzeit und Ressourcen. Bei einer Platzanfrage kannst du freie Plätze und optionale Kabinen ergänzen oder ändern; Änderungen werden beim Freigeben übernommen.
@@ -40,7 +52,7 @@ Wähle **Freigeben**, um die angezeigten Angaben zu bestätigen. Mit **Ablehnen*
 
 Direkt angelegte Buchungen erscheinen nicht in der Anfrageübersicht. Wenn eine Aktion eine E-Mail-Benachrichtigung auslöst, zeigt die Anwendung während der Verarbeitung einen Wartehinweis und danach Erfolg oder einen Versandfehler an. Ein Versandfehler macht eine bereits gespeicherte Buchung nicht rückgängig.
 
-Admins können unter **Einstellungen → Zeitraum löschen** alle Termine, nur bestätigte Buchungen oder nur offene Anfragen für einen Zeitraum löschen. Von- und Bis-Datum sind eingeschlossen. Die Löschung ist dauerhaft, versendet keine E-Mails und erfordert zwei Bestätigungen.
+Admins können unter **Einstellungen → Zeitraum löschen** alle Termine, nur bestätigte Buchungen, nur offene Anfragen oder nur importierte SpielPlus-Spiele für einen Zeitraum löschen. Maßgeblich ist der lokale Buchungsbeginn; Von- und Bis-Datum sind eingeschlossen. Die Herkunft wird erst seit Einführung dieser Auswahl gespeichert: Frühere Importe lassen sich nicht zuverlässig erkennen und sind von der Auswahl „Importierte SpielPlus-Spiele“ ausgenommen. Die Löschung ist dauerhaft, versendet keine E-Mails und erfordert zwei Bestätigungen.
 
 ## Admin: Benutzer und Ressourcen
 

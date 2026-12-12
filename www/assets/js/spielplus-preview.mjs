@@ -1,0 +1,148 @@
+export function initSpielplusPreview(root) {
+  const table = root.querySelector('[data-spielplus-table]');
+  for (const filter of root.querySelectorAll('[data-spielplus-filter]')) {
+    const updateFilter = () => table.classList.toggle(`spielplus-hide-${filter.dataset.spielplusFilter}`, !filter.checked);
+    filter.addEventListener('change', updateFilter);
+    updateFilter();
+  }
+  const all = root.querySelector('[data-spielplus-select-all]');
+  const games = Array.from(root.querySelectorAll('[data-spielplus-game]')).filter(game => !game.disabled);
+  for (const button of root.querySelectorAll('[data-spielplus-toggle]')) {
+    button.addEventListener('click', () => {
+      const preview = root.getElementById(button.getAttribute('aria-controls'));
+      preview.hidden = !preview.hidden;
+      button.setAttribute('aria-expanded', String(!preview.hidden));
+    });
+  }
+  const teamSelections = Array.from(root.querySelectorAll('[data-spielplus-team-select]'));
+  const updateSelection = () => {
+    const updateCheckbox = (checkbox, items) => {
+      const selected = items.filter(item => item.checked).length;
+      checkbox.disabled = items.length === 0;
+      checkbox.checked = items.length > 0 && selected === items.length;
+      checkbox.indeterminate = selected > 0 && selected < items.length;
+    };
+    const selectable = games.filter(game => !game.disabled);
+    if (all) updateCheckbox(all, selectable);
+    for (const game of games) {
+      const row = game.closest('tr');
+      const missing = row.dataset.spielplusHasPitches !== '1';
+      const changed = row.dataset.spielplusChanged === '1';
+      row.classList.toggle('spielplus-skipped', game.disabled || (game.checked && missing));
+      row.classList.toggle('spielplus-changed', changed && !(game.checked && missing));
+      row.classList.toggle('spielplus-selected', !changed && game.checked && !missing);
+      row.classList.toggle('spielplus-unselected', !changed && !game.checked && !game.disabled);
+      row.querySelector('[data-spielplus-status]').textContent = game.checked && missing ? 'Platzzuordnung fehlt' : '';
+    }
+    for (const team of teamSelections) {
+      updateCheckbox(team, selectable.filter(game => game.dataset.spielplusGame === team.dataset.spielplusTeamSelect));
+    }
+  };
+  all?.addEventListener('change', () => {
+    games.filter(game => !game.disabled).forEach(game => { game.checked = all.checked; });
+    updateSelection();
+  });
+  for (const team of teamSelections) {
+    team.addEventListener('change', () => {
+      games.filter(game => !game.disabled && game.dataset.spielplusGame === team.dataset.spielplusTeamSelect)
+        .forEach(game => { game.checked = team.checked; });
+      updateSelection();
+    });
+  }
+  games.forEach(game => game.addEventListener('change', updateSelection));
+  updateSelection();
+
+  for (const mapping of root.querySelectorAll('[data-spielplus-mapping]')) {
+    const key = mapping.dataset.spielplusMapping;
+    const dialog = mapping.querySelector('[data-spielplus-dialog]');
+    const inputs = Array.from(dialog.querySelectorAll('input[type="checkbox"]'));
+    const save = dialog.querySelector('[data-spielplus-save]');
+    const cancel = dialog.querySelector('[data-spielplus-cancel]');
+    const error = dialog.querySelector('[data-spielplus-error]');
+    const warmup = dialog.querySelector('[data-spielplus-warmup]');
+    const duration = dialog.querySelector('[data-spielplus-duration]');
+    const internalName = dialog.querySelector('[data-spielplus-internal]');
+    let saved = inputs.map(input => input.checked);
+    let savedWarmup = warmup.value;
+    let savedDuration = duration.value;
+    let savedName = internalName.value;
+
+    const update = previews => {
+      const names = inputs.filter(input => input.checked).map(input => input.dataset.spielplusPitchName);
+      const list = mapping.querySelector('[data-spielplus-pitch-list]');
+      list.replaceChildren(...(names.length ? names : ['Noch nicht zugeordnet']).map(name => {
+        const item = root.createElement('li');
+        item.textContent = name;
+        return item;
+      }));
+      for (const preview of root.querySelectorAll('[data-spielplus-preview-pitches]')) {
+        if (preview.dataset.spielplusPreviewPitches === key) {
+          preview.textContent = names.length ? names.join(', ') : 'Noch nicht zugeordnet';
+        }
+      }
+      for (const row of root.querySelectorAll('[data-spielplus-preview-row]')) {
+        if (row.dataset.spielplusPreviewRow === key) {
+          row.dataset.spielplusHasPitches = names.length ? '1' : '0';
+          const preview = previews[row.dataset.spielplusRowIndex];
+          if (preview) {
+            const details = root.getElementById(`spielplus-preview-${row.dataset.spielplusRowIndex}`);
+            details.querySelector('[data-spielplus-start]').textContent = preview.start;
+            details.querySelector('[data-spielplus-end]').textContent = preview.end;
+            details.querySelector('[data-spielplus-title]').textContent = preview.title;
+            details.querySelector('[data-spielplus-truncated]').hidden = !preview.truncated;
+          }
+        }
+      }
+      mapping.querySelector('[data-spielplus-warmup-label]').textContent = savedWarmup;
+      mapping.querySelector('[data-spielplus-duration-label]').textContent = savedDuration;
+      mapping.querySelector('[data-spielplus-internal-label]').textContent = savedName;
+      updateSelection();
+    };
+
+    mapping.querySelector('[data-spielplus-edit]').addEventListener('click', () => {
+      error.hidden = true;
+      dialog.showModal();
+    });
+    dialog.addEventListener('close', () => {
+      inputs.forEach((input, index) => { input.checked = saved[index]; });
+      warmup.value = savedWarmup;
+      duration.value = savedDuration;
+      internalName.value = savedName;
+      error.hidden = true;
+    });
+    dialog.addEventListener('cancel', event => {
+      if (save.disabled) event.preventDefault();
+    });
+    cancel.addEventListener('click', () => dialog.close());
+    save.addEventListener('click', async () => {
+      if (!internalName.reportValidity() || !warmup.reportValidity() || !duration.reportValidity()) return;
+      const data = new FormData();
+      data.append('_csrf', mapping.closest('form').querySelector('input[name="_csrf"]').value);
+      data.append('team_key', key);
+      data.append('warmup', warmup.value);
+      data.append('duration', duration.value);
+      data.append('internal_name', internalName.value);
+      inputs.filter(input => input.checked).forEach(input => data.append('resource_ids[]', input.value));
+      error.hidden = true;
+      save.disabled = true;
+      cancel.disabled = true;
+      try {
+        const response = await fetch('/?api=spielplus-mapping', { method: 'POST', body: data });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || 'Die Zuordnung konnte nicht gespeichert werden.');
+        saved = inputs.map(input => input.checked);
+        savedWarmup = warmup.value;
+        savedDuration = duration.value;
+        savedName = internalName.value.trim();
+        update(result.previews);
+        dialog.close();
+      } catch (exception) {
+        error.textContent = exception instanceof Error ? exception.message : 'Die Zuordnung konnte nicht gespeichert werden.';
+        error.hidden = false;
+      } finally {
+        save.disabled = false;
+        cancel.disabled = false;
+      }
+    });
+  }
+}

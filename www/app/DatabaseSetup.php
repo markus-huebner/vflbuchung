@@ -32,6 +32,7 @@ final class DatabaseSetup
 
     private const DROP_ORDER = [
         'booking_overrides',
+        'spielplus_import_keys',
         'booking_change_requests',
         'booking_cabin_assignments',
         'booking_resource_assignments',
@@ -103,6 +104,7 @@ final class DatabaseSetup
             ['resources', 'is_booking_pitch', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_standard_cabin', 'TINYINT(1) NOT NULL DEFAULT 1'],
             ['booking_occurrences', 'game_start_time', 'TIME NULL'],
+            ['booking_occurrences', 'is_spielplus_import', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['booking_cabin_assignments', 'label', 'VARCHAR(500) NULL'],
         ] as [$table, $column, $definition]) {
             if ($this->hasTable($table) && !$this->hasColumn($table, $column)) {
@@ -140,6 +142,26 @@ final class DatabaseSetup
         $this->migrateNames();
 
         if ($this->hasTable('booking_occurrences')) {
+            $this->pdo->exec(
+                "CREATE TABLE IF NOT EXISTS spielplus_import_keys (
+                    game_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                    occurrence_id BIGINT UNSIGNED NOT NULL,
+                    source_data JSON NULL,
+                    PRIMARY KEY (game_key),
+                    UNIQUE KEY uq_spielplus_occurrence (occurrence_id),
+                    CONSTRAINT fk_spielplus_occurrence FOREIGN KEY (occurrence_id)
+                        REFERENCES booking_occurrences (id) ON DELETE CASCADE
+                ) ENGINE=InnoDB"
+            );
+            if (!$this->hasColumn('spielplus_import_keys', 'source_data')) {
+                try {
+                    $this->pdo->exec('ALTER TABLE spielplus_import_keys ADD COLUMN source_data JSON NULL');
+                } catch (PDOException $exception) {
+                    if (($exception->errorInfo[1] ?? null) !== 1060 || !$this->hasColumn('spielplus_import_keys', 'source_data')) {
+                        throw $exception;
+                    }
+                }
+            }
             $this->pdo->exec(
                 "CREATE TABLE IF NOT EXISTS booking_change_requests (
                     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

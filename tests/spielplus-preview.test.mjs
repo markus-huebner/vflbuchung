@@ -1,0 +1,242 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { initSpielplusPreview } from '../www/assets/js/spielplus-preview.mjs';
+
+test('dialog saves selections persistently, updates preview and discards cancelled edits', async () => {
+  const callbacks = {};
+  const element = name => ({
+    addEventListener: (event, handler) => { callbacks[`${name}:${event}`] = handler; },
+  });
+  const inputs = [
+    { dataset: { spielplusPitchName: 'Platz 1' }, value: '1', checked: false },
+    { dataset: { spielplusPitchName: 'Platz 2' }, value: '2', checked: false },
+  ];
+  const dialog = Object.assign(element('dialog'), {
+    showModal() { this.open = true; },
+    close() { this.open = false; callbacks['dialog:close'](); },
+    querySelectorAll: () => inputs,
+    querySelector: selector => ({
+      '[data-spielplus-save]': save,
+      '[data-spielplus-cancel]': cancel,
+      '[data-spielplus-error]': error,
+      '[data-spielplus-warmup]': warmup,
+      '[data-spielplus-duration]': duration,
+      '[data-spielplus-internal]': internalName,
+    })[selector],
+  });
+  const save = element('save');
+  const cancel = element('cancel');
+  const edit = element('edit');
+  const error = {};
+  const warmup = { value: '60', reportValidity: () => true };
+  const duration = { value: '90', reportValidity: () => true };
+  const internalName = { value: 'VfL Kaufering', reportValidity: () => true };
+  const internalLabel = {};
+  const warmupLabel = {};
+  const durationLabel = {};
+  const list = { replaceChildren: (...items) => { list.items = items; } };
+  const preview = { dataset: { spielplusPreviewPitches: 'team1' }, textContent: '' };
+  const other = { dataset: { spielplusPreviewPitches: 'team2' }, textContent: 'Unverändert' };
+  const status = { textContent: '' };
+  const row = {
+    dataset: { spielplusPreviewRow: 'team1', spielplusRowIndex: '0' },
+    classList: { toggle: (name, value) => { row.skipped = value; } },
+    querySelector: selector => ({ '[data-spielplus-status]': status })[selector],
+  };
+  const start = {};
+  const end = {};
+  const title = {};
+  const truncated = {};
+  const details = {
+    hidden: true,
+    querySelector: selector => ({ '[data-spielplus-start]': start, '[data-spielplus-end]': end,
+      '[data-spielplus-title]': title, '[data-spielplus-truncated]': truncated })[selector],
+  };
+  const toggle = Object.assign(element('toggle'), {
+    getAttribute: () => 'spielplus-preview-0',
+    setAttribute: (name, value) => { toggle[name] = value; },
+  });
+  const mapping = {
+    dataset: { spielplusMapping: 'team1' },
+    closest: () => ({ querySelector: () => ({ value: 'csrf' }) }),
+    querySelector: selector => ({
+      '[data-spielplus-dialog]': dialog,
+      '[data-spielplus-edit]': edit,
+      '[data-spielplus-pitch-list]': list,
+      '[data-spielplus-warmup-label]': warmupLabel,
+      '[data-spielplus-duration-label]': durationLabel,
+      '[data-spielplus-internal-label]': internalLabel,
+    })[selector],
+  };
+  const root = {
+    createElement: () => ({}),
+    getElementById: () => details,
+    querySelector: () => null,
+    querySelectorAll: selector => ({
+      '[data-spielplus-game]': [],
+      '[data-spielplus-team-select]': [],
+      '[data-spielplus-mapping]': [mapping],
+      '[data-spielplus-preview-pitches]': [preview, other],
+      '[data-spielplus-preview-row]': [row],
+      '[data-spielplus-toggle]': [toggle],
+      '[data-spielplus-filter]': [],
+    })[selector],
+  };
+  const previousFetch = globalThis.fetch;
+  let submitted;
+  globalThis.fetch = async (url, options) => {
+    submitted = options.body;
+    return { ok: true, json: async () => ({ success: true, previews: { 0: { start: '17:30', end: '19:15', title: 'E1 / Gegner', truncated: true } } }) };
+  };
+  try {
+    initSpielplusPreview(root);
+    callbacks['toggle:click']();
+    assert.equal(details.hidden, false);
+    assert.equal(toggle['aria-expanded'], 'true');
+    callbacks['toggle:click']();
+    assert.equal(details.hidden, true);
+    assert.equal(toggle['aria-expanded'], 'false');
+    callbacks['edit:click']();
+    assert.equal(dialog.open, true);
+    inputs[0].checked = inputs[1].checked = true;
+    warmup.value = '30';
+    duration.value = '75';
+    internalName.value = 'E1';
+    await callbacks['save:click']();
+    assert.deepEqual(submitted.getAll('resource_ids[]'), ['1', '2']);
+    assert.equal(submitted.get('team_key'), 'team1');
+    assert.equal(submitted.get('warmup'), '30');
+    assert.equal(submitted.get('internal_name'), 'E1');
+    assert.equal(title.textContent, 'E1 / Gegner');
+    assert.equal(internalLabel.textContent, 'E1');
+    assert.equal(truncated.hidden, false);
+    assert.equal(start.textContent, '17:30');
+    assert.equal(end.textContent, '19:15');
+    assert.deepEqual(list.items.map(item => item.textContent), ['Platz 1', 'Platz 2']);
+    assert.equal(preview.textContent, 'Platz 1, Platz 2');
+    assert.equal(status.textContent, '');
+    assert.equal(other.textContent, 'Unverändert');
+    callbacks['edit:click']();
+    inputs[0].checked = false;
+    internalName.value = 'Nicht gespeichert';
+    callbacks['cancel:click']();
+    assert.equal(inputs[0].checked, true);
+    assert.equal(internalName.value, 'E1');
+    callbacks['edit:click']();
+    globalThis.fetch = async () => ({ ok: false, json: async () => ({ error: 'Fehler beim Speichern' }) });
+    inputs[1].checked = false;
+    await callbacks['save:click']();
+    assert.equal(dialog.open, true);
+    assert.equal(error.textContent, 'Fehler beim Speichern');
+    assert.equal(error.hidden, false);
+    callbacks['dialog:close']();
+    assert.equal(inputs[1].checked, true);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('all and team selection synchronize with individual eligible games', () => {
+  const control = (key, checked, disabled = false) => ({
+    dataset: key ? { spielplusGame: key, spielplusTeamSelect: key } : {},
+    checked, disabled,
+    addEventListener(event, callback) { this[event] = callback; },
+    closest() { return this.row; },
+  });
+  const all = control(null, false);
+  const teamA = control('a', false);
+  const teamB = control('b', false);
+  const games = [control('a', true), control('a', false), control('b', true), control('a', false, true)];
+  for (const game of games) {
+    game.status = { textContent: '' };
+    game.row = { dataset: { spielplusHasPitches: '1' }, querySelector: () => game.status, classList: {
+      toggle(name, value) { game.row[name] = value; },
+    } };
+  }
+  const root = {
+    querySelector: selector => selector === '[data-spielplus-select-all]' ? all : null,
+    querySelectorAll: selector => ({
+      '[data-spielplus-game]': games,
+      '[data-spielplus-team-select]': [teamA, teamB],
+      '[data-spielplus-mapping]': [],
+      '[data-spielplus-toggle]': [],
+      '[data-spielplus-filter]': [],
+    })[selector],
+  };
+  initSpielplusPreview(root);
+  assert.equal(all.indeterminate, true);
+  assert.equal(teamA.indeterminate, true);
+  assert.equal(teamB.checked, true);
+  assert.equal(games[0].row['spielplus-selected'], true);
+  assert.equal(games[1].row['spielplus-unselected'], true);
+  teamA.checked = true;
+  teamA.change();
+  assert.deepEqual(games.map(game => game.checked), [true, true, true, false]);
+  assert.equal(all.checked, true);
+  all.checked = false;
+  all.change();
+  assert.deepEqual(games.map(game => game.checked), [false, false, false, false]);
+  assert.equal(teamA.checked, false);
+  assert.equal(teamB.checked, false);
+  games[0].checked = true;
+  games[0].change();
+  assert.equal(teamA.indeterminate, true);
+  assert.equal(all.indeterminate, true);
+  games[0].row.dataset.spielplusHasPitches = '0';
+  games[0].change();
+  assert.equal(games[0].row['spielplus-skipped'], true);
+  assert.equal(games[0].status.textContent, 'Platzzuordnung fehlt');
+  games[0].checked = false;
+  games[0].change();
+  assert.equal(games[0].status.textContent, '');
+  games[0].checked = true;
+  games[0].change();
+  assert.equal(games[0].status.textContent, 'Platzzuordnung fehlt');
+  games[0].row.dataset.spielplusHasPitches = '1';
+  games[0].row.dataset.spielplusChanged = '1';
+  games[0].change();
+  assert.equal(games[0].row['spielplus-changed'], true);
+  assert.equal(games[0].row['spielplus-selected'], false);
+  games[0].checked = false;
+  games[0].change();
+  assert.equal(games[0].row['spielplus-changed'], true);
+  assert.equal(games[0].row['spielplus-unselected'], false);
+  all.checked = true;
+  all.change();
+  assert.deepEqual(games.map(game => game.checked), [true, true, true, false]);
+});
+
+test('status visibility filters have independent defaults and can be toggled', () => {
+  const filters = ['imported', 'postponed', 'away'].map(category => ({
+    dataset: { spielplusFilter: category },
+    checked: false,
+    addEventListener(event, callback) { this[event] = callback; },
+  }));
+  const table = { classList: {
+    toggle(name, enabled) { table[name] = enabled; },
+  } };
+  const root = {
+    querySelector: selector => ({
+      '[data-spielplus-table]': table,
+    })[selector] ?? null,
+    querySelectorAll: selector => selector === '[data-spielplus-filter]' ? filters : [],
+  };
+  initSpielplusPreview(root);
+  assert.equal(table['spielplus-hide-imported'], true);
+  assert.equal(table['spielplus-hide-postponed'], true);
+  assert.equal(table['spielplus-hide-away'], true);
+  filters[0].checked = true;
+  filters[0].change();
+  assert.equal(table['spielplus-hide-imported'], false);
+  filters[1].checked = true;
+  filters[1].change();
+  assert.equal(table['spielplus-hide-postponed'], false);
+  assert.equal(table['spielplus-hide-away'], true);
+  filters[2].checked = true;
+  filters[2].change();
+  assert.equal(table['spielplus-hide-away'], false);
+  filters[1].checked = false;
+  filters[1].change();
+  assert.equal(table['spielplus-hide-postponed'], true);
+  assert.equal(table['spielplus-hide-away'], false);
+});

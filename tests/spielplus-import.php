@@ -1,0 +1,328 @@
+<?php
+declare(strict_types=1);
+
+use App\BookingService;
+use App\Config;
+use App\Database;
+use App\Mailer;
+use App\SpielplusImport;
+use App\Views;
+
+require getcwd() . '/www/vendor/autoload.php';
+
+function check(bool $condition, string $message): void
+{
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+$config = Config::fromEnvironment('/dev/null', '/dev/null');
+check((bool) preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME')), 'A dedicated test database is required.');
+$pdo = Database::connect($config);
+$pdo->exec("INSERT INTO users (username, name, role, status) VALUES ('importer', 'Import', 'manager', 'active')");
+$actor = ['id' => (int) $pdo->lastInsertId(), 'role' => 'manager'];
+$pdo->exec("INSERT INTO resources (category_id, name) SELECT id, 'Testplatz' FROM resource_categories WHERE code = 'pitch'");
+$pitch = (string) $pdo->lastInsertId();
+$pdo->exec("INSERT INTO resources (category_id, name) SELECT id, 'Zweiter Platz' FROM resource_categories WHERE code = 'pitch'");
+$pitch2 = (string) $pdo->lastInsertId();
+$importer = new SpielplusImport($pdo, new BookingService($pdo, new Mailer($config), $config));
+
+$header = "Mannschaftsart\tSpielstätte\tOrt\tSpieldatum\tUhrzeit\tSpielkennung\tHeimmannschaft\tGastmannschaft\n";
+$data = "E-Junioren\tSportzentrum\tKaufering\t03.10.2026\t18:00\t1\tVfL Kaufering\tTSV Gegner\n"
+    . "D-Juniorinnen\tSportzentrum\tKaufering\t04.10.2026\t00:30\t2\t(SG) VfL Kaufering/Partner\tGast\n"
+    . "Herren\tSportplatz\tLandsberg\t05.10.2026\t13:00\t3\tVfL Kaufering\tGast\n"
+    . "Herren\tSportzentrum\tKaufering\t05.10.2026\t13:00\t4\tAnderer Verein\tVfL Kaufering\n"
+    . "Unbekannt\tSportzentrum\tKaufering\t05.10.2026\t13:00\t5\tVfL Kaufering\tGast\n"
+    . "Herren\tSportzentrum\tKaufering\t31.02.2026\t13:00\t6\tVfL Kaufering\tGast\n"
+    . "Herren\tSportzentrum\tKaufering\t06.10.2026\t10:00\t7\tVfL Kaufering\tGast\n";
+$rows = SpielplusImport::parse("\xFF\xFE" . mb_convert_encoding($header . $data, 'UTF-16LE', 'UTF-8'));
+check(count($rows) === 7, 'The preview must include every record.');
+check(array_column($rows, 'status') === [
+    'Importieren', 'Importieren', 'Nicht in Kaufering', 'Nicht in Kaufering',
+    'Altersklasse nicht erkannt', 'Datum oder Uhrzeit ungültig', 'Importieren',
+], 'Import eligibility must be explicit.');
+$html = Views::spielplusImport('csrf', $rows, $importer->mappings($rows), [
+    ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
+    ['id' => $pitch2, 'type' => 'pitch', 'name' => 'Zweiter Platz'],
+]);
+check(str_contains($html, 'Vorschau: 7 Datensätze')
+    && str_contains($html, 'Nicht in Kaufering')
+    && str_contains($html, 'class="spielplus-skipped"')
+    && str_contains($html, 'aria-expanded="false" aria-controls="spielplus-preview-0"')
+    && str_contains($html, '<tr id="spielplus-preview-0" class="spielplus-booking-preview" hidden><td colspan="11">')
+    && str_contains($html, 'class="spielplus-preview-card"')
+    && str_contains($html, '<p class="event-dialog-category">Spiel</p>')
+    && !str_contains($html, '<dt>Status</dt>')
+    && !str_contains($html, '<dt>Kabinen</dt>')
+    && !str_contains($html, '<dt>Wiederholung</dt>')
+    && str_contains($html, '<td data-spielplus-status>Platzzuordnung fehlt</td>')
+    && str_contains($html, '<dt>Beginn</dt><dd data-spielplus-start>03.10.2026 17:00</dd>')
+    && str_contains($html, '<dt>Ende</dt><dd data-spielplus-end>03.10.2026 19:30</dd>')
+    && str_contains($html, 'Altersklasse nicht erkannt'), 'The preview must display booking data and mark ignored records.');
+check(str_contains($html, 'name="selected_games[]" value="0"')
+    && preg_match('/name="selected_games\[\]" value="0"[^>]* checked>/', $html) === 1
+    && preg_match('/name="selected_games\[\]" value="2"[^>]* disabled>/', $html) === 1,
+    'Eligible games must be selected by default; ignored games must not be selectable.');
+check(str_contains($html, 'data-spielplus-select-all')
+    && str_contains($html, 'data-spielplus-team-select="' . SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren') . '"')
+    && str_contains($html, 'data-spielplus-game="' . SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren') . '"'),
+    'The preview must expose all-games and team selection controls.');
+$htmlSelection = Views::spielplusImport('csrf', $rows, $importer->mappings($rows), [], ['1']);
+check(preg_match('/name="selected_games\[\]" value="0"[^>]* checked>/', $htmlSelection) === 0
+    && preg_match('/name="selected_games\[\]" value="1"[^>]* checked>/', $htmlSelection) === 1
+    && str_contains($htmlSelection, '<td data-spielplus-status></td>'),
+    'The preview must preserve a selection after a failed import.');
+$map = [
+    SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren') => [$pitch, $pitch2],
+    SpielplusImport::teamKey('(SG) VfL Kaufering/Partner', 'D-Juniorinnen') => [$pitch],
+    SpielplusImport::teamKey('VfL Kaufering', 'Herren') => [$pitch2],
+];
+$previews = $importer->saveMapping($rows, SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren'), [$pitch, $pitch2], '30', '75', 'E1 Kaufering');
+check($previews[0] === ['start' => '03.10.2026 17:30', 'end' => '03.10.2026 19:15', 'title' => 'E1 Kaufering / TSV Gegner', 'truncated' => false], 'Saved settings must update the preview.');
+$anotherSession = new SpielplusImport($pdo, new BookingService($pdo, new Mailer($config), $config));
+$saved = $anotherSession->mappings($rows);
+check($saved[SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren')]['ids'] === [$pitch, $pitch2]
+    && $saved[SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren')]['warmup'] === 30
+    && $saved[SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren')]['duration'] === 75
+    && $saved[SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren')]['internal_name'] === 'E1 Kaufering'
+    && $saved[SpielplusImport::teamKey('VfL Kaufering', 'Herren')]['ids'] === [],
+    'Mappings must persist without an import and distinguish teams with the same name.');
+check($saved[SpielplusImport::teamKey('VfL Kaufering', 'Herren')]['duration'] === 120, 'Older teams default to 120 minutes.');
+check($saved[SpielplusImport::teamKey('VfL Kaufering', 'Herren')]['internal_name'] === 'VfL Kaufering',
+    'The internal name defaults to the original SpielPlus name.');
+$legacyKey = SpielplusImport::teamKey('VfL Kaufering', 'Herren');
+$pdo->prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
+    ->execute([$legacyKey, '{"warmup":45,"duration":110}']);
+$legacy = $anotherSession->mappings($rows)[$legacyKey];
+check($legacy['internal_name'] === 'VfL Kaufering' && $legacy['warmup'] === 45 && $legacy['duration'] === 110,
+    'Mappings saved before internal names were introduced must remain compatible.');
+check($saved[SpielplusImport::teamKey('(SG) VfL Kaufering/Partner', 'D-Juniorinnen')]['warmup'] === 60,
+    'Default warm-up must remain 60 minutes.');
+$savedHtml = Views::spielplusImport('csrf', $rows, $saved, [
+    ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
+    ['id' => $pitch2, 'type' => 'pitch', 'name' => 'Zweiter Platz'],
+], ['0']);
+check(str_contains($savedHtml, 'data-spielplus-start>03.10.2026 17:30</dd>')
+    && str_contains($savedHtml, 'data-spielplus-end>03.10.2026 19:15</dd>')
+    && str_contains($savedHtml, 'class="spielplus-selected"')
+    && str_contains($savedHtml, 'class="spielplus-unselected"')
+    && str_contains($savedHtml, '<td data-spielplus-status></td>'),
+    'Saved times and selection colors must be present in the initial preview.');
+check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 0, 'Saving a mapping must not import games.');
+try {
+    $importer->import($rows, [], $actor, ['0', '1', '6']);
+    throw new RuntimeException('An incomplete mapping should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains($exception->getMessage(), 'aktiven Platz'), 'Expected missing mapping error.');
+}
+check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 0, 'Invalid mappings must not create bookings.');
+foreach ([[], ['2'], ['99'], ['0', '0']] as $invalidSelection) {
+    try {
+        $importer->import($rows, $map, $actor, $invalidSelection);
+        throw new RuntimeException('An invalid selection should fail.');
+    } catch (RuntimeException $exception) {
+        check(str_contains($exception->getMessage(), $invalidSelection === [] ? 'mindestens ein Spiel' : 'Spielauswahl'),
+            'Invalid or ineligible selections must be rejected.');
+    }
+}
+check($importer->import($rows, $map, $actor, ['0', '1', '6']) === 3, 'Only eligible home games should be imported.');
+$stored = $pdo->query('SELECT o.title, o.game_start_time, o.starts_at, o.ends_at, a.resource_id
+    FROM booking_occurrences o JOIN booking_resource_assignments a ON a.occurrence_id = o.id ORDER BY o.id, a.resource_id')->fetchAll();
+check($stored[0]['title'] === 'E1 Kaufering / TSV Gegner', 'The internal name must be used for the fixture title.');
+check($stored[0]['game_start_time'] === '18:00:00' && $stored[0]['starts_at'] === '2026-10-03 15:30:00'
+    && $stored[0]['ends_at'] === '2026-10-03 17:15:00', 'The saved team times must determine the reservation.');
+check($stored[2]['game_start_time'] === '00:30:00' && $stored[2]['starts_at'] === '2026-10-03 21:30:00'
+    && $stored[2]['ends_at'] === '2026-10-04 00:30:00', 'Older youth and midnight kickoff must use the correct dates and duration.');
+check(array_map('strval', array_column($stored, 'resource_id')) === [$pitch, $pitch2, $pitch, $pitch2], 'Each team must get its own selected pitches.');
+$saved = $importer->mappings($rows);
+foreach ($map as $key => $ids) {
+    check($saved[$key]['ids'] === $ids, 'Team mappings must persist independently.');
+}
+$html = Views::spielplusImport('csrf', $rows, $importer->mappings($rows), [
+    ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
+    ['id' => $pitch2, 'type' => 'pitch', 'name' => 'Zweiter Platz'],
+]);
+check(str_contains($html, '>Testplatz, Zweiter Platz</dd>'), 'The expanded preview must show saved pitches.');
+check(str_contains($html, '<th>Mannschaftsart</th><th>Mannschaft (SpielPlus)</th><th>Interner Name</th><th>Zugeordnete Plätze</th>')
+    && str_contains($html, '<li>Testplatz</li><li>Zweiter Platz</li>')
+    && str_contains($html, 'data-spielplus-dialog'), 'The team table must list the pitches and include an edit dialog.');
+$teamKey = SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren');
+foreach (['', "Name\nungültig", str_repeat('x', 181)] as $invalidName) {
+    try {
+        $importer->saveMapping($rows, $teamKey, [$pitch], '30', '75', $invalidName);
+        throw new RuntimeException('An invalid internal name should fail.');
+    } catch (RuntimeException $exception) {
+        check(str_contains($exception->getMessage(), 'interne Mannschaftsname'), 'An invalid name must be rejected.');
+    }
+}
+$importer->saveMapping($rows, $teamKey, [$pitch], '30', '75', str_repeat('A', 40));
+$longRows = $rows;
+$longRows[0]['Gastmannschaft'] = str_repeat('G', 145);
+$longHtml = Views::spielplusImport('csrf', $longRows, $importer->mappings($longRows), [
+    ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
+]);
+check(str_contains($longHtml, 'data-spielplus-truncated>Der Buchungstitel wurde auf 180 Zeichen gekürzt.')
+    && preg_match('/name="selected_games\[\]" value="0"[^>]* checked>/', $longHtml) === 1,
+    'Long names must be selectable and preview must indicate truncation.');
+$longPreview = $importer->saveMapping($longRows, $teamKey, [$pitch], '30', '75', str_repeat('A', 40));
+check($longPreview[0]['truncated'] && mb_strlen($longPreview[0]['title']) === 180
+    && $longPreview[0]['title'] === str_repeat('A', 40) . ' / ' . str_repeat('G', 137),
+    'The preview must retain both teams and limit the title to 180 characters.');
+$importer->saveMapping($longRows, $teamKey, [$pitch], '30', '75', 'E1 Kaufering');
+$importer->saveMapping($rows, SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren'), [], '30', '75', 'E1 Kaufering');
+check($anotherSession->mappings($rows)[SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren')]['ids'] === [],
+    'Removing all pitches must persist without restoring old assignments.');
+try {
+    $importer->saveMapping($rows, SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren'), [$pitch], '-1', '0', 'E1 Kaufering');
+    throw new RuntimeException('Invalid times should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains($exception->getMessage(), 'Warm-up-Dauer'), 'Invalid durations must be rejected.');
+}
+
+$badRows = $rows;
+$badRows[1]['Uhrzeit'] = 'nicht gültig';
+try {
+    $importer->import($badRows, $map, $actor, ['0', '1']);
+    throw new RuntimeException('An invalid booking should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains($exception->getMessage(), 'Spielauswahl'), 'Invalid and previously imported bookings must be rejected: ' . $exception->getMessage());
+}
+check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 3, 'A failed batch must roll back earlier bookings.');
+$longParsed = SpielplusImport::parse($header . "E-Junioren\tSportzentrum\tKaufering\t07.10.2026\t18:00\t8\tVfL Kaufering\t" . str_repeat('Ä', 200) . "\n");
+check($longParsed[0]['status'] === 'Importieren', 'A long opponent must not prevent import.');
+$longImportPreview = SpielplusImport::bookingData($longParsed[0], $importer->mappings($longParsed)[$teamKey]);
+check(mb_strlen($longImportPreview['title']) === 180, 'Multibyte titles must use the character limit.');
+foreach ([179, 180, 181] as $length) {
+    $boundary = $rows[0];
+    $boundary['Gastmannschaft'] = str_repeat('Ä', $length - mb_strlen('E1 Kaufering / '));
+    $title = SpielplusImport::bookingData($boundary, ['internal_name' => 'E1 Kaufering'])['title'];
+    check(mb_strlen($title) === min($length, 180), 'Titles must respect the exact 180 character boundary.');
+}
+$boundary['Gastmannschaft'] = str_repeat('A', 165) . ' ' . str_repeat('B', 10);
+$title = SpielplusImport::bookingData($boundary, ['internal_name' => 'E1 Kaufering'])['title'];
+check($title === trim($title), 'A truncated title must match booking normalization.');
+$importer->import($longParsed, [$teamKey => [$pitch]], $actor, ['0']);
+$lastTitle = $pdo->query('SELECT title FROM booking_occurrences ORDER BY id DESC LIMIT 1')->fetchColumn();
+check($lastTitle === $longImportPreview['title'], 'The imported title must exactly match the preview.');
+check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 4, 'Long names must import successfully.');
+$newRows = $rows;
+$newRows[6]['Spielkennung'] = '9';
+check($importer->import($newRows, [SpielplusImport::teamKey('VfL Kaufering', 'Herren') => [$pitch2]], $actor, ['6']) === 1,
+    'Unselected teams must not require a pitch mapping.');
+check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 5,
+    'Only the selected game must be created.');
+$admin = ['id' => $actor['id'], 'role' => 'admin'];
+$manual = new BookingService($pdo, new Mailer($config), $config);
+$manual->create(['event_type' => 'match', 'resource_mode' => 'pitch', 'resource_ids' => [$pitch],
+    'title' => 'Manuelles Spiel', 'game_start_time' => '18:00',
+    'starts_at' => '2026-10-03T17:00', 'ends_at' => '2026-10-03T20:00'], $actor);
+try {
+    $manual->deleteInPeriod('2026-10-03', '2026-10-03', 'spielplus', $actor);
+    throw new RuntimeException('Non-admin deletion should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains($exception->getMessage(), 'Rechte'), 'Only admins may delete a period.');
+}
+$deleted = $manual->deleteInPeriod('2026-10-03', '2026-10-03', 'spielplus', $admin);
+check($deleted['deleted'] === 2, 'The filter must delete only imported games starting in the selected local period, including midnight warm-ups.');
+check((int) $pdo->query("SELECT COUNT(*) FROM booking_occurrences WHERE title = 'Manuelles Spiel'")->fetchColumn() === 1,
+    'Period deletion must preserve manually created matches.');
+check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences WHERE is_spielplus_import = 1')->fetchColumn() === 3,
+    'Imported games outside the range must remain.');
+$duplicateData = "E-Junioren\tVERLEGT\tKaufering\t08.10.2026\t18:00\t10\tVfL Kaufering\tGast\n"
+    . "E-Junioren\tSportzentrum (VerLegT)\tKaufering\t08.10.2026\t18:00\t11\tVfL Kaufering\tGast\n"
+    . "E-Junioren\tSportzentrum\tKaufering\t08.10.2026\t18:00\t10\tVfL Kaufering\tGast\n"
+    . "E-Junioren\tSportzentrum\tKaufering\t09.10.2026\t18:00\t10\tVfL Kaufering\tGast\n"
+    . "E-Junioren\tSportzentrum\tKaufering\t07.10.2026\t18:00\t8\tVfL Kaufering\t" . str_repeat('Ä', 200) . "\n"
+    . "E-Junioren\tSportzentrum\tKaufering\t11.10.2026\t18:00\t\tVfL Kaufering\tGast\n"
+    . "E-Junioren\tSportzentrum\tKaufering\t12.10.2026\t18:00\t\tVfL Kaufering\tGast\n";
+$duplicates = $importer->classify(SpielplusImport::parse($header . $duplicateData));
+check(array_column($duplicates, 'status') === ['Spiel verlegt', 'Spiel verlegt', 'Importieren',
+    'Duplikat in der Datei', 'Bereits importiert', 'Importieren', 'Importieren'],
+    'Postponed games and duplicate identifiers must be classified without blocking missing identifiers.');
+$duplicateHtml = Views::spielplusImport('csrf', $duplicates, $importer->mappings($duplicates), [
+    ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
+]);
+check(str_contains($duplicateHtml, 'data-spielplus-filter="imported">')
+    && str_contains($duplicateHtml, 'data-spielplus-filter="postponed">')
+    && str_contains($duplicateHtml, 'data-spielplus-filter="away">')
+    && str_contains($duplicateHtml, 'class="table table-sm spielplus-hide-imported spielplus-hide-postponed spielplus-hide-away" data-spielplus-table')
+    && str_contains($duplicateHtml, '<tr class="spielplus-skipped" data-spielplus-category="imported">')
+    && str_contains($duplicateHtml, 'id="spielplus-preview-4" class="spielplus-booking-preview" data-spielplus-category="imported" hidden')
+    && str_contains($duplicateHtml, '<tr class="spielplus-skipped" data-spielplus-category="postponed">')
+    && str_contains($duplicateHtml, 'id="spielplus-preview-0" class="spielplus-booking-preview" data-spielplus-category="postponed" hidden')
+    && str_contains($html, '<tr class="spielplus-skipped" data-spielplus-category="away">')
+    && str_contains($html, 'id="spielplus-preview-2" class="spielplus-booking-preview" data-spielplus-category="away" hidden'),
+    'Filters must have the requested defaults and target each game and its preview.');
+foreach ([0, 1, 3, 4] as $index) {
+    check(preg_match('/name="selected_games\[\]" value="' . $index . '"[^>]* disabled>/', $duplicateHtml) === 1,
+        'Postponed and duplicate games must not be selectable.');
+}
+check($importer->import($duplicates, [$teamKey => [$pitch]], $actor, ['2', '5', '6']) === 3,
+    'The first valid identifier and games without identifiers must import.');
+$rechecked = $importer->classify($duplicates);
+check($rechecked[2]['status'] === 'Bereits importiert' && $rechecked[3]['status'] === 'Duplikat in der Datei'
+    && $rechecked[5]['status'] === 'Importieren', 'Repeated imports must identify saved keys but allow empty keys.');
+try {
+    $importer->import($duplicates, [$teamKey => [$pitch]], $actor, ['2']);
+    throw new RuntimeException('A duplicate import should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains($exception->getMessage(), 'bereits importierte'), 'Stale previews must not import duplicates.');
+}
+$changedRows = [$duplicates[2]];
+$changedRows[0]['Spieldatum'] = '09.10.2026';
+$changedRows[0]['Uhrzeit'] = '19:30';
+$changedRows[0]['Gastmannschaft'] = 'Neuer Gegner';
+$changed = $importer->classify($changedRows);
+check($changed[0]['status'] === 'Geändert'
+    && $changed[0]['changes']['Spieldatum'] === ['old' => '08.10.2026', 'new' => '09.10.2026']
+    && $changed[0]['changes']['Gastmannschaft'] === ['old' => 'Gast', 'new' => 'Neuer Gegner']
+    && !isset($changed[0]['changes']['Ort']), 'Only changed source fields must be reported.');
+$changedHtml = Views::spielplusImport('csrf', $changed, $importer->mappings($changed), [
+    ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
+]);
+check(str_contains($changedHtml, 'class="spielplus-changed"')
+    && str_contains($changedHtml, 'class="spielplus-preview-card spielplus-preview-card-changed"')
+    && !str_contains($changedHtml, 'data-spielplus-category=')
+    && str_contains($changedHtml, 'Alt: 08.10.2026<br>Neu: 09.10.2026')
+    && preg_match('/name="selected_games\[\]" value="0"[^>]* checked>/', $changedHtml) === 1,
+    'Changed games must be selectable, yellow and show old and new values.');
+$occurrenceId = (int) $pdo->query("SELECT occurrence_id FROM spielplus_import_keys WHERE game_key = '" . hash('sha256', '10') . "'")->fetchColumn();
+$pdo->prepare('UPDATE booking_occurrences SET private_notes = ? WHERE id = ?')->execute(['Notiz behalten', $occurrenceId]);
+$countBefore = (int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn();
+check($importer->import($changed, [$teamKey => [$pitch2]], $actor, ['0']) === 1,
+    'Changed games must update the existing booking.');
+$updated = $pdo->query("SELECT title, starts_at, game_start_time, private_notes FROM booking_occurrences WHERE id = {$occurrenceId}")->fetch();
+check($updated['title'] === 'E1 Kaufering / Neuer Gegner'
+    && $updated['starts_at'] === '2026-10-09 17:00:00'
+    && $updated['game_start_time'] === '19:30:00' && $updated['private_notes'] === 'Notiz behalten'
+    && (int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === $countBefore,
+    'The existing booking must use updated times, title and preserved notes without creating a duplicate.');
+check((string) $pdo->query("SELECT resource_id FROM booking_resource_assignments WHERE occurrence_id = {$occurrenceId}")->fetchColumn() === $pitch2,
+    'The updated booking must use the current pitch mapping.');
+check($importer->classify($changedRows)[0]['status'] === 'Bereits importiert',
+    'After an update the current source data must become the new baseline.');
+$postponed = $changedRows;
+$postponed[0]['Spielstätte'] = 'VERLEGT';
+check($importer->classify($postponed)[0]['status'] === 'Spiel verlegt',
+    'Postponed games remain excluded even when previously imported.');
+$legacyRow = [$duplicates[4]];
+$pdo->prepare('UPDATE spielplus_import_keys SET source_data = NULL WHERE game_key = ?')
+    ->execute([hash('sha256', '8')]);
+$legacyRow[0]['Uhrzeit'] = '20:00';
+check($importer->classify($legacyRow)[0]['status'] === 'Bereits importiert',
+    'Legacy imports without source data must remain protected from duplicate imports.');
+$stale = $importer->classify($changedRows);
+$later = $changedRows;
+$later[0]['Uhrzeit'] = '20:00';
+$later = $importer->classify($later);
+$importer->import($later, [$teamKey => [$pitch2]], $actor, ['0']);
+try {
+    $importer->import($stale, [$teamKey => [$pitch2]], $actor, ['0']);
+    throw new RuntimeException('An outdated preview should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains(mb_strtolower($exception->getMessage()), 'vorschau'), 'An outdated preview must not overwrite newer changes.');
+}
+$manual->deleteInPeriod('2026-10-09', '2026-10-09', 'spielplus', $admin);
+check($importer->classify($duplicates)[2]['status'] === 'Importieren', 'Deleting an import must release its identifier.');
+echo "SpielPlus import checks passed.\n";

@@ -205,6 +205,7 @@ final class Application
                     : $this->resourceReturnUrl(),
                 'resource-active', 'resource-delete' => $this->resourceReturnUrl(),
                 'booking-type-save', 'booking-type-status', 'booking-type-remove' => '/?page=booking-types',
+                'spielplus-preview', 'spielplus-import' => '/?page=spielplus',
                 'booking-approve', 'booking-reject', 'booking-delete', 'booking-change-delete', 'request-edit' => '/?page=dashboard',
                 default => '/',
             };
@@ -270,6 +271,26 @@ final class Application
     {
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
+
+        if ($api === 'spielplus-mapping' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            Security::verifyCsrf($_POST['_csrf'] ?? null);
+            $this->requireRole(['admin', 'manager']);
+            $rows = $_SESSION['_spielplus_rows'] ?? null;
+            $key = $_POST['team_key'] ?? null;
+            $ids = $_POST['resource_ids'] ?? [];
+            if (!is_array($rows) || !is_string($key) || !is_array($ids)) {
+                throw new RuntimeException('Die Platzauswahl oder Vorschau ist ungültig.');
+            }
+            $importer = new SpielplusImport($this->pdo, $this->bookings);
+            $previews = $importer->saveMapping(
+                $importer->classify($rows), $key, $ids, $_POST['warmup'] ?? null, $_POST['duration'] ?? null, $_POST['internal_name'] ?? null
+            );
+            if (isset($_SESSION['_spielplus_mapping']) && is_array($_SESSION['_spielplus_mapping'])) {
+                $_SESSION['_spielplus_mapping'][$key] = $ids;
+            }
+            echo json_encode(['success' => true, 'previews' => $previews], JSON_THROW_ON_ERROR);
+            return;
+        }
 
         if ($api === 'events' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             $user = $this->auth->currentUser();
@@ -458,6 +479,39 @@ final class Application
         Security::verifyCsrf($_POST['_csrf'] ?? null);
 
         switch ($action) {
+            case 'spielplus-preview':
+                $this->requireRole(['admin', 'manager']);
+                unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'], $_SESSION['_spielplus_selection']);
+                $file = $_FILES['spielplan'] ?? null;
+                if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
+                    || !is_uploaded_file((string) ($file['tmp_name'] ?? ''))) {
+                    throw new RuntimeException('Die Datei konnte nicht hochgeladen werden. Bitte wähle eine CSV-Datei bis 2 MB aus.');
+                }
+                if (($file['size'] ?? 0) > 2097152) {
+                    throw new RuntimeException('Die Datei darf höchstens 2 MB groß sein.');
+                }
+                $contents = file_get_contents($file['tmp_name']);
+                if ($contents === false) {
+                    throw new RuntimeException('Die Datei konnte nicht gelesen werden.');
+                }
+                $_SESSION['_spielplus_rows'] = SpielplusImport::parse($contents);
+                $this->redirect('/?page=spielplus');
+
+            case 'spielplus-import':
+                $actor = $this->requireRole(['admin', 'manager']);
+                $rows = $_SESSION['_spielplus_rows'] ?? null;
+                $mapping = $_POST['mapping'] ?? [];
+                $selection = $_POST['selected_games'] ?? [];
+                if (!is_array($rows) || !is_array($mapping) || !is_array($selection)) {
+                    throw new RuntimeException('Bitte lade zuerst eine SpielPlus-Datei zur Vorschau hoch.');
+                }
+                $_SESSION['_spielplus_mapping'] = $mapping;
+                $_SESSION['_spielplus_selection'] = array_values(array_filter($selection, 'is_string'));
+                $count = (new SpielplusImport($this->pdo, $this->bookings))->import($rows, $mapping, $actor, $selection);
+                unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'], $_SESSION['_spielplus_selection']);
+                $_SESSION['_flash'] = ['type' => 'info', 'message' => $count . ' Spiele wurden importiert oder aktualisiert.'];
+                $this->redirect('/?page=spielplus');
+
             case 'register':
                 if ($this->auth->currentUser() !== null) {
                     throw new RuntimeException('Bitte melde dich vor der Registrierung ab.');
@@ -1033,6 +1087,27 @@ final class Application
                 $content = Views::profile($user, $this->csrf);
                 break;
 
+            case 'spielplus':
+                $user = $this->requireRole(['admin', 'manager']);
+                $importer = new SpielplusImport($this->pdo, $this->bookings);
+                $rows = $importer->classify($_SESSION['_spielplus_rows'] ?? []);
+                if (isset($_SESSION['_spielplus_rows'])) {
+                    $_SESSION['_spielplus_rows'] = $rows;
+                }
+                $mapping = $importer->mappings($rows);
+                $postedMapping = $_SESSION['_spielplus_mapping'] ?? [];
+                foreach ($mapping as $key => &$team) {
+                    if (isset($_SESSION['_spielplus_mapping'])) {
+                        $value = $postedMapping[$key] ?? [];
+                        $team['ids'] = is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
+                    }
+                }
+                unset($team);
+                $content = Views::spielplusImport(
+                    $this->csrf, $rows, $mapping, $this->resources->all(), $_SESSION['_spielplus_selection'] ?? null
+                );
+                break;
+
             case 'resources':
                 $this->requireRole(['admin']);
                 $category = (string) ($_GET['category'] ?? '');
@@ -1206,6 +1281,7 @@ final class Application
             'users' => 'Benutzerverwaltung',
             'resources' => 'Ressourcen',
             'booking-types' => 'Buchungsarten',
+            'spielplus' => 'SpielPlus-Import',
             default => 'Belegungsplan',
         };
     }

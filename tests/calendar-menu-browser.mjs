@@ -197,7 +197,7 @@ try {
     await waitFor(`document.querySelector('#user-menu').open`);
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('#user-menu > summary'), '::after').display`), 'none');
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#user-menu a')).map(link => link.getAttribute('href'))`), role === 'manager' ? ['/?page=profile', '/?page=registrations'] : ['/?page=profile']);
-    assert.equal(await evaluate(`document.querySelector('#settings-menu') !== null`), role === 'admin');
+    assert.equal(await evaluate(`document.querySelector('#settings-menu') !== null`), role === 'admin' || role === 'manager');
     assert.equal(await evaluate(`document.querySelector('#user-menu form').getAttribute('method')`), 'post');
     assert.equal(await evaluate(`document.querySelector('#user-menu form input[name="_csrf"]').value`), 'test-csrf');
     assert.equal(await evaluate(`(() => { const r=document.querySelector('#user-menu .user-actions-menu-items').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);
@@ -207,7 +207,7 @@ try {
     assert.equal(await evaluate(`document.activeElement === document.querySelector('#user-menu > summary')`), true);
     await evaluate(`document.querySelector('#user-menu > summary').click(); document.querySelector('main').dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));`);
     assert.equal(await evaluate(`document.querySelector('#user-menu').open`), false);
-    if (role === 'admin') {
+    if (role === 'admin' || role === 'manager') {
       assert.equal(await evaluate(`document.querySelector('#settings-menu > summary').getAttribute('aria-label')`), 'Einstellungen');
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('#settings-menu > summary'), '::after').display`), 'none');
       assert.equal(await evaluate(`document.querySelector('#user-menu').getBoundingClientRect().right <= document.querySelector('#settings-menu').getBoundingClientRect().left`), true);
@@ -217,9 +217,11 @@ try {
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('#settings-menu > summary'), '::after').display`), 'none');
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu a')).map(link => link.getAttribute('href'))`),
-        ['/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=users', '/?page=registrations', '/?page=booking-types'],
+        role === 'admin'
+          ? ['/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=users', '/?page=registrations', '/?page=booking-types', '/?page=spielplus']
+          : ['/?page=spielplus'],
       );
-      assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), true);
+      assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), role === 'admin');
       assert.equal(await evaluate(`(() => { const r=document.querySelector('#settings-menu .user-actions-menu-items').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);
       await evaluate(`document.querySelector('#settings-menu > summary').focus()`);
       await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
