@@ -945,15 +945,6 @@ $targetEvent = array_values(array_filter(
     fn(array $event): bool => $event['occurrence_id'] === $cancelSeries[1]
         && $event['resource_id'] === $resources['pitch'][0]
 ))[0];
-$cancelResult = $service->cancel($targetEvent['assignment_id'], $manager, 'future');
-check($cancelResult['cancelled'] === 3, 'Future cancellation must remove the selected resource from this and later occurrences.');
-check($cancelResult['mail_attempted'] === false, 'Direct booking cancellation must not attempt an email.');
-$seriesEvents = $service->events('2033-05-01', '2033-05-05', 'pitch', false);
-check(
-    count(array_filter($seriesEvents, fn(array $event): bool => $event['resource_id'] === $resources['pitch'][0])) === 1
-        && count(array_filter($seriesEvents, fn(array $event): bool => $event['resource_id'] === $resources['pitch'][1])) === 4,
-    'Future cancellation must preserve the earlier occurrence and other resource assignments.'
-);
 $cabinCancelResult = $service->cancelCabin($cancelSeries[1], $resources['cabin'][0], $manager, 'future');
 check($cabinCancelResult['mail_attempted'] === false, 'Direct cabin cancellation must not attempt an email.');
 $cabinAssignments = $pdo->prepare(
@@ -965,6 +956,21 @@ $cabinAssignments->execute([
     'third' => $cancelSeries[2], 'fourth' => $cancelSeries[3],
 ]);
 check((int) $cabinAssignments->fetchColumn() === 1, 'Future cabin cancellation must preserve only earlier cabin assignments.');
+$cancelResult = $service->cancel($targetEvent['assignment_id'], $manager, 'future');
+check($cancelResult['cancelled'] === 3, 'Future cancellation must remove all selected and later booking occurrences.');
+check($cancelResult['mail_attempted'] === false, 'Direct booking cancellation must not attempt an email.');
+$seriesEvents = $service->events('2033-05-01', '2033-05-05', 'pitch', false);
+check(
+    count($seriesEvents) === 2
+        && count(array_filter($seriesEvents, fn(array $event): bool => $event['occurrence_id'] === $cancelSeries[0])) === 2,
+    'Future cancellation must preserve only the earlier occurrence and remove all later resource assignments.'
+);
+$cabinAssignments->execute([
+    'cabin_id' => $resources['cabin'][0],
+    'first' => $cancelSeries[0], 'second' => $cancelSeries[1],
+    'third' => $cancelSeries[2], 'fourth' => $cancelSeries[3],
+]);
+check((int) $cabinAssignments->fetchColumn() === 1, 'Future booking cancellation must remove cabins from deleted occurrences.');
 
 $legacy = createBooking('2032-04-01')[0];
 $pdo->prepare('UPDATE booking_resource_assignments SET resource_id = :cabin WHERE occurrence_id = :id')

@@ -1022,48 +1022,34 @@ final class BookingService
                 throw new RuntimeException('Die bestätigte Buchung wurde inzwischen geändert.');
             }
             $mailDetails = $this->requestNotificationDetails((int) $details['occurrence_id']);
-            if ($mailDetails !== null) {
-                $resource = $this->pdo->prepare('SELECT name FROM resources WHERE id = :id');
-                $resource->execute(['id' => $details['resource_id']]);
-                $mailDetails['resource_names'] = (string) $resource->fetchColumn();
-            }
-            $assignments = [$details];
             if ($scope === 'future') {
-                $statement = $this->pdo->prepare(
-                    "SELECT a.id, a.status, a.resource_id, o.id AS occurrence_id, o.group_id,
-                            o.occurrence_no, o.event_type, o.title, o.team_name,
-                            g.requested_by, o.starts_at, o.ends_at,
-                            u.email AS requester_email,
-                            u.name AS requester_name
-                     FROM booking_resource_assignments a
-                     JOIN booking_occurrences o ON o.id = a.occurrence_id
-                     JOIN booking_groups g ON g.id = o.group_id
-                     LEFT JOIN users u ON u.id = g.requested_by AND u.status = 'active'
-                     WHERE o.group_id = :group_id AND o.occurrence_no >= :occurrence_no
-                       AND a.resource_id = :resource_id AND a.status IN ('confirmed', 'pending')
-                     ORDER BY o.occurrence_no
-                     FOR UPDATE"
+                $occurrenceQuery = $this->pdo->prepare(
+                    'SELECT id FROM booking_occurrences
+                     WHERE group_id = :group_id AND occurrence_no >= :occurrence_no
+                     ORDER BY occurrence_no FOR UPDATE'
                 );
-                $statement->execute([
+                $occurrenceQuery->execute([
                     'group_id' => $details['group_id'],
                     'occurrence_no' => $details['occurrence_no'],
-                    'resource_id' => $details['resource_id'],
                 ]);
-                $assignments = $statement->fetchAll();
+                $occurrenceIds = array_map('intval', $occurrenceQuery->fetchAll(PDO::FETCH_COLUMN));
+            } else {
+                $occurrenceIds = [(int) $details['occurrence_id']];
             }
-
-            $delete = $this->pdo->prepare('DELETE FROM booking_resource_assignments WHERE id = :id');
-            $remaining = $this->pdo->prepare(
-                'SELECT COUNT(*) FROM booking_resource_assignments WHERE occurrence_id = :occurrence_id'
+            $placeholders = implode(',', array_fill(0, count($occurrenceIds), '?'));
+            $assignmentQuery = $this->pdo->prepare(
+                "SELECT id FROM booking_resource_assignments WHERE occurrence_id IN ({$placeholders}) FOR UPDATE"
             );
-            $deleteOccurrence = $this->pdo->prepare('DELETE FROM booking_occurrences WHERE id = :id');
-            foreach ($assignments as $assignment) {
-                $delete->execute(['id' => $assignment['id']]);
-                $remaining->execute(['occurrence_id' => $assignment['occurrence_id']]);
-                if ((int) $remaining->fetchColumn() === 0) {
-                    $deleteOccurrence->execute(['id' => $assignment['occurrence_id']]);
-                }
-            }
+            $assignmentQuery->execute($occurrenceIds);
+            $this->deleteOverrideReferences(array_map('intval', $assignmentQuery->fetchAll(PDO::FETCH_COLUMN)));
+            $this->pdo->prepare(
+                "DELETE FROM booking_change_requests
+                 WHERE occurrence_id IN ({$placeholders}) AND status = 'pending'"
+            )->execute($occurrenceIds);
+            $this->pdo->prepare(
+                "DELETE FROM booking_occurrences WHERE id IN ({$placeholders})"
+            )->execute($occurrenceIds);
+
             $remainingOccurrences = $this->pdo->prepare(
                 'SELECT COUNT(*) FROM booking_occurrences WHERE group_id = :group_id'
             );
@@ -1081,11 +1067,11 @@ final class BookingService
         }
 
         return [
-            'cancelled' => count($assignments),
+            'cancelled' => count($occurrenceIds),
             'mail_attempted' => trim((string) ($mailDetails['requester_email'] ?? '')) !== '',
             'mail_errors' => $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
-                array_merge($mailDetails, ['affected_count' => count($assignments)]),
-                'Ressource entfernt'
+                array_merge($mailDetails, ['affected_count' => count($occurrenceIds)]),
+                'Buchung gelöscht'
             ),
         ];
     }
@@ -3115,6 +3101,9 @@ final class BookingService
             'gelöscht' => [
                 'message' => 'deine Buchungsanfrage wurde gelöscht.',
             ],
+            'Buchung gelöscht' => [
+                'message' => 'deine bestätigte Buchung wurde gelöscht.',
+            ],
             'Ressource entfernt' => [
                 'message' => 'die angegebene Ressource wurde aus deiner Buchung entfernt.',
             ],
@@ -3134,6 +3123,7 @@ final class BookingService
         $safeType = Security::escape($emailDetails['type_name']);
         $safeTitle = Security::escape($emailDetails['title']);
         $heading = match ($state) {
+            'Buchung gelöscht' => 'Buchung gelöscht',
             'Ressource entfernt' => 'Buchung geändert: Ressource entfernt',
             'Kabine entfernt' => 'Kabinenbelegung geändert',
             default => 'Buchungsanfrage ' . $state,

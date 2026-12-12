@@ -560,8 +560,8 @@ $assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['a
 $messages = $capture(static fn(): array => $bookings->cancel($assignmentId, $actors['manager']));
 $assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['admin']['id']);
 expect(str_contains(quoted_printable_decode($messages[0]), 'Interne &lt;Notiz&gt;')
-    && str_contains(quoted_printable_decode($messages[0]), 'Ressource wurde aus deiner Buchung entfernt'),
-    'Cancellation emails must include the saved details and describe the removed resource.');
+    && str_contains(quoted_printable_decode($messages[0]), 'deine bestätigte Buchung wurde gelöscht'),
+    'Cancellation emails must include the saved details and describe the deleted booking.');
 $assertLogin($route('booking-access', $approverTokens['admin'], $actors['manager']['id']), $actors['admin']['id'], 'admin');
 
 $ownCancellation = null;
