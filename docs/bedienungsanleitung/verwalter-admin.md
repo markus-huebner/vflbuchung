@@ -56,7 +56,7 @@ Wähle **Freigeben**, um die angezeigten Angaben zu bestätigen. Mit **Ablehnen*
 
 Direkt angelegte Buchungen erscheinen nicht in der Anfrageübersicht. Wenn eine Aktion eine E-Mail-Benachrichtigung auslöst, zeigt die Anwendung während der Verarbeitung einen Wartehinweis und danach Erfolg oder einen Versandfehler an. Ein Versandfehler macht eine bereits gespeicherte Buchung nicht rückgängig.
 
-Admins können unter **Einstellungen → Zeitraum löschen** alle Termine, nur bestätigte Buchungen, nur offene Anfragen oder nur importierte SpielPlus-Spiele für einen Zeitraum löschen. Maßgeblich ist der lokale Buchungsbeginn; Von- und Bis-Datum sind eingeschlossen. Die Herkunft wird erst seit Einführung dieser Auswahl gespeichert: Frühere Importe lassen sich nicht zuverlässig erkennen und sind von der Auswahl „Importierte SpielPlus-Spiele“ ausgenommen. Die Löschung ist dauerhaft, versendet keine E-Mails und erfordert zwei Bestätigungen.
+Admins können unter **Einstellungen → Zeitraum löschen** alle Termine, nur bestätigte Buchungen, nur offene Anfragen oder nur importierte SpielPlus-Spiele für einen Zeitraum löschen. Maßgeblich ist der lokale Buchungsbeginn; Von- und Bis-Datum sind eingeschlossen. Alternativ löscht **Alle Termine in der Datenbank löschen (ohne Zeitraum)** sämtliche Termine einschließlich offener und abgeschlossener Anfragen, ohne Datumsangaben. Die Herkunft wird erst seit Einführung dieser Auswahl gespeichert: Frühere Importe lassen sich nicht zuverlässig erkennen und sind von der Auswahl „Importierte SpielPlus-Spiele“ ausgenommen. Die Löschung ist dauerhaft, versendet keine E-Mails und erfordert zwei Bestätigungen.
 
 ## Admin: Benutzer und Ressourcen
 

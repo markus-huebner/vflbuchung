@@ -885,18 +885,20 @@ final class Application
             case 'booking-delete-period':
                 $actor = $this->requireRole(['admin']);
                 if (($_POST['confirmed'] ?? '') !== 'yes') {
-                    throw new RuntimeException('Bitte bestätige die Zeitraum-Löschung zweimal.');
+                    throw new RuntimeException('Bitte bestätige die Löschung zweimal.');
                 }
+                $allDates = ($_POST['all_dates'] ?? '') === '1';
                 $result = $this->bookings->deleteInPeriod(
                     (string) ($_POST['from'] ?? ''),
                     (string) ($_POST['until'] ?? ''),
-                    (string) ($_POST['selection'] ?? ''),
-                    $actor
+                    $allDates ? 'all' : (string) ($_POST['selection'] ?? ''),
+                    $actor,
+                    $allDates
                 );
                 $_SESSION['_flash'] = [
                     'type' => 'success',
                     'message' => $result['affected'] === 0
-                        ? 'Im gewählten Zeitraum wurden keine passenden Termine gefunden.'
+                        ? ($allDates ? 'Es wurden keine Termine gefunden.' : 'Im gewählten Zeitraum wurden keine passenden Termine gefunden.')
                         : 'Die Löschung betrifft ' . $result['affected'] . ' Termin(e). '
                             . $result['assignments'] . ' Platz-/Fahrzeugzuordnung(en) wurden gelöscht. '
                             . 'Es wurden keine E-Mails versendet.',

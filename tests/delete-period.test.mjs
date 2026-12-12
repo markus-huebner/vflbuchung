@@ -25,10 +25,10 @@ function setup() {
     '[data-delete-period-cancel]': cancel,
   };
   const form = Object.assign(element(), {
-    elements: { from: element(), until: element(), confirmed: element(), selection: element() },
+    elements: { from: element(), until: element(), confirmed: element(), selection: element(), all_dates: element() },
     querySelector: selector => selectors[selector],
     reportValidity() { return !this.elements.until.validationMessage; },
-    reset() { this.elements.confirmed.value = ''; },
+    reset() { this.elements.confirmed.value = ''; this.elements.all_dates.checked = false; },
   });
   form.elements.selection.selectedOptions = [{ textContent: 'Offene Anfragen' }];
   initDeletePeriod({
@@ -92,4 +92,41 @@ test('Escape resets the confirmation stage', () => {
   assert.equal(ui.form.elements.confirmed.value, '');
   ui.send();
   assert.match(ui.confirmation.textContent, /Erste Bestätigung/);
+});
+
+test('all-database deletion disables dates and selection and clearly confirms the full scope twice', () => {
+  const ui = setup();
+  ui.form.elements.all_dates.checked = true;
+  ui.form.elements.all_dates.dispatchEvent(new Event('change'));
+  assert.equal(ui.form.elements.from.disabled, true);
+  assert.equal(ui.form.elements.until.disabled, true);
+  assert.equal(ui.form.elements.from.required, false);
+  assert.equal(ui.form.elements.selection.disabled, true);
+  ui.form.elements.from.value = '';
+  ui.form.elements.until.value = '';
+  assert.equal(ui.send(), true);
+  assert.match(ui.confirmation.textContent, /Erste Bestätigung.*alle Termine in der gesamten Datenbank/);
+  assert.match(ui.confirmation.textContent, /keine Termine erhalten/);
+  assert.equal(ui.send(), true);
+  assert.match(ui.confirmation.textContent, /Letzte Bestätigung.*alle Termine in der gesamten Datenbank/);
+  assert.equal(ui.send(), false);
+  assert.equal(ui.form.elements.confirmed.value, 'yes');
+  ui.cancel.dispatchEvent(new Event('click'));
+  ui.open.dispatchEvent(new Event('click'));
+  assert.equal(ui.form.elements.from.disabled, false);
+  assert.equal(ui.form.elements.from.required, true);
+  assert.equal(ui.form.elements.selection.disabled, false);
+});
+
+test('changing back to a date range restores validation', () => {
+  const ui = setup();
+  ui.form.elements.all_dates.checked = true;
+  ui.form.elements.all_dates.dispatchEvent(new Event('change'));
+  ui.form.elements.all_dates.checked = false;
+  ui.form.elements.all_dates.dispatchEvent(new Event('change'));
+  assert.equal(ui.form.elements.until.disabled, false);
+  assert.equal(ui.form.elements.until.required, true);
+  ui.form.elements.until.value = '2029-01-01';
+  assert.equal(ui.send(), true);
+  assert.match(ui.form.elements.until.validationMessage, /Bis-Datum/);
 });

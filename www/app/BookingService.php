@@ -914,7 +914,7 @@ final class BookingService
         );
     }
 
-    public function deleteInPeriod(string $from, string $until, string $selection, array $actor): array
+    public function deleteInPeriod(string $from, string $until, string $selection, array $actor, bool $allDates = false): array
     {
         if (($actor['role'] ?? '') !== 'admin') {
             throw new RuntimeException('Für das Löschen fehlen die Rechte.');
@@ -922,22 +922,30 @@ final class BookingService
         if (!in_array($selection, ['all', 'confirmed', 'pending', 'spielplus'], true)) {
             throw new RuntimeException('Die Auswahl der zu löschenden Termine ist ungültig.');
         }
-        foreach ([$from, $until] as $date) {
-            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)
-                || Recurrence::parseLocalDateTime($date . 'T00:00')->format('Y-m-d') !== $date) {
-                throw new RuntimeException('Bitte gib einen gültigen Löschzeitraum an.');
+        $parameters = [];
+        $range = '1 = 1';
+        if ($allDates) {
+            if ($selection !== 'all') {
+                throw new RuntimeException('Für die vollständige Löschung müssen alle Termine ausgewählt sein.');
             }
+        } else {
+            foreach ([$from, $until] as $date) {
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)
+                    || Recurrence::parseLocalDateTime($date . 'T00:00')->format('Y-m-d') !== $date) {
+                    throw new RuntimeException('Bitte gib einen gültigen Löschzeitraum an.');
+                }
+            }
+            $start = Recurrence::parseLocalDateTime($from . 'T00:00');
+            $end = Recurrence::parseLocalDateTime($until . 'T00:00');
+            if ($end < $start) {
+                throw new RuntimeException('Das Bis-Datum darf nicht vor dem Von-Datum liegen.');
+            }
+            $parameters = [
+                'start' => Recurrence::toDatabase($start),
+                'end' => Recurrence::toDatabase($end->modify('+1 day')),
+            ];
+            $range = 'o.starts_at >= :start AND o.starts_at < :end';
         }
-        $start = Recurrence::parseLocalDateTime($from . 'T00:00');
-        $end = Recurrence::parseLocalDateTime($until . 'T00:00');
-        if ($end < $start) {
-            throw new RuntimeException('Das Bis-Datum darf nicht vor dem Von-Datum liegen.');
-        }
-        $parameters = [
-            'start' => Recurrence::toDatabase($start),
-            'end' => Recurrence::toDatabase($end->modify('+1 day')),
-        ];
-        $range = 'o.starts_at >= :start AND o.starts_at < :end';
         $status = in_array($selection, ['all', 'spielplus'], true) ? '' : ' AND a.status = :status';
         $source = $selection === 'spielplus' ? ' AND o.is_spielplus_import = 1' : '';
         if (!in_array($selection, ['all', 'spielplus'], true)) {

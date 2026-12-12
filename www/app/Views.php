@@ -479,12 +479,13 @@ final class Views
     {
         return '<dialog id="delete-period-dialog" aria-labelledby="delete-period-title">
 <form id="delete-period-form" method="post" action="/?action=booking-delete-period">
-  <div class="dialog-header"><h2 class="h5 mb-0" id="delete-period-title">Termine im Zeitraum löschen</h2></div>
+  <div class="dialog-header"><h2 class="h5 mb-0" id="delete-period-title">Termine löschen</h2></div>
   <div class="dialog-body">
     <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
     <input type="hidden" name="confirmed" value="">
     <div data-delete-period-fields>
       <p>Es werden Termine gelöscht, deren Beginn im Datumsbereich liegt. Beide Tage sind eingeschlossen. Serientermine außerhalb des Zeitraums bleiben erhalten.</p>
+      <div class="form-check"><input class="form-check-input" id="delete-period-all-dates" name="all_dates" type="checkbox" value="1"><label class="form-check-label" for="delete-period-all-dates">Alle Termine in der Datenbank löschen (ohne Zeitraum)</label></div>
       <div class="row g-3">
         <div class="col-sm-6"><label class="form-label" for="delete-period-from">Von</label><input class="form-control" id="delete-period-from" name="from" type="date" required></div>
         <div class="col-sm-6"><label class="form-label" for="delete-period-until">Bis</label><input class="form-control" id="delete-period-until" name="until" type="date" required></div>
