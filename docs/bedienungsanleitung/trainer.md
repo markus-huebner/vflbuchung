@@ -22,7 +22,7 @@ Fülle die Felder aus:
 
 - **Kategorie:** Training oder Spiel.
 - **Mannschaft / Hinweis:** erforderlich, zum Beispiel „U19-Training“.
-- **Datum**, **Beginn** und **Ende:** Für eine mehrtägige Belegung aktiviere **Mehrere Tage** und gib das **Enddatum** an.
+- **Datum**, **Beginn** und **Ende:** Bei Spielen wird zusätzlich der verpflichtende **Anstoß** erfasst. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Die Dauer ist für Training standardmäßig 90 Minuten, für Spiele 2,5 Stunden und für Turniere 4 Stunden. Für eine mehrtägige Belegung aktiviere **mehrtägig** und gib das **Enddatum** an.
 - **Plätze:** Wähle mindestens einen vorhandenen Platz. Als Trainer kannst du keine freien Platznamen eingeben.
 - **Wiederholung:** optional täglich, wöchentlich, monatlich oder jährlich. Lege Intervall und Ende fest. Eine Serie kann bis zu 5.000 Termine enthalten.
 - **Interne Notiz:** optional; sie ist nur für angemeldete Benutzer sichtbar.
@@ -31,7 +31,7 @@ Mit **Speichern** sendest du die Anfrage ab. Sie erscheint in deiner Übersicht 
 
 ## Fahrzeug anfragen
 
-Wähle über **+** die Option **Fahrzeug anfragen**. Wähle das Fahrzeug und gib Mannschaft oder Hinweis sowie Beginn und Ende an. Für mehrere Tage aktiviere **Mehrere Tage** und ergänze das Enddatum. Eine Traineranfrage kann keine Kabine belegen. Interne Notizen sind für angemeldete Benutzer sichtbar.
+Wähle über **+** die Option **Fahrzeug anfragen**. Wähle das Fahrzeug und gib Mannschaft oder Hinweis sowie Beginn und Ende an. Die Standarddauer beträgt 5 Stunden. Für mehrere Tage aktiviere **mehrtägig** und ergänze das Enddatum. Eine Traineranfrage kann keine Kabine belegen. Interne Notizen sind für angemeldete Benutzer sichtbar.
 
 ## Eigene Anfragen ändern oder zurückziehen
 

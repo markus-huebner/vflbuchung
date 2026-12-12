@@ -723,6 +723,7 @@ body {
 }
 
 .booking-time,
+.booking-game-start,
 .booking-cabin,
 .booking-cabin-text,
 .booking-notes {
@@ -1114,6 +1115,11 @@ dialog::backdrop {
   border-radius: .5rem;
   background: #fff;
   box-shadow: 0 8px 24px rgb(10 25 40 / 18%);
+}
+
+[data-time-picker-align="left"] .time-picker-menu {
+  right: auto;
+  left: 0;
 }
 
 .time-picker-menu[hidden] {

@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS booking_occurrences (
     event_type VARCHAR(40) NOT NULL,
     title VARCHAR(180) NOT NULL,
     team_name VARCHAR(120) NULL,
+    game_start_time TIME NULL,
     private_notes TEXT NULL,
     starts_at DATETIME NOT NULL,
     ends_at DATETIME NOT NULL,

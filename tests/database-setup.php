@@ -313,10 +313,11 @@ if ($pdo->query('SELECT * FROM resources ORDER BY id')->fetchAll() !== $preserve
 $pdo->exec("INSERT INTO booking_groups (created_by) SELECT id FROM users WHERE role = 'admin' LIMIT 1");
 $groupId = (int) $pdo->lastInsertId();
 $pdo->exec("INSERT INTO booking_occurrences (group_id, event_type, title, private_notes, starts_at, ends_at, status)
-    VALUES ($groupId, 'bus', 'Migration booking', 'Retained note', '2026-11-02 12:00', '2026-11-02 13:00', 'confirmed')");
+    VALUES ($groupId, 'match', 'Migration booking', 'Retained note', '2026-11-02 12:00', '2026-11-02 13:00', 'confirmed')");
 $occurrenceId = (int) $pdo->lastInsertId();
 $beforeMigration = $pdo->query("SELECT * FROM booking_occurrences WHERE id = $occurrenceId")->fetch();
 $pdo->exec('ALTER TABLE booking_occurrences
+    DROP COLUMN game_start_time,
     ADD COLUMN source_key VARCHAR(180) NULL,
     ADD UNIQUE KEY uq_booking_occurrences_source_key (source_key),
     ADD COLUMN destination VARCHAR(180) NULL,
@@ -331,8 +332,13 @@ foreach (['source_key', 'destination', 'purpose', 'driver_name'] as $column) {
         throw new RuntimeException("Migration did not remove $column.");
     }
 }
+$migratedGameStart = $pdo->query("SELECT game_start_time FROM booking_occurrences WHERE id = $occurrenceId")->fetchColumn();
+if ($migratedGameStart !== '12:00:00') {
+    throw new RuntimeException('The migration must initialize existing game start times from their booking starts.');
+}
 $afterMigration = $pdo->query("SELECT * FROM booking_occurrences WHERE id = $occurrenceId")->fetch();
 unset($beforeMigration['updated_at'], $afterMigration['updated_at']);
+unset($beforeMigration['game_start_time'], $afterMigration['game_start_time']);
 if ($beforeMigration !== $afterMigration) {
     throw new RuntimeException('Removing legacy fields must preserve bookings and internal notes.');
 }

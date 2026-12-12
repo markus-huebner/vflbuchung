@@ -102,6 +102,7 @@ final class DatabaseSetup
             ['resources', 'is_booking_cabin', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_booking_pitch', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_standard_cabin', 'TINYINT(1) NOT NULL DEFAULT 1'],
+            ['booking_occurrences', 'game_start_time', 'TIME NULL'],
             ['booking_cabin_assignments', 'label', 'VARCHAR(500) NULL'],
         ] as [$table, $column, $definition]) {
             if ($this->hasTable($table) && !$this->hasColumn($table, $column)) {
@@ -113,6 +114,13 @@ final class DatabaseSetup
                     }
                 }
             }
+        }
+
+        if ($this->hasTable('booking_occurrences') && $this->hasColumn('booking_occurrences', 'game_start_time')) {
+            $this->pdo->exec(
+                "UPDATE booking_occurrences SET game_start_time = TIME(starts_at)
+                 WHERE event_type = 'match' AND game_start_time IS NULL"
+            );
         }
 
         $this->pdo->exec(

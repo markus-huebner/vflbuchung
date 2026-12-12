@@ -71,6 +71,13 @@ function checkDateTimeFields(DOMXPath $xpath, string $form): void
             && $xpath->query($form . '//input[@data-booking-multi-day]/ancestor::label/following-sibling::div[@class="row g-2 booking-date-fields"]')->length === 1,
         'Booking forms must offer an optional multi-day end date.'
     );
+    check(
+        $xpath->query($form . '//input[@name="game_start_time"][@type="text"][@data-booking-time="game"][@data-game-start-time][@disabled]')->length === 1
+            && $xpath->query($form . '//input[@name="game_start_time"]/ancestor::*[@data-time-picker][@data-time-picker-align="left"]//*[@data-time-picker-trigger][@aria-controls="game-start-time-menu"]')->length === 1
+            && $xpath->query($form . '//input[@name="game_start_time"]/following::*[@id="game-start-time-menu"][@role="menu"]')->length === 1
+            && $xpath->query($form . '//input[@name="game_start_time"][@required]')->length === 0,
+        'Anstoß must use the shared editable time-picker field and remain conditionally required.'
+    );
     $fieldOrder = $xpath->query($form . '//*[@data-booking-dates]//*[@data-booking-start-date-wrap] | '
         . $form . '//*[@data-booking-dates]//*[@data-booking-time-wrap] | '
         . $form . '//*[@data-booking-dates]//*[@data-booking-end-date-wrap]');
@@ -112,10 +119,10 @@ function checkDateTimeFields(DOMXPath $xpath, string $form): void
         );
     }
     check(
-        $xpath->query($form . '//div[@data-time-picker]')->length === 2
-            && $xpath->query($form . '//button[@data-time-picker-trigger][@aria-haspopup="menu"]')->length === 2
-            && $xpath->query($form . '//div[contains(@class, "time-picker-menu")][@role="menu"][@hidden]')->length === 2,
-        'Provide a quarter-hour suggestion menu for both booking time fields.'
+        $xpath->query($form . '//div[@data-time-picker]')->length === 3
+            && $xpath->query($form . '//button[@data-time-picker-trigger][@aria-haspopup="menu"]')->length === 3
+            && $xpath->query($form . '//div[contains(@class, "time-picker-menu")][@role="menu"][@hidden]')->length === 3,
+        'Provide a quarter-hour suggestion menu for all booking time fields.'
     );
     check(
         $xpath->query($form . '//text()[contains(., "minutengenau")]')->length === 0,
@@ -193,8 +200,9 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
         "$role: Match-specific fields are still offered."
     );
     check(
-        $xpath->query($form . '//*[@data-event-type-field and @data-event-type-field!="bus"]')->length === 0,
-        "$role: Pitch categories must offer the same fields."
+        $xpath->query($form . '//*[@data-event-type-field and @data-event-type-field!="bus"]')->length === 1
+            && $xpath->query($form . '//*[@data-event-type-field="match"]//*[@data-game-start-time]')->length === 1,
+        "$role: Only the shared game-start field must depend on the match category."
     );
     check(
         $xpath->query($form . '//select[@name="event_type"]')->length === 1
@@ -561,6 +569,12 @@ foreach ([null, ['role' => 'trainer'], ['role' => 'manager'], ['role' => 'admin'
             "Event details must include $field."
         );
     }
+    check(
+        $xpath->query('//*[@id="event-dialog"]//*[@data-game-start-time-field][@hidden]')->length === 1
+            && $xpath->query('//*[@id="event-dialog"]//*[@data-game-start-time-display][@hidden]')->length === 1
+            && $xpath->query('//*[@id="event-dialog"]//dt[normalize-space()="Anstoß"]')->length === 1,
+        'The event details dialog must include a conditionally visible kickoff time.'
+    );
     check(
         $xpath->query('//*[@id="event-dialog"]//*[@data-event-resource]')->length === 0
             && $xpath->query('//*[@id="event-dialog"]//dt[normalize-space()="Plätze"]/following-sibling::dd[1][@data-event-resources]')->length === 1,

@@ -73,11 +73,11 @@ final class BookingService
             $insertOccurrence = $this->pdo->prepare(
                 'INSERT INTO booking_occurrences
                     (group_id, occurrence_no, event_type, title, team_name,
-                     private_notes,
+                     game_start_time, private_notes,
                      starts_at, ends_at, status)
                  VALUES
                     (:group_id, :occurrence_no, :event_type, :title, :team_name,
-                     :private_notes,
+                     :game_start_time, :private_notes,
                      :starts_at, :ends_at, :status)'
             );
             $insertAssignment = $this->pdo->prepare(
@@ -178,7 +178,7 @@ final class BookingService
         if ($resourceType === 'cabin') {
             $sql = "SELECT a.id AS assignment_id, o.id AS occurrence_id, g.id AS group_id,
                            r.id AS resource_id, r.name AS resource_name, rc.code AS resource_type,
-                           o.event_type, o.title, o.team_name,
+                           o.event_type, o.title, o.team_name, o.game_start_time,
                            o.starts_at, o.ends_at{$detailFields}{$privateFields},
                            NULL AS parent_resource_name, NULL AS cabin_id, 0 AS is_attached_cabin,
                            NULL AS cabins, NULL AS cabin_label
@@ -192,7 +192,7 @@ final class BookingService
                     UNION ALL
                     SELECT a.id AS assignment_id, o.id AS occurrence_id, g.id AS group_id,
                            c.id AS resource_id, c.name AS resource_name, cc.code AS resource_type,
-                           o.event_type, o.title, o.team_name,
+                           o.event_type, o.title, o.team_name, o.game_start_time,
                            o.starts_at, o.ends_at{$detailFields}{$privateFields},
                            NULL AS parent_resource_name, c.id AS cabin_id, 1 AS is_attached_cabin,
                            c.name AS cabins, bca.label AS cabin_label
@@ -226,7 +226,7 @@ final class BookingService
             $statement = $this->pdo->prepare(
                 "SELECT a.id AS assignment_id, o.id AS occurrence_id, g.id AS group_id,
                         r.id AS resource_id, r.name AS resource_name, rc.code AS resource_type,
-                        o.event_type, o.title, o.team_name,
+                        o.event_type, o.title, o.team_name, o.game_start_time,
                         o.starts_at, o.ends_at{$detailFields}{$privateFields},
                         NULL AS parent_resource_name, NULL AS cabin_id, 0 AS is_attached_cabin,
                         (SELECT GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ')
@@ -464,6 +464,7 @@ final class BookingService
                         'event_type_text_color' => $type['text_hex'] ?? BookingTypeService::palette()['violet-light']['text_hex'],
                         'title' => $request['title'],
                         'team_name' => $request['team_name'],
+                        'game_start_time' => $payload['game_start_time'] ?? null,
                         'private_notes' => null,
                         'start' => $proposalStart->format(DATE_ATOM),
                         'end' => $proposalEnd->format(DATE_ATOM),
@@ -1252,6 +1253,7 @@ final class BookingService
             'resources' => array_merge($assigned, $assignedCabins),
             'title' => $row['title'],
             'team_name' => $row['team_name'],
+            'game_start_time' => $row['game_start_time'],
             'private_notes' => $row['private_notes'],
             'start' => Recurrence::fromDatabase($row['starts_at'])->setTimezone($zone)->format(DATE_ATOM),
             'end' => Recurrence::fromDatabase($row['ends_at'])->setTimezone($zone)->format(DATE_ATOM),
@@ -1343,6 +1345,7 @@ final class BookingService
             'resources' => $assigned,
             'title' => $row['title'],
             'team_name' => $row['team_name'],
+            'game_start_time' => $row['game_start_time'],
             'private_notes' => $row['private_notes'],
             'start' => Recurrence::fromDatabase($row['starts_at'])->setTimezone($zone)->format(DATE_ATOM),
             'end' => Recurrence::fromDatabase($row['ends_at'])->setTimezone($zone)->format(DATE_ATOM),
@@ -1479,7 +1482,8 @@ final class BookingService
             $items[] = [
                 'id' => (int) $id, 'number' => (int) $row['occurrence_no'],
                 'event_type' => $row['event_type'], 'starts_at' => $row['starts_at'],
-                'ends_at' => $row['ends_at'], 'status' => $row['status'],
+                'ends_at' => $row['ends_at'], 'game_start_time' => $row['game_start_time'],
+                'status' => $row['status'],
                 'resources' => $resources, 'cabins' => $cabins->fetchAll(),
             ];
         }
@@ -1568,6 +1572,7 @@ final class BookingService
                 $pending = $ruleChanged || $input['details']['event_type'] !== $target['event_type']
                     || Recurrence::toDatabase($input['start']) !== $target['starts_at']
                     || Recurrence::toDatabase($input['end']) !== $target['ends_at']
+                    || $input['details']['game_start_time'] !== $target['game_start_time']
                     || $newResources !== $targetResources;
                 $currentCombined = implode(' – ', array_filter(
                     [$target['team_name'], $target['title']],
@@ -1590,6 +1595,8 @@ final class BookingService
                     'resource_ids' => $input['resource_ids'],
                     'starts_at' => $input['start']->format('Y-m-d\TH:i'),
                     'ends_at' => $input['end']->format('Y-m-d\TH:i'),
+                    'game_start_time' => $input['details']['game_start_time'] === null
+                        ? null : substr($input['details']['game_start_time'], 0, 5),
                     'scope' => $scope,
                     'proposed_count' => count($schedule),
                     'first_start' => $schedule[0]['start']->format('Y-m-d\TH:i'),
@@ -2079,8 +2086,8 @@ final class BookingService
                 );
                 $clone = $this->pdo->prepare(
                     "INSERT INTO booking_occurrences
-                        (group_id, occurrence_no, event_type, title, team_name, private_notes, starts_at, ends_at, status)
-                     SELECT group_id, :occurrence_no, event_type, title, team_name, private_notes, starts_at, ends_at, 'pending'
+                        (group_id, occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, status)
+                     SELECT group_id, :occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, 'pending'
                      FROM booking_occurrences WHERE id = :id"
                 );
                 $move = $this->pdo->prepare(
@@ -2137,15 +2144,15 @@ final class BookingService
                 'UPDATE booking_occurrences
                  SET starts_at = :starts_at, ends_at = :ends_at,
                      event_type = :event_type, title = :title, team_name = :team_name,
-                     private_notes = :private_notes
+                     game_start_time = :game_start_time, private_notes = :private_notes
                  WHERE id = :id'
             );
             $insert = $this->pdo->prepare(
                 "INSERT INTO booking_occurrences
                     (group_id, occurrence_no, event_type, title, team_name,
-                     private_notes, starts_at, ends_at, status)
+                     game_start_time, private_notes, starts_at, ends_at, status)
                  VALUES (:group_id, :occurrence_no, :event_type, :title, :team_name,
-                        :private_notes, :starts_at, :ends_at, :status)"
+                        :game_start_time, :private_notes, :starts_at, :ends_at, :status)"
             );
             $maximum = $this->pdo->prepare(
                 'SELECT COALESCE(MAX(occurrence_no), -1) FROM booking_occurrences WHERE group_id = :id'
@@ -2319,7 +2326,7 @@ final class BookingService
             'start' => $start,
             'end' => $end,
             'rule' => $this->recurrenceRule($data, $isBus, $start),
-            'details' => $this->validateEventDetails($data, $eventType),
+            'details' => $this->validateEventDetails($data, $eventType, $start, $end),
         ];
     }
 
@@ -2353,13 +2360,32 @@ final class BookingService
         ];
     }
 
-    private function validateEventDetails(array $data, string $eventType): array
+    private function validateEventDetails(
+        array $data,
+        string $eventType,
+        DateTimeImmutable $start,
+        DateTimeImmutable $end
+    ): array
     {
         $title = $this->requiredTitle($data['title'] ?? null);
+        $gameStartTime = null;
+        if ($eventType === 'match') {
+            $gameStartTime = (string) ($data['game_start_time'] ?? '');
+            if (preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $gameStartTime) !== 1) {
+                throw new RuntimeException('Bitte gib einen gültigen Anstoß an.');
+            }
+            [$hour, $minute] = array_map('intval', explode(':', $gameStartTime));
+            $gameStart = $start->setTime($hour, $minute);
+            if ($gameStart < $start || $gameStart >= $end) {
+                throw new RuntimeException('Der Anstoß muss innerhalb des gebuchten Zeitraums liegen.');
+            }
+            $gameStartTime .= ':00';
+        }
 
         return [
             'event_type' => $eventType,
             'title' => $title,
+            'game_start_time' => $gameStartTime,
             'team_name' => in_array($eventType, ['training', 'match'], true)
                 ? $this->optionalText($data['team_name'] ?? null, 120)
                 : null,
@@ -2754,7 +2780,7 @@ final class BookingService
     private function occurrenceDetails(int $occurrenceId, bool $forUpdate = false): ?array
     {
         $statement = $this->pdo->prepare(
-            'SELECT o.id, o.group_id, o.occurrence_no, o.event_type, o.title, o.team_name,
+            'SELECT o.id, o.group_id, o.occurrence_no, o.event_type, o.title, o.team_name, o.game_start_time,
                     o.private_notes, o.starts_at, o.ends_at,
                     o.status, o.rejection_reason, o.created_at, o.updated_at,
                     g.recurrence_rule, g.requested_by,

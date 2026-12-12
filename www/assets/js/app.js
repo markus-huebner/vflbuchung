@@ -1,7 +1,7 @@
 import 'bootstrap/dist/css/bootstrap.min.css';
 import '../css/app.css';
 
-import { initBookingDates } from './booking-dates.mjs';
+import { bookingDefaultDuration, defaultGameStartTime, initBookingDates } from './booking-dates.mjs';
 import { initRecurrencePreview } from './recurrence-preview.mjs';
 import { initDeletePeriod } from './delete-period.mjs';
 import { initCalendarActionsMenu } from './calendar-actions.mjs';
@@ -476,7 +476,7 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   const cabinTexts = cabinDetails.some(cabin => String(cabin.label || '').trim())
     ? cabinDetails.map(cabin => [cabin.name, String(cabin.label || '').trim()].filter(Boolean).join(': ')).join('\n')
     : '';
-  wrapper.innerHTML = `<span class="booking-category"></span><strong class="booking-title"></strong><span class="booking-time"></span><span class="booking-cabin-text"></span><span class="booking-cabin"></span><span class="booking-notes"></span>`;
+  wrapper.innerHTML = `<span class="booking-category"></span><strong class="booking-title"></strong><span class="booking-time"></span><span class="booking-game-start"></span><span class="booking-cabin-text"></span><span class="booking-cabin"></span><span class="booking-notes"></span>`;
   const recurrenceMarker = document.createElement('span');
   recurrenceMarker.className = 'booking-recurring-marker';
   recurrenceMarker.textContent = '↻';
@@ -498,6 +498,11 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   wrapper.querySelector('.booking-time').textContent = visibleRange?.allDay
     ? 'Ganztägig'
     : `${formatTime(visibleRange?.start || event.start)}–${formatTime(visibleRange?.end || event.end)}`;
+  const gameStart = wrapper.querySelector('.booking-game-start');
+  gameStart.textContent = kind === 'match' && event.game_start_time
+    ? `Anstoß ${String(event.game_start_time).slice(0, 5)} Uhr`
+    : '';
+  gameStart.hidden = !gameStart.textContent;
   const cabinLabel = wrapper.querySelector('.booking-cabin');
   cabinLabel.textContent = cabin;
   cabinLabel.hidden = !cabin;
@@ -512,6 +517,7 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
     isRecurring(event) ? 'Regeltermin' : '',
     wrapper.querySelector('strong').textContent,
     wrapper.querySelector('.booking-time').textContent,
+    gameStart.textContent,
     cabinTexts ? cabinTexts.replaceAll('\n', ' · ') : cabinLabel.textContent,
     notesLabel.hidden ? '' : `Interne Notiz: ${notesLabel.textContent}`,
   ].filter(Boolean).join(' · ');
@@ -788,6 +794,9 @@ function showEvent(event) {
   const endDate = dateFormatter.format(end);
   set('[data-event-date]', startDate === endDate ? startDate : `${startDate} – ${endDate}`);
   set('[data-event-time]', `${timeFormatter.format(start)}–${timeFormatter.format(end)} Uhr`);
+  setFieldsVisible('[data-game-start-time-field], [data-game-start-time-display]', event.event_type === 'match');
+  set('[data-game-start-time-display]', event.game_start_time
+    ? `${String(event.game_start_time).slice(0, 5)} Uhr` : '');
   const cabins = event.cabins_detail;
   set('[data-event-cabins]', Array.isArray(cabins)
     ? cabins.map(cabin => [cabin.name, cabin.label].filter(value => String(value || '').trim()).join(': ')).join('\n') || 'Keine Kabine'
@@ -1162,6 +1171,18 @@ function updateBookingFields() {
   document.querySelectorAll('[data-event-type-field]').forEach((element) => {
     element.hidden = !element.dataset.eventTypeField.split(',').includes(eventType);
   });
+  const gameStartTime = bookingForm?.elements.game_start_time;
+  if (gameStartTime) {
+    const isMatch = eventType === 'match';
+    gameStartTime.disabled = !isMatch;
+    gameStartTime.required = isMatch;
+    if (isMatch && !gameStartTime.value) {
+      gameStartTime.value = defaultGameStartTime(
+        bookingForm.querySelector('[data-booking-time="start"]').value,
+      );
+    }
+    syncGameStartTimeValidity();
+  }
   const recurrence = document.querySelector('#recurrence-fields');
   if (recurrence) recurrence.hidden = eventType === 'bus';
   bookingForm?.querySelectorAll('[data-edit-only]').forEach((element) => {
@@ -1199,6 +1220,33 @@ function updateBookingFields() {
       editing && ['training', 'match'].includes(eventType) ? 303 : 180;
   }
   updateRecurrenceFields();
+}
+
+function syncGameStartTimeValidity() {
+  const gameStartTime = bookingForm?.elements.game_start_time;
+  if (!gameStartTime) return;
+  const isMatch = bookingForm.elements.event_type.value === 'match';
+  const startDate = bookingForm.querySelector('[data-booking-date]')?.value || '';
+  const multiDay = bookingForm.querySelector('[data-booking-multi-day]')?.checked;
+  const endDate = multiDay
+    ? bookingForm.querySelector('[data-booking-end-date]')?.value || ''
+    : startDate;
+  const startTime = bookingForm.querySelector('[data-booking-time="start"]')?.value || '';
+  const endTime = bookingForm.querySelector('[data-booking-time="end"]')?.value || '';
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!isMatch || !startDate || !endDate || !timePattern.test(startTime)
+    || !timePattern.test(endTime) || !timePattern.test(gameStartTime.value)) {
+    gameStartTime.setCustomValidity('');
+    return;
+  }
+  const start = `${startDate}T${startTime}`;
+  const gameStart = `${startDate}T${gameStartTime.value}`;
+  const end = `${endDate}T${endTime}`;
+  gameStartTime.setCustomValidity(
+    gameStart >= start && gameStart < end
+      ? ''
+      : 'Der Anstoß muss innerhalb des gebuchten Zeitraums liegen.',
+  );
 }
 
 function updateRecurrenceFields() {
@@ -1954,7 +2002,11 @@ function initControls() {
       bookingForm.elements.resource_mode.value = button.dataset.resourceMode;
       const start = new Date();
       start.setMinutes(Math.ceil(start.getMinutes() / 15) * 15, 0, 0);
-      bookingDates.setRange(`${localDate(state.date)}T${berlinDateTimeInput(start).split('T')[1]}`);
+      bookingDates.setRange(
+        `${localDate(state.date)}T${berlinDateTimeInput(start).split('T')[1]}`,
+        undefined,
+        bookingDefaultDuration(button.dataset.eventType),
+      );
       updateBookingFields();
       renderResourceChoices();
       bookingMenu.open = false;
@@ -1981,6 +2033,7 @@ function initControls() {
         'private_notes']) {
         bookingForm.elements[name].value = data[name] ?? '';
       }
+      bookingForm.elements.game_start_time.value = String(data.game_start_time || '').slice(0, 5);
       const combined = [data.team_name, data.title].filter(Boolean).join(' – ');
       setCombinedTitle(bookingForm, combined);
       bookingForm.elements.frequency.value = data.recurrence_rule?.frequency || 'none';
@@ -2029,7 +2082,12 @@ function initControls() {
     const button = event.currentTarget.querySelector('button[type="submit"]');
     await openPendingRequestEditor(button, true, selectedEvent.occurrence_id, true);
   });
-  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', updateBookingFields);
+  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {
+    if (!editingBooking && !editingRequest) {
+      bookingDates?.setDefaultDuration(bookingDefaultDuration(bookingForm.elements.event_type.value));
+    }
+    updateBookingFields();
+  });
   document.addEventListener('click', (event) => {
     if (bookingMenu?.open && !bookingMenu.contains(event.target)) bookingMenu.open = false;
   });
@@ -2045,9 +2103,11 @@ function initControls() {
   bookingForm?.querySelector('[data-booking-date]')?.addEventListener('change', updateRecurrenceFields);
   bookingForm?.addEventListener('submit', submitBooking);
   bookingForm?.addEventListener('input', () => {
+    syncGameStartTimeValidity();
     if (bookingForm.dataset.saved !== 'true') bookingError();
   });
   bookingForm?.addEventListener('change', () => {
+    syncGameStartTimeValidity();
     if (bookingForm.dataset.saved !== 'true') bookingError();
   });
   bookingForm?.addEventListener('click', (event) => {
@@ -2180,6 +2240,7 @@ function initControls() {
         editingBooking.event_type = proposal.event_type;
         editingBooking.resource_mode = proposal.resource_mode;
         editingBooking.resource_ids = proposal.resource_ids;
+        editingBooking.game_start_time = proposal.game_start_time;
         editingBooking.recurrence_rule = proposal.frequency === 'none' ? null : proposal;
       }
       bookingError();
@@ -2190,6 +2251,8 @@ function initControls() {
         'private_notes']) {
         bookingForm.elements[name].value = editingBooking[name] ?? '';
       }
+      bookingForm.elements.game_start_time.value =
+        String(proposal?.game_start_time ?? editingBooking.game_start_time ?? '').slice(0, 5);
       const combined = [data.team_name, data.title].filter(Boolean).join(' – ');
       setCombinedTitle(bookingForm, combined);
       bookingDates.setRange(proposal?.starts_at || berlinDateTimeInput(data.start),

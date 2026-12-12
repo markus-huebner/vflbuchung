@@ -364,6 +364,20 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
       <div class="col-md-4" id="booking-event-type-choice"><label class="form-label" for="event-type-select">Kategorie</label><select class="form-select" id="event-type-select" name="event_type">' . $eventTypes . '<option value="bus" hidden>Fahrzeug</option></select></div>
       <div class="col-12"><label class="form-label" id="booking-title-label" for="event-title">Mannschaft / Hinweis</label><textarea class="form-control" id="event-title" name="combined_title" maxlength="180" rows="1" placeholder="Mannschaft bzw. Mannschaft / Gegner" required data-required-non-whitespace data-initial-value=""></textarea><input type="hidden" name="title"><input type="hidden" name="team_name"></div>
       <div class="col-12">' . self::bookingDateTimeFields('booking') . '</div>
+      <div class="col-md-4" data-event-type-field="match" hidden>
+        <label class="form-label" for="game-start-time">Anstoß</label>
+        <div class="time-input-wrap" data-time-picker data-time-picker-align="left">
+          <input class="form-control time-picker-input" id="game-start-time" name="game_start_time" type="text"
+            inputmode="text" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" placeholder="HH:MM"
+            data-booking-time="game" data-game-start-time disabled>
+          <button class="time-picker-trigger" type="button" aria-label="Viertelstündliche Uhrzeiten auswählen"
+            aria-haspopup="menu" aria-expanded="false" aria-controls="game-start-time-menu" data-time-picker-trigger>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          </button>
+          <div class="time-picker-menu" id="game-start-time-menu" role="menu"
+            aria-label="Viertelstündliche Uhrzeiten" hidden></div>
+        </div>
+      </div>
       <div class="col-12">
         <div id="resource-choices" class="resource-choices mt-2"></div>
       </div>
@@ -494,6 +508,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             <dl class="row mb-0">
               <dt class="col-sm-4">Datum</dt><dd class="col-sm-8" data-event-date></dd>
               <dt class="col-sm-4">Uhrzeit</dt><dd class="col-sm-8" data-event-time></dd>
+              <dt class="col-sm-4" data-game-start-time-field hidden>Anstoß</dt><dd class="col-sm-8" data-game-start-time-display hidden></dd>
               <dt class="col-sm-4" data-event-resource-label>Plätze</dt><dd class="col-sm-8" data-event-resources></dd>
               <dt class="col-sm-4" data-event-pitch-field>Kabinen</dt><dd class="col-sm-8 event-cabins" data-event-pitch-field data-event-cabins></dd>
               <dt class="col-sm-4">Status</dt><dd class="col-sm-8" data-event-status></dd>

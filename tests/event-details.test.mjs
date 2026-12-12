@@ -520,6 +520,23 @@ test('recurring bookings include a repeat marker for space-aware display', () =>
   assert.equal(singleCard.marker().hidden, true);
 });
 
+test('pitch booking cards display the game start time and include it in their accessible description', () => {
+  const card = setupBookingCard();
+  for (const compact of [false, true]) {
+    const element = card.create({
+      ...pitch,
+      event_type: 'match',
+      game_start_time: '14:30:00',
+    }, compact);
+    assert.equal(card.text('.booking-game-start'), 'Anstoß 14:30 Uhr');
+    assert.equal(card.hidden('.booking-game-start'), false);
+    assert.match(element.attributes['aria-label'], /Anstoß 14:30 Uhr/);
+  }
+  card.fill(pitch);
+  assert.equal(card.text('.booking-game-start'), '');
+  assert.equal(card.hidden('.booking-game-start'), true);
+});
+
 test('vehicle calendar cards omit the redundant category but retain request status', () => {
   const confirmedCard = setupBookingCard();
   confirmedCard.fill({ ...pitch, event_type: 'bus', resource_type: 'bus', resource_name: 'Bus 1' });

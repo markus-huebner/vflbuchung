@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initBookingDates } from '../www/assets/js/booking-dates.mjs';
+import {
+  bookingDefaultDuration,
+  defaultGameStartTime,
+  initBookingDates,
+} from '../www/assets/js/booking-dates.mjs';
 
 class Field extends EventTarget {
   constructor(value = '') {
@@ -20,6 +24,8 @@ function fixture(start = '', end = '') {
     endDate: new Field(end.slice(0, 10)),
     startTime: new Field(start.slice(11, 16)),
     endTime: new Field(end.slice(11, 16)),
+    gameStartTime: new Field('10:30'),
+    eventType: new Field('training'),
     multiDay: new Field(),
     endDateWrap: { hidden: true },
   };
@@ -33,7 +39,12 @@ function fixture(start = '', end = '') {
     '[data-booking-time="end"]': fields.endTime,
   };
   const form = {
-    elements: { starts_at: new Field(start), ends_at: new Field(end) },
+    elements: {
+      starts_at: new Field(start),
+      ends_at: new Field(end),
+      game_start_time: fields.gameStartTime,
+      event_type: fields.eventType,
+    },
     querySelector: selector => selectors[selector],
   };
   const dates = initBookingDates(form);
@@ -54,6 +65,32 @@ test('new bookings default to 90 minutes and populate separate date/time fields'
   assert.equal(fields.endTime.value, '16:30');
   assert.equal(form.elements.starts_at.value, '2026-10-24T15:00');
   assert.equal(form.elements.ends_at.value, '2026-10-24T16:30');
+});
+
+test('booking types use the requested default durations', () => {
+  assert.equal(bookingDefaultDuration('training'), 90 * 60 * 1000);
+  assert.equal(bookingDefaultDuration('match'), 150 * 60 * 1000);
+  assert.equal(bookingDefaultDuration('turnier'), 4 * 60 * 60 * 1000);
+  assert.equal(bookingDefaultDuration('bus'), 5 * 60 * 60 * 1000);
+});
+
+test('default game start is 30 minutes after booking start', () => {
+  assert.equal(defaultGameStartTime('10:00'), '10:30');
+  assert.equal(defaultGameStartTime('10:17'), '10:47');
+  assert.equal(defaultGameStartTime('23:45'), '00:15');
+  assert.equal(defaultGameStartTime(''), '');
+});
+
+test('changing a new booking type applies its default duration', () => {
+  const { fields, form, dates } = fixture();
+  dates.setRange('2026-10-24T15:00');
+  dates.setDefaultDuration(bookingDefaultDuration('match'));
+  assert.equal(fields.endTime.value, '17:30');
+  assert.equal(form.elements.ends_at.value, '2026-10-24T17:30');
+  dates.setDefaultDuration(bookingDefaultDuration('turnier'));
+  assert.equal(fields.endTime.value, '19:00');
+  dates.setDefaultDuration(bookingDefaultDuration('bus'));
+  assert.equal(fields.endTime.value, '20:00');
 });
 
 test('keyboard-entered minute-accurate start times update the end and submitted values', () => {
@@ -180,6 +217,17 @@ test('input followed by change does not apply the time shift twice', () => {
   change('startTime', '16:00');
   change('startTime', '16:00', 'change');
   assert.equal(form.elements.ends_at.value, '2026-10-24T17:30');
+});
+
+test('moving a game booking start shifts its manually selected game time by the same amount once', () => {
+  const { fields, change, dates } = fixture('2026-10-24T10:00', '2026-10-24T12:30');
+  fields.eventType.value = 'match';
+  fields.gameStartTime.value = '10:45';
+  dates.setRange('2026-10-24T10:00', '2026-10-24T12:30');
+  change('startTime', '11:00');
+  change('startTime', '11:00', 'change');
+  assert.equal(fields.gameStartTime.value, '11:45');
+  assert.equal(fields.endTime.value, '13:30');
 });
 
 test('opening another new booking resets a custom duration to 90 minutes', () => {

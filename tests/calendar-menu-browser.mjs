@@ -434,6 +434,101 @@ try {
           })()`);
           assert.deepEqual(multiDayFields, [[false, true, true], true, true, true, [true, true], [true, true], true, true]);
           await resize(390);
+          const bookingDefaults = await evaluate(`(() => {
+            const form = document.querySelector('#booking-form');
+            const type = form.elements.event_type;
+            const startTime = form.querySelector('[data-booking-time="start"]');
+            const gameStart = form.elements.game_start_time;
+            gameStart.value = '';
+            startTime.value = '10:00';
+            startTime.dispatchEvent(new Event('input', { bubbles: true }));
+            const durationMinutes = () => (
+              Date.parse(form.elements.ends_at.value + ':00Z')
+              - Date.parse(form.elements.starts_at.value + ':00Z')
+            ) / 60000;
+            const setType = value => {
+              type.value = value;
+              type.dispatchEvent(new Event('change', { bubbles: true }));
+              return durationMinutes();
+            };
+            const matchDuration = setType('match');
+            const matchField = [
+              gameStart.value,
+              gameStart.required,
+              !gameStart.disabled,
+              gameStart.labels[0]?.textContent.trim(),
+            ];
+            const gamePicker = gameStart.closest('[data-time-picker]');
+            const gamePickerReady = gameStart.type === 'text'
+              && gamePicker?.querySelector('[data-time-picker-trigger]')?.getAttribute('aria-controls') === 'game-start-time-menu'
+              && gamePicker?.querySelector('[role="menu"]')?.children.length === 52;
+            gameStart.value = '09:45';
+            gameStart.dispatchEvent(new Event('input', { bubbles: true }));
+            const beforeRangeInvalid = !gameStart.validity.valid;
+            gameStart.value = '13:30';
+            gameStart.dispatchEvent(new Event('input', { bubbles: true }));
+            const endBoundaryInvalid = !gameStart.validity.valid;
+            gameStart.value = '10:45';
+            gameStart.dispatchEvent(new Event('input', { bubbles: true }));
+            startTime.value = '11:00';
+            startTime.dispatchEvent(new Event('input', { bubbles: true }));
+            const shiftedGameStart = gameStart.value;
+            const shiftedRangeValid = gameStart.validity.valid;
+            const tournamentDuration = setType('turnier');
+            const busDuration = setType('bus');
+            const trainingDuration = setType('training');
+            return [matchDuration, matchField, gamePickerReady, beforeRangeInvalid, endBoundaryInvalid,
+              shiftedGameStart, shiftedRangeValid, tournamentDuration, busDuration, trainingDuration];
+          })()`);
+          assert.deepEqual(bookingDefaults, [150, ['10:30', true, true, 'Anstoß'], true, true, true,
+            '11:45', true, 240, 300, 90]);
+          const firstTimeColumn = await evaluate(`(() => {
+            const form = document.querySelector('#booking-form');
+            const type = form.elements.event_type;
+            type.value = 'match';
+            type.dispatchEvent(new Event('change', { bubbles: true }));
+            const picker = form.elements.game_start_time.closest('[data-time-picker]');
+            picker.querySelector('[data-time-picker-trigger]').click();
+            const menu = picker.querySelector('[role="menu"]');
+            const menuRect = menu.getBoundingClientRect();
+            const firstColumn = Array.from(menu.children).filter((_, index) => index % 4 === 0);
+            return {
+              viewport: innerWidth,
+              menu: [menuRect.left, menuRect.right],
+              firstColumn: firstColumn.map(option => {
+                const rect = option.getBoundingClientRect();
+                return [rect.left, rect.right, rect.left >= menuRect.left && rect.right <= menuRect.right];
+              }),
+            };
+          })()`);
+          assert.ok(firstTimeColumn.firstColumn.every(([, , visible]) => visible),
+            JSON.stringify(firstTimeColumn));
+          const timePickerWidths = [];
+          for (const width of [320, 390, 700, 768, 900, 1200]) {
+            await resize(width);
+            timePickerWidths.push(await evaluate(`(() => {
+              const picker = document.querySelector('#game-start-time').closest('[data-time-picker]');
+              const menu = picker.querySelector('[role="menu"]');
+              const rect = menu.getBoundingClientRect();
+              const dialogRect = document.querySelector('#booking-dialog').getBoundingClientRect();
+              const firstOption = menu.children[0];
+              const firstRect = firstOption.getBoundingClientRect();
+              const centerX = firstRect.left + firstRect.width / 2;
+              const hit = document.elementFromPoint(centerX, firstRect.top + firstRect.height / 2);
+              return {
+                viewport: innerWidth, menu: [rect.left, rect.right],
+                dialog: [dialogRect.left, dialogRect.right],
+                firstOption: [firstRect.left, firstRect.right],
+                firstColumnVisible: centerX >= Math.max(0, dialogRect.left)
+                  && centerX <= Math.min(innerWidth, dialogRect.right)
+                  && (hit === firstOption || firstOption.contains(hit)),
+                overflow: getComputedStyle(document.querySelector('#booking-dialog')).overflow,
+              };
+            })()`));
+          }
+          assert.ok(timePickerWidths.every(({ firstColumnVisible }) => firstColumnVisible),
+            JSON.stringify(timePickerWidths));
+          await resize(390);
           const pitchFields = await evaluate(`(() => {
             const form = document.querySelector('#booking-form');
             const row = form.querySelector('.pitch-row');

@@ -280,6 +280,7 @@ foreach ([false, true] as $includeClosed) {
 }
 $service->editPendingRequest($pendingRequestId, $requestEditData($pendingRequestId, $actors['trainer'], [
     'event_type' => 'match',
+    'game_start_time' => '11:45',
     'resource_ids' => [$resources['pitch'][1], $resources['pitch'][2]],
     'title' => 'Updated request',
     'team_name' => 'U15',
@@ -288,7 +289,7 @@ $service->editPendingRequest($pendingRequestId, $requestEditData($pendingRequest
     'private_notes' => 'Updated request note',
 ]), $actors['trainer']);
 $pendingRequestQuery = $pdo->prepare(
-    'SELECT o.event_type, o.title, o.team_name, o.private_notes, o.starts_at, o.ends_at,
+    'SELECT o.event_type, o.title, o.team_name, o.game_start_time, o.private_notes, o.starts_at, o.ends_at,
             o.status, a.status AS assignment_status, a.resource_id
      FROM booking_occurrences o
      JOIN booking_resource_assignments a ON a.occurrence_id = o.id
@@ -303,6 +304,7 @@ check(
         && $updatedPendingRequests[0]['event_type'] === 'match'
         && $updatedPendingRequests[0]['title'] === 'Updated request'
         && $updatedPendingRequests[0]['team_name'] === 'U15'
+        && $updatedPendingRequests[0]['game_start_time'] === '11:45:00'
         && $updatedPendingRequests[0]['private_notes'] === 'Updated request note'
         && $updatedPendingRequests[0]['starts_at'] === Recurrence::toDatabase(
             Recurrence::parseLocalDateTime('2031-03-01T11:15')
@@ -509,6 +511,13 @@ check(
     'A booking can end on the next day.'
 );
 
+fails(fn() => createBooking('2031-04-02', [
+    'event_type' => 'match', 'game_start_time' => '09:45',
+]), 'innerhalb des gebuchten Zeitraums');
+fails(fn() => createBooking('2031-04-02', [
+    'event_type' => 'match', 'game_start_time' => '11:30',
+]), 'innerhalb des gebuchten Zeitraums');
+
 $multiDayRequest = createBooking('2031-11-04', [
     'starts_at' => '2031-11-04T10:00', 'ends_at' => '2031-11-06T11:30',
 ], $actors['trainer'])[0];
@@ -557,10 +566,25 @@ fails(fn() => $service->create([
 $id = createBooking('2031-04-01', ['cabin_ids' => [$resources['cabin'][0]]])[0];
 $service->editOccurrence($id, editData($id, [
     'event_type' => 'match', 'resource_ids' => [$resources['pitch'][1], $resources['pitch'][2]],
+    'game_start_time' => '10:30',
     'cabin_ids' => [$resources['cabin'][1]], 'title' => 'Updated title', 'private_notes' => 'Updated note',
 ]), $manager);
 $details = $service->editableOccurrence($id, $admin);
-check($details['event_type'] === 'match' && $details['title'] === 'Updated title', 'Persist the category and title.');
+check(
+    $details['event_type'] === 'match' && $details['title'] === 'Updated title'
+        && $details['game_start_time'] === '10:30:00',
+    'Persist the category, title, and game start time.'
+);
+$gameEvents = $service->events('2031-04-01', '2031-04-02', 'pitch', true);
+check(
+    count(array_filter(
+        $gameEvents,
+        static fn(array $event): bool => (int) $event['occurrence_id'] === $id
+            && $event['game_start_time'] === '10:30:00'
+    )) === 2,
+    'Expose the saved game start time for every assigned calendar resource.'
+);
+fails(fn() => createBooking('2031-04-02', ['event_type' => 'match']), 'gültigen Anstoß');
 check($details['resource_ids'] === [$resources['pitch'][1], $resources['pitch'][2]], 'Replace the selected pitches.');
 check($details['cabin_ids'] === [$resources['cabin'][1]] && $details['private_notes'] === 'Updated note', 'Persist cabins and notes.');
 $events = $service->events('2031-04-01', '2031-04-02', 'pitch', true);
@@ -1381,12 +1405,17 @@ $allSeries = createBooking('2044-04-01', [
     'frequency' => 'daily', 'limit_type' => 'count', 'count' => 2,
 ], $actors['trainer']);
 $service->approve($service->pendingSeriesAssignmentIds($allSeries[0], $manager), $manager, [$resources['cabin'][1]]);
-$allProposal = $confirmedChangeData($allSeries[0], 'all', ['count' => 4, 'event_type' => 'match']);
+$allProposal = $confirmedChangeData($allSeries[0], 'all', [
+    'count' => 4, 'event_type' => 'match', 'game_start_time' => '10:30',
+]);
 $service->requestConfirmedChange($allSeries[0], $allProposal, $actors['trainer']);
 $allRequest = array_values(array_filter($service->changeRequests($manager), static fn(array $row): bool => (int) $row['occurrence_id'] === $allSeries[0]))[0];
+check($allRequest['payload']['game_start_time'] === '10:30',
+    'Preserve the editable HH:MM format in a pending game-start change.');
 $service->decideConfirmedChange((int) $allRequest['id'], $manager, true, '', $allRequest['version']);
 $allDetails = $service->editableOccurrence($allSeries[0], $manager);
-check($allDetails['scope_counts']['all'] === 4 && $allDetails['event_type'] === 'match',
+check($allDetails['scope_counts']['all'] === 4 && $allDetails['event_type'] === 'match'
+    && $allDetails['game_start_time'] === '10:30:00',
     'All-scope approval must regenerate the requested series and change its type.');
 $seriesQuery = $pdo->prepare('SELECT id FROM booking_occurrences WHERE group_id = (SELECT group_id FROM booking_occurrences WHERE id = ?) ORDER BY occurrence_no');
 $seriesQuery->execute([$allSeries[0]]);

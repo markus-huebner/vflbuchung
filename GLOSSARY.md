@@ -6,3 +6,5 @@
 - **Platzzuordnung (`booking_resource_assignments`)**: Verknüpfung eines Buchungstermins mit einer Ressource. Eine Platzbuchung benötigt mindestens eine Platzzuordnung.
 - **Kabinenzuordnung**: Optionale Zuordnung einer Kabine zu einer Platzbuchung. Sie gilt für die gesamte Platzbuchung und nicht für einen einzelnen Platz; eine eigenständige Kabinenbuchung gibt es nicht.
 - **Buchungsserie (`booking_groups`)**: Gemeinsamer Wiederholungs- und Anfragendenkontext der Buchungstermine einer Serie.
+- **Anstoß**: Uhrzeit, zu der ein Spiel tatsächlich beginnt; sie kann vom Beginn des gebuchten Zeitraums abweichen.
+_Avoid_: Spielbeginn
