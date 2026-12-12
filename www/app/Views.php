@@ -74,7 +74,7 @@ final class Views
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <meta name="csrf-token" content="' . Security::escape($csrfToken) . '">
-    <title>' . Security::escape($title) . ' · Platz- und Busbelegung</title>
+    <title>' . Security::escape($title) . ' · VfL Kaufering</title>
     <link rel="stylesheet" href="/assets/build/app.css?v=' . Security::escape($assetVersion) . '">
     <script>window.VereinApp=' . $appData . ';</script>
     <script src="/assets/build/app.js?v=' . Security::escape($assetVersion) . '" defer></script>
