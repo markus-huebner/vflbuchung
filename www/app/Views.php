@@ -25,7 +25,6 @@ final class Views
                 . '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>'
                 . '</summary><div class="user-actions-menu-items">'
                 . '<a href="/?page=profile">Mein Profil</a>'
-                . ($user['role'] === 'manager' ? '<a href="/?page=registrations">Registrierungen</a>' : '')
                 . '<form method="post" action="/?action=logout" class="m-0"><input type="hidden" name="_csrf" value="' . Security::escape($csrfToken) . '"><button type="submit">Abmelden</button></form>'
                 . '</div></details>';
             if (in_array($user['role'], ['admin', 'manager'], true)) {
@@ -33,14 +32,19 @@ final class Views
                     . '<summary class="btn btn-sm user-account-trigger" aria-label="Einstellungen" title="Einstellungen">'
                     . '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 2h4l.5 2.4a8 8 0 0 1 1.8.8l2.1-1.3 2.8 2.8-1.3 2.1a8 8 0 0 1 .8 1.8L23 10v4l-2.4.5a8 8 0 0 1-.8 1.8l1.3 2.1-2.8 2.8-2.1-1.3a8 8 0 0 1-1.8.8L14 23h-4l-.5-2.4a8 8 0 0 1-1.8-.8l-2.1 1.3-2.8-2.8 1.3-2.1a8 8 0 0 1-.8-1.8L1 14v-4l2.4-.5a8 8 0 0 1 .8-1.8L2.9 5.6l2.8-2.8 2.1 1.3a8 8 0 0 1 1.8-.8z"/><circle cx="12" cy="12.5" r="3"/></svg>'
                     . '</summary><div class="user-actions-menu-items">'
-                    . ($user['role'] === 'admin' ? '<a href="/?page=resources&amp;category=pitch">Plätze</a>'
+                    . ($user['role'] === 'admin' ? '<section aria-labelledby="settings-resources"><h2 id="settings-resources">Ressourcen</h2>'
+                    . '<a href="/?page=resources&amp;category=pitch">Plätze</a>'
                     . '<a href="/?page=resources&amp;category=bus">Fahrzeuge</a>'
                     . '<a href="/?page=resources&amp;category=cabin">Kabinen</a>'
-                    . '<a href="/?page=users">Benutzerverwaltung</a>'
-                    . '<a href="/?page=registrations">Registrierungen</a>'
-                    . '<a href="/?page=booking-types">Buchungsarten</a>'
-                    . '<button type="button" data-delete-period-open>Zeitraum löschen</button>' : '')
+                    . '</section>' : '')
+                    . '<section aria-labelledby="settings-users"><h2 id="settings-users">Benutzer</h2>'
+                    . ($user['role'] === 'admin' ? '<a href="/?page=users">Benutzerverwaltung</a>' : '')
+                    . '<a href="/?page=registrations">Registrierungen</a></section>'
+                    . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
+                    . ($user['role'] === 'admin' ? '<a href="/?page=booking-types">Buchungsarten</a>' : '')
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
+                    . ($user['role'] === 'admin' ? '<button type="button" data-delete-period-open>Zeitraum löschen</button>' : '')
+                    . '</section>'
                     . '</div></details>';
             }
             $nav .= '</div>';

@@ -60,7 +60,7 @@ Admins können unter **Einstellungen → Zeitraum löschen** alle Termine, nur b
 
 ## Admin: Benutzer und Ressourcen
 
-Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen.
+Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen. Die Menüpunkte sind nach **Ressourcen**, **Benutzer** und **Termine** gruppiert. Verwalter sehen die für ihre Rolle verfügbaren Punkte.
 
 ### Benutzerverwaltung
 

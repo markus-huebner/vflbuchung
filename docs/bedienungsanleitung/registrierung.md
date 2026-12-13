@@ -22,7 +22,7 @@ Nach dem Absenden erscheint auf der Anmeldeseite eine Bestätigung. Warnt die Se
 
 ## 3. Freigabe abwarten
 
-Aktive Admins mit E-Mail-Adresse werden über die Anfrage benachrichtigt. Verwalter öffnen **Registrierungen** im Benutzermenü, Admins über **Einstellungen → Registrierungen**. Ein Link aus einer Benachrichtigung meldet nicht automatisch an und ist fünf Tage gültig.
+Aktive Admins mit E-Mail-Adresse werden über die Anfrage benachrichtigt. Verwalter und Admins öffnen die Anfragen über **Einstellungen → Benutzer → Registrierungen**. Ein Link aus einer Benachrichtigung meldet nicht automatisch an und ist fünf Tage gültig.
 
 ![Registrierungsübersicht mit fiktiver Anfrage, Rollenauswahl und Freigabe- und Ablehnen-Schaltflächen](bilder/registrierung-freigabe.png)
 

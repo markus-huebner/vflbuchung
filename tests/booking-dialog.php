@@ -636,6 +636,8 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
             && $accountXPath->query($accountMenu . '/preceding-sibling::span[@class="user-account-name" and normalize-space()="Test User"]')->length === 1
             && $accountXPath->query($accountMenu . '/summary//*[contains(@class, "user-account-name")]')->length === 0
             && $accountXPath->query($accountMenu . '//a[@href="/?page=profile"]')->length === 1
+            && $accountXPath->query($accountMenu . '//a')->length === 1
+            && $accountXPath->query($accountMenu . '//button')->length === 1
             && $accountXPath->query($accountMenu . '//form[@action="/?action=logout"][@method="post"]//input[@name="_csrf"][@value="test-csrf"]')->length === 1
             && $accountXPath->query('//nav//details[@id="user-menu"][@open]')->length === 0
             && $accountXPath->query('//nav//a[@href="/?page=login"]')->length === 0,
@@ -648,10 +650,18 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
             "$role: Only admins may see $page in the settings menu."
         );
     }
+    foreach (['registrations', 'spielplus'] as $page) {
+        check(
+            $accountXPath->query('//nav//details[@id="settings-menu"]//a[@href="/?page=' . $page . '"]')->length
+                === (in_array($role, ['admin', 'manager'], true) ? 1 : 0),
+            "$role: Staff must see $page in the settings menu."
+        );
+    }
     check(
-        $accountXPath->query('//nav//details[@id="settings-menu"]/summary[@aria-label="Einstellungen"]//*[local-name()="svg"]')->length === ($role === 'admin' ? 1 : 0)
-            && $accountXPath->query('//nav//details[@id="user-menu"]/following-sibling::details[@id="settings-menu" and not(following-sibling::*)]')->length === ($role === 'admin' ? 1 : 0),
-        "$role: Only admins may see the settings icon."
+        $accountXPath->query('//nav//details[@id="settings-menu"]/summary[@aria-label="Einstellungen"]//*[local-name()="svg"]')->length === (in_array($role, ['admin', 'manager'], true) ? 1 : 0)
+            && $accountXPath->query('//nav//details[@id="user-menu"]/following-sibling::details[@id="settings-menu" and not(following-sibling::*)]')->length === (in_array($role, ['admin', 'manager'], true) ? 1 : 0)
+            && $accountXPath->query('//nav//details[@id="settings-menu"]//section[h2]')->length === ($role === 'admin' ? 3 : ($role === 'manager' ? 2 : 0)),
+        "$role: Settings must be grouped and visible to staff only."
     );
 }
 $profileDocument = new DOMDocument();

@@ -1763,6 +1763,24 @@ dialog::backdrop {
   opacity: 1;
 }
 
+#settings-menu > .user-actions-menu-items {
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
+}
+
+#settings-menu section + section {
+  border-top: 1px solid var(--club-line);
+  margin-top: .25rem;
+}
+
+#settings-menu h2 {
+  margin: 0;
+  padding: .5rem .75rem .15rem;
+  color: #536171;
+  font-size: .75rem;
+  font-weight: 600;
+}
+
 .user-actions-menu-items a:hover,
 .user-actions-menu-items a:focus-visible,
 .user-actions-menu-items button:hover,

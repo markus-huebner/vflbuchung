@@ -1374,7 +1374,7 @@ test('admin management links stay inside the role-gated settings menu', () => {
   );
   assert.match(
     layoutSource,
-    /id="user-menu"[\s\S]*?if \(in_array\(\$user\['role'\], \['admin', 'manager'\], true\)\) \{[\s\S]*?id="settings-menu"[\s\S]*?\$user\['role'\] === 'admin'[\s\S]*?category=pitch">Plätze<\/a>[\s\S]*?category=bus">Fahrzeuge<\/a>[\s\S]*?category=cabin">Kabinen<\/a>[\s\S]*?page=users">Benutzerverwaltung<\/a>[\s\S]*?page=booking-types">Buchungsarten<\/a>[\s\S]*?data-delete-period-open[\s\S]*?page=spielplus">SpielPlus-Import<\/a>/,
+    /id="user-menu"[\s\S]*?if \(in_array\(\$user\['role'\], \['admin', 'manager'\], true\)\) \{[\s\S]*?id="settings-menu"[\s\S]*?\$user\['role'\] === 'admin'[\s\S]*?category=pitch">Plätze<\/a>[\s\S]*?category=bus">Fahrzeuge<\/a>[\s\S]*?category=cabin">Kabinen<\/a>[\s\S]*?page=users">Benutzerverwaltung<\/a>[\s\S]*?page=registrations">Registrierungen<\/a>[\s\S]*?page=booking-types">Buchungsarten<\/a>[\s\S]*?page=spielplus">SpielPlus-Import<\/a>[\s\S]*?data-delete-period-open/,
   );
   assert.doesNotMatch(application, /case 'settings':/);
   assert.match(application, /case 'users':\s*\$user = \$this->requireRole\(\['admin'\]\)/);
