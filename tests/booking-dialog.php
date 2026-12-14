@@ -187,8 +187,8 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
     }
     check(
         $bookingChoices === ($trainer
-            ? ['Platzbelegung anfragen', 'Fahrzeug anfragen']
-            : ['Platzbelegung', 'Fahrzeug']),
+            ? ['Platz anfragen', 'Fahrzeug anfragen']
+            : ['Platzbuchung', 'Fahrzeugbuchung']),
         "$role: Incorrect booking menu option labels."
     );
     check(
@@ -536,7 +536,7 @@ foreach ([null, ['role' => 'trainer'], ['role' => 'manager'], ['role' => 'admin'
         'The calendar must not display the removed description.'
     );
     check(
-        $xpath->query('//*[@id="calendar-actions-menu"]/summary[@aria-label="Kalender und Ansicht einstellen"]')->length === 1
+        $xpath->query('//*[@id="calendar-actions-menu"]/summary[@aria-label="Ansicht einstellen"]')->length === 1
             && $xpath->query('//*[@id="calendar-actions-menu"]//*[@data-calendar-actions-panel]')->length === 1
             && $xpath->query('//*[@id="calendar-resource-controls"]//input[@data-calendar-resource]')->length === ($user === null ? 2 : 3)
             && $xpath->query('//*[@id="calendar-resource-controls"]//input[@checked]')->length === 1
@@ -545,8 +545,9 @@ foreach ([null, ['role' => 'trainer'], ['role' => 'manager'], ['role' => 'admin'
             && $xpath->query('//input[@name="calendar-view"][@checked]')->length === 1
             && $xpath->query('//*[@id="full-day-toggle"]')->length === 0
             && $xpath->query('//*[@id="calendar-view-controls"]//*[@data-view="day"]')->length === 1
-            && $xpath->query('//*[@id="calendar-view-controls"]//*[@data-view="week"]')->length === 1,
-        'Every role must have one accessible responsive calendar actions menu and one set of controls.'
+            && $xpath->query('//*[@id="calendar-view-controls"]//*[@data-view="week"]')->length === 1
+            && $xpath->query('//input[@data-view]')->length === 2,
+        'Every role must have one set of calendar view controls in the menu.'
     );
     check(
         $xpath->query('//*[@data-calendar-resource="cabin" or @data-calendar-view="cabin" or @data-calendar-legend="cabin"]')->length

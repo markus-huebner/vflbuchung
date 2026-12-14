@@ -32,16 +32,16 @@ final class Views
                     . '<summary class="btn btn-sm user-account-trigger" aria-label="Einstellungen" title="Einstellungen">'
                     . '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 2h4l.5 2.4a8 8 0 0 1 1.8.8l2.1-1.3 2.8 2.8-1.3 2.1a8 8 0 0 1 .8 1.8L23 10v4l-2.4.5a8 8 0 0 1-.8 1.8l1.3 2.1-2.8 2.8-2.1-1.3a8 8 0 0 1-1.8.8L14 23h-4l-.5-2.4a8 8 0 0 1-1.8-.8l-2.1 1.3-2.8-2.8 1.3-2.1a8 8 0 0 1-.8-1.8L1 14v-4l2.4-.5a8 8 0 0 1 .8-1.8L2.9 5.6l2.8-2.8 2.1 1.3a8 8 0 0 1 1.8-.8z"/><circle cx="12" cy="12.5" r="3"/></svg>'
                     . '</summary><div class="user-actions-menu-items">'
+                    . '<section aria-labelledby="settings-users"><h2 id="settings-users">Benutzer</h2>'
+                    . ($user['role'] === 'admin' ? '<a href="/?page=users">Benutzerverwaltung</a>' : '')
+                    . '<a href="/?page=registrations">Registrierungen</a></section>'
                     . ($user['role'] === 'admin' ? '<section aria-labelledby="settings-resources"><h2 id="settings-resources">Ressourcen</h2>'
                     . '<a href="/?page=resources&amp;category=pitch">Plätze</a>'
                     . '<a href="/?page=resources&amp;category=bus">Fahrzeuge</a>'
                     . '<a href="/?page=resources&amp;category=cabin">Kabinen</a>'
+                    . '<a href="/?page=booking-types">Buchungsarten</a>'
                     . '</section>' : '')
-                    . '<section aria-labelledby="settings-users"><h2 id="settings-users">Benutzer</h2>'
-                    . ($user['role'] === 'admin' ? '<a href="/?page=users">Benutzerverwaltung</a>' : '')
-                    . '<a href="/?page=registrations">Registrierungen</a></section>'
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
-                    . ($user['role'] === 'admin' ? '<a href="/?page=booking-types">Buchungsarten</a>' : '')
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
                     . ($user['role'] === 'admin' ? '<button type="button" data-delete-period-open>Zeitraum löschen</button>' : '')
                     . '</section>'
@@ -415,20 +415,19 @@ final class Views
     ' . $createButton . '
     ' . $printButton . '
   <details class="calendar-actions-menu" id="calendar-actions-menu">
-    <summary class="btn btn-outline-secondary" aria-label="Kalender und Ansicht einstellen" title="Kalender und Ansicht einstellen">
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    <summary class="btn btn-outline-secondary" aria-label="Ansicht einstellen" title="Ansicht einstellen">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><span class="calendar-actions-label">Ansicht</span>
     </summary>
     <div class="calendar-actions-panel" data-calendar-actions-panel>
       <section class="calendar-menu-group" data-calendar-resource-group>
         <fieldset class="calendar-option-group" id="calendar-resource-controls">
-          <legend class="calendar-option-heading">Kalender</legend>
-          <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="pitch" data-calendar-resource="pitch" checked><span>Platzbelegung</span></label>
-          ' . ($user !== null ? '<label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="cabin" data-calendar-resource="cabin"><span>Kabinenbelegung</span></label>' : '') . '
-          <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="bus" data-calendar-resource="bus"><span>Fahrzeugkalender</span></label>
+          <legend class="calendar-option-heading">Belegung</legend>
+          <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="pitch" data-calendar-resource="pitch" checked><span>Plätze</span></label>
+          ' . ($user !== null ? '<label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="cabin" data-calendar-resource="cabin"><span>Kabinen</span></label>' : '') . '
+          <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-resource" value="bus" data-calendar-resource="bus"><span>Fahrzeuge</span></label>
         </fieldset>
       </section>
       <section class="calendar-menu-group" data-calendar-view-group>
-        <h2 class="calendar-menu-heading">Ansicht</h2>
         <fieldset class="calendar-option-group" id="calendar-view-controls">
           <legend class="calendar-option-heading">Zeitraum</legend>
           <label class="calendar-option" data-calendar-menu-option><input type="radio" name="calendar-view" value="day" data-view="day" checked><span>Tag</span></label>
@@ -511,12 +510,12 @@ foreach ([
     [
         'event_type' => 'training',
         'resource_mode' => 'pitch',
-        'label' => $isTrainer ? 'Platzbelegung anfragen' : 'Platzbelegung',
+        'label' => $isTrainer ? 'Platz anfragen' : 'Platzbuchung',
     ],
     [
         'event_type' => 'bus',
         'resource_mode' => 'bus',
-        'label' => $isTrainer ? 'Fahrzeug anfragen' : 'Fahrzeug',
+        'label' => $isTrainer ? 'Fahrzeug anfragen' : 'Fahrzeugbuchung',
     ],
 ] as $option) {
     $bookingChoices .= '<button type="button" class="booking-create-option" data-booking-option'
@@ -527,7 +526,8 @@ foreach ([
 
 return '<details id="booking-create-menu" class="booking-create-menu">'
     . '<summary id="open-booking" class="btn btn-success" aria-label="' . Security::escape($label)
-    . '" title="' . Security::escape($label) . '"><span aria-hidden="true">+</span></summary>'
+    . '" title="' . Security::escape($label) . '"><span class="booking-create-plus" aria-hidden="true">+</span>'
+    . '<span class="booking-create-label" aria-hidden="true">' . ($isTrainer ? 'Anfrage' : 'Buchung') . '</span></summary>'
     . '<div class="booking-create-options" aria-label="Buchungsart auswählen">' . $bookingChoices . '</div>'
     . '</details>';
     }

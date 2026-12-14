@@ -218,13 +218,14 @@ try {
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu a')).map(link => link.getAttribute('href'))`),
         role === 'admin'
-          ? ['/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=users', '/?page=registrations', '/?page=booking-types', '/?page=spielplus']
+          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=booking-types', '/?page=spielplus']
           : ['/?page=registrations', '/?page=spielplus'],
       );
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu section h2')).map(heading => heading.textContent)`),
-        role === 'admin' ? ['Ressourcen', 'Benutzer', 'Termine'] : ['Benutzer', 'Termine'],
+        role === 'admin' ? ['Benutzer', 'Ressourcen', 'Termine'] : ['Benutzer', 'Termine'],
       );
+      assert.equal(await evaluate(`!!document.querySelector('#settings-resources + a ~ a[href="/?page=booking-types"]')`), role === 'admin');
       assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), role === 'admin');
       assert.equal(await evaluate(`(() => { const r=document.querySelector('#settings-menu .user-actions-menu-items').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);
       await evaluate(`document.querySelector('#settings-menu > summary').focus()`);
@@ -327,7 +328,11 @@ try {
     assert.equal(await evaluate(`document.querySelector('#calendar-actions-menu').querySelectorAll('[data-booking-option]').length`), 0);
     if (role !== 'public') {
       assert.equal(await evaluate(`document.querySelector('#booking-create-menu').parentElement.id`), 'calendar-actions');
-      assert.equal(await evaluate(`document.querySelector('#booking-create-menu > summary').textContent.trim()`), '+');
+      assert.equal(await evaluate(`document.querySelector('#booking-create-menu > summary .booking-create-plus').textContent`), '+');
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('.booking-create-label')).display`), 'none');
+      assert.equal(await evaluate(`document.querySelector('#booking-create-menu > summary').getAttribute('aria-label')`), role === 'trainer' ? 'Buchungsanfrage stellen' : 'Buchung anlegen');
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#booking-create-menu [data-booking-option]'), option => option.textContent.trim())`),
+        role === 'trainer' ? ['Platz anfragen', 'Fahrzeug anfragen'] : ['Platzbuchung', 'Fahrzeugbuchung']);
       assert.equal(await evaluate(`document.querySelector('#booking-create-menu').open`), false);
     }
     await open();
@@ -358,7 +363,7 @@ try {
     assert.ok(weekWidths.table >= 960, 'Week columns must not collapse on a narrow screen');
     assert.ok(weekWidths.days.every(width => width >= 100), 'Every weekday must retain a readable column width');
     assert.ok(Math.max(...weekWidths.days) - Math.min(...weekWidths.days) < 1, 'Weekday columns must stay equally wide');
-    assert.equal(await evaluate(`document.querySelectorAll('[data-view]:checked').length`), 1);
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-view]:checked'), item => item.value)`), ['week']);
     assert.equal(await evaluate(`document.querySelector('#full-day-toggle-wrap')`), null);
     assert.equal(await evaluate(`document.querySelector('#calendar-actions-menu').open`), false);
     if (role !== 'public') {
@@ -598,13 +603,20 @@ try {
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('#calendar-actions-menu')).display`), 'block');
     assert.equal(await evaluate(`document.querySelector('[data-calendar-resource="bus"]:checked') !== null`), true);
     assert.equal(await evaluate(`document.querySelector('[data-view="week"]').checked`), true);
+    assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.calendar-actions-label')).display`), 'none');
+    if (role !== 'public') {
+      assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.booking-create-label')).display`), 'none');
+      assert.equal(await evaluate(`document.querySelector('.booking-create-label').textContent`), role === 'trainer' ? 'Anfrage' : 'Buchung');
+    }
+    assert.equal(await evaluate(`document.querySelectorAll('[data-view]').length`), 2);
     await checkAccountMenu(role);
     await open();
     assert.equal(await evaluate(`document.querySelector('#calendar-resource-controls').closest('#calendar-actions-menu') !== null && document.querySelector('#calendar-view-controls').closest('#calendar-actions-menu') !== null`), true);
-    await evaluate(`document.querySelector('[data-view="day"]').click()`);
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-calendar-view-group]')).display`), 'grid');
+    await evaluate(`document.querySelector('#calendar-view-controls [data-view="day"]').click()`);
     await waitFor(`!document.querySelector('#bus-day').hidden && !document.querySelector('#calendar-view-controls').disabled && !document.querySelector('#calendar-actions-menu').open`);
     await open();
-    await evaluate(`document.querySelector('[data-view="week"]').click()`);
+    await evaluate(`document.querySelector('#calendar-view-controls [data-view="week"]').click()`);
     await waitFor(`!document.querySelector('#bus-week').hidden && !document.querySelector('#calendar-view-controls').disabled && !document.querySelector('#calendar-actions-menu').open`);
     if (role !== 'public') {
       await evaluate(`document.querySelector('#booking-create-menu > summary').click()`);
@@ -614,6 +626,10 @@ try {
     }
     await resize(320);
     await waitFor(`document.querySelector('#calendar-actions').parentElement.matches('.calendar-heading-toolbar')`);
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.calendar-actions-label')).display`), 'none');
+    assert.equal(await evaluate(`document.querySelectorAll('[data-view]').length`), 2);
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-calendar-view-group]')).display`), 'grid');
+    assert.equal(await evaluate(`document.querySelector('#calendar-view-controls [data-view="week"]').checked`), true);
     if (role === 'admin') {
       await checkBrand(true, `${role}: narrow header`);
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('.user-account-name')).display !== 'none'`), true, 'short name stays visible beside the two-line title');

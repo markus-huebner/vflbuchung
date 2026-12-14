@@ -348,6 +348,28 @@ body {
   stroke-width: 2;
 }
 
+.calendar-actions-label {
+  display: none;
+}
+
+.booking-create-label {
+  display: none;
+}
+
+@media (min-width: 901px) {
+  .calendar-actions-menu > summary,
+  .booking-create-menu > summary {
+    display: flex;
+    width: auto;
+    gap: .35rem;
+  }
+
+  .calendar-actions-label,
+  .booking-create-label {
+    display: inline;
+  }
+}
+
 .calendar-actions-panel,
 .booking-create-options {
   position: absolute;
@@ -510,8 +532,12 @@ body {
 }
 
 .booking-create-menu > summary {
-  font-size: 1.5rem;
+  font-size: 1rem;
   line-height: 1;
+}
+
+.booking-create-plus {
+  font-size: 1.5rem;
 }
 
 .calendar-frame,

@@ -6,11 +6,11 @@ Verwalter können Buchungen anlegen, Anfragen bearbeiten und bestätigte Termine
 
 ![Kalender mit offener Anfrage und Aktionen für Verwalter](bilder/admin-kalender-anfragen.png)
 
-Im Kalendermenü wechselst du zwischen **Platzbelegung**, **Kabinenbelegung** und **Fahrzeugkalender** sowie **Tag** und **Woche**. Die Tagesansicht zeigt standardmäßig 10:00 bis 21:00 Uhr und erweitert den Zeitraum automatisch, wenn ein Termin darüber hinausgeht. Die Anfrageübersicht zeigt offene Buchungs- und Änderungsanfragen; **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Einträge ein. Den Trenner neben dem Kalender kannst du mit der Maus oder Tastatur verschieben.
+Im Ansichtsmenü wechselst du unter **Belegung** zwischen Plätzen, Kabinen und Fahrzeugen. **Tag** und **Woche** wählst du dort unter **Zeitraum**. Die Tagesansicht zeigt standardmäßig 10:00 bis 21:00 Uhr und erweitert den Zeitraum automatisch, wenn ein Termin darüber hinausgeht. Die Anfrageübersicht zeigt offene Buchungs- und Änderungsanfragen; **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Einträge ein. Den Trenner neben dem Kalender kannst du mit der Maus oder Tastatur verschieben.
 
 ## Buchungen direkt anlegen
 
-Klicke auf **+** und wähle **Platzbelegung** oder **Fahrzeug**. Eine direkt angelegte Buchung wird sofort bestätigt und erscheint nicht als Anfrage in der Anfrageübersicht.
+Klicke auf **+ Buchung** (auf kleinen Bildschirmen **+**) und wähle **Platzbuchung** oder **Fahrzeugbuchung**. Eine direkt angelegte Buchung wird sofort bestätigt und erscheint nicht als Anfrage in der Anfrageübersicht.
 
 ### Eigene Platz- und Kabinennamen als Freitext
 
@@ -60,7 +60,7 @@ Admins können unter **Einstellungen → Zeitraum löschen** alle Termine, nur b
 
 ## Admin: Benutzer und Ressourcen
 
-Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen. Die Menüpunkte sind nach **Ressourcen**, **Benutzer** und **Termine** gruppiert. Verwalter sehen die für ihre Rolle verfügbaren Punkte.
+Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen. Die Menüpunkte sind nach **Benutzer**, **Ressourcen** und **Termine** gruppiert; die Buchungsarten stehen unter **Ressourcen**. Verwalter sehen die für ihre Rolle verfügbaren Punkte.
 
 ### Benutzerverwaltung
 
