@@ -34,6 +34,8 @@ test('dialog saves selections persistently, updates preview and discards cancell
   const internalLabel = {};
   const warmupLabel = {};
   const durationLabel = {};
+  const pitchCell = { classList: { toggle: (name, value) => { pitchCell[name] = value; } } };
+  const durationCell = { classList: { toggle: (name, value) => { durationCell[name] = value; } } };
   const list = { replaceChildren: (...items) => { list.items = items; } };
   const preview = { dataset: { spielplusPreviewPitches: 'team1' }, textContent: '' };
   const other = { dataset: { spielplusPreviewPitches: 'team2' }, textContent: 'Unverändert' };
@@ -71,6 +73,8 @@ test('dialog saves selections persistently, updates preview and discards cancell
       '[data-spielplus-dialog]': dialog,
       '[data-spielplus-edit]': edit,
       '[data-spielplus-pitch-list]': list,
+      '[data-spielplus-pitch-cell]': pitchCell,
+      '[data-spielplus-duration-cell]': durationCell,
       '[data-spielplus-warmup-label]': warmupLabel,
       '[data-spielplus-duration-label]': durationLabel,
       '[data-spielplus-internal-label]': internalLabel,
@@ -136,6 +140,8 @@ test('dialog saves selections persistently, updates preview and discards cancell
     assert.equal(start.textContent, '17:30');
     assert.equal(end.textContent, '19:15');
     assert.deepEqual(list.items.map(item => item.textContent), ['Platz 1', 'Platz 2']);
+    assert.equal(pitchCell['spielplus-missing'], false);
+    assert.equal(durationCell['spielplus-missing'], false);
     assert.equal(preview.textContent, 'Platz 1, Platz 2');
     assert.equal(status.textContent, '');
     assert.equal(other.textContent, 'Unverändert');
@@ -154,6 +160,11 @@ test('dialog saves selections persistently, updates preview and discards cancell
     assert.equal(error.hidden, false);
     callbacks['dialog:close']();
     assert.equal(inputs[1].checked, true);
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ success: true, previews: {} }) });
+    inputs[0].checked = inputs[1].checked = false;
+    await callbacks['save:click']();
+    assert.deepEqual(list.items.map(item => item.textContent), ['Noch nicht zugeordnet']);
+    assert.equal(pitchCell['spielplus-missing'], true);
     let reloaded = false;
     let storedFilters;
     globalThis.sessionStorage = { setItem: (key, value) => { storedFilters = [key, value]; } };

@@ -125,7 +125,7 @@ final class SpielplusImport
     {
         $keys = [];
         foreach ($rows as &$row) {
-            unset($row['changes'], $row['pitch_before'], $row['booking_preview'], $row['occurrence_id'], $row['group_id']);
+            unset($row['changes'], $row['pitch_before'], $row['booking_before'], $row['booking_preview'], $row['occurrence_id'], $row['group_id']);
             $row['status'] = self::status($row);
             if ($row['status'] === 'Importieren' && ($key = self::gameKey($row)) !== null) {
                 $keys[$key] = true;
@@ -180,6 +180,30 @@ final class SpielplusImport
                 $changes = $original === null ? [] : self::changes($row, $original);
                 $team = $teams[self::teamKey($row['Heimmannschaft'], $row['Mannschaftsart'])] ?? null;
                 if ($team !== null && $team['configured']) {
+                    $current = $occurrences[(string) $item['occurrence_id']]['booking'];
+                    $zone = new DateTimeZone('Europe/Berlin');
+                    $row['booking_before'] = [
+                        'title' => $current['title'],
+                        'starts_at' => Recurrence::fromDatabase($current['starts_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
+                        'ends_at' => Recurrence::fromDatabase($current['ends_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
+                        'game_start_time' => substr((string) $current['game_start_time'], 0, 5),
+                    ];
+                    $expected = self::bookingData($original ?? $row, $team);
+                    $proposed = self::bookingData($row, $team);
+                    if ($expected !== null && $proposed !== null) {
+                        foreach (['title' => 'Buchungstitel', 'starts_at' => 'Belegungsbeginn', 'ends_at' => 'Belegungsende',
+                            'game_start_time' => 'Anstoß (Buchung)'] as $field => $label) {
+                            if ($row['booking_before'][$field] !== $expected[$field]) {
+                                $old = $row['booking_before'][$field];
+                                $new = $proposed[$field];
+                                if (in_array($field, ['starts_at', 'ends_at'], true)) {
+                                    $old = (new DateTimeImmutable($old))->format('d.m.Y H:i');
+                                    $new = (new DateTimeImmutable($new))->format('d.m.Y H:i');
+                                }
+                                $changes[$label] = ['old' => $old, 'new' => $new];
+                            }
+                        }
+                    }
                     $oldPitches = $occurrences[(string) $item['occurrence_id']]['pitches'] ?? [];
                     $oldIds = array_map('strval', array_column($oldPitches, 'resource_id'));
                     $newIds = $team['ids'];
@@ -191,15 +215,8 @@ final class SpielplusImport
                             'old' => implode(', ', array_column($oldPitches, 'name')) ?: 'Keine',
                             'new' => implode(', ', array_map(static fn(string $id): string => $resourceNames[$id] ?? ('#' . $id), $newIds)) ?: 'Keine',
                         ];
-                        if (count($changes) === 1 && isset($occurrences[(string) $item['occurrence_id']])) {
-                            $current = $occurrences[(string) $item['occurrence_id']]['booking'];
-                            $zone = new DateTimeZone('Europe/Berlin');
-                            $row['booking_preview'] = [
-                                'title' => $current['title'],
-                                'starts_at' => Recurrence::fromDatabase($current['starts_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
-                                'ends_at' => Recurrence::fromDatabase($current['ends_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
-                                'game_start_time' => substr((string) $current['game_start_time'], 0, 5),
-                            ];
+                        if (count($changes) === 1) {
+                            $row['booking_preview'] = $row['booking_before'];
                         }
                     }
                 }
@@ -402,6 +419,7 @@ final class SpielplusImport
                 || ($previewRows[(int) $value]['changes'] ?? []) !== ($rows[(int) $value]['changes'] ?? [])
                 || ($previewRows[(int) $value]['occurrence_id'] ?? null) !== ($rows[(int) $value]['occurrence_id'] ?? null)
                 || ($previewRows[(int) $value]['pitch_before'] ?? null) !== ($rows[(int) $value]['pitch_before'] ?? null)
+                || ($previewRows[(int) $value]['booking_before'] ?? null) !== ($rows[(int) $value]['booking_before'] ?? null)
                 || ($previewRows[(int) $value]['booking_preview'] ?? null) !== ($rows[(int) $value]['booking_preview'] ?? null)) {
                 throw new RuntimeException('Die Spielvorschau ist nicht mehr aktuell. Bitte prüfe die Änderungen erneut.');
             }
@@ -465,7 +483,8 @@ final class SpielplusImport
                     $original = $existing === false || $existing['source_data'] === null ? null
                         : json_decode($existing['source_data'], true, 512, JSON_THROW_ON_ERROR);
                     $sourceChanges = $row['changes'];
-                    unset($sourceChanges['Plätze']);
+                    unset($sourceChanges['Plätze'], $sourceChanges['Buchungstitel'], $sourceChanges['Belegungsbeginn'],
+                        $sourceChanges['Belegungsende'], $sourceChanges['Anstoß (Buchung)']);
                     if (($original === null && $sourceChanges !== []) || ($original !== null && self::changes($row, $original) !== $sourceChanges)) {
                         throw new RuntimeException('Das Spiel wurde inzwischen geändert. Bitte prüfe die aktualisierte Vorschau.');
                     }
@@ -477,16 +496,17 @@ final class SpielplusImport
                             throw new RuntimeException('Die Platzzuordnung wurde inzwischen geändert. Bitte prüfe die aktualisierte Vorschau.');
                         }
                     }
-                    if ($sourceChanges === []) {
-                        $currentPreview = [
-                            'title' => $details['title'],
-                            'starts_at' => (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i'),
-                            'ends_at' => (new DateTimeImmutable($details['end']))->format('Y-m-d\TH:i'),
-                            'game_start_time' => substr((string) $details['game_start_time'], 0, 5),
-                        ];
-                        if ($currentPreview !== ($row['booking_preview'] ?? null)) {
-                            throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte prüfe die aktualisierte Vorschau.');
-                        }
+                    $currentPreview = [
+                        'title' => $details['title'],
+                        'starts_at' => (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i'),
+                        'ends_at' => (new DateTimeImmutable($details['end']))->format('Y-m-d\TH:i'),
+                        'game_start_time' => substr((string) $details['game_start_time'], 0, 5),
+                    ];
+                    if (isset($row['booking_before']) && $currentPreview !== $row['booking_before']) {
+                        throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte prüfe die aktualisierte Vorschau.');
+                    }
+                    if ($sourceChanges === [] && !isset($row['changes']['Buchungstitel']) && !isset($row['changes']['Belegungsbeginn'])
+                        && !isset($row['changes']['Belegungsende']) && !isset($row['changes']['Anstoß (Buchung)'])) {
                         $booking['title'] = $details['title'];
                         $booking['game_start_time'] = substr((string) $details['game_start_time'], 0, 5);
                         $booking['starts_at'] = (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i');

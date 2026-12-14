@@ -138,7 +138,8 @@ final class Views
                 }
                 $html .= '<tr data-spielplus-mapping="' . $escape($key) . '"><td>' . $escape($team['age'])
                     . '</td><td>' . $escape($team['team']) . '</td><td data-spielplus-internal-label>'
-                    . $escape($team['internal_name']) . '</td><td><ul class="mb-0 ps-3" data-spielplus-pitch-list>';
+                    . $escape($team['internal_name']) . '</td><td' . ($names === [] ? ' class="spielplus-missing"' : '')
+                    . ' data-spielplus-pitch-cell><ul class="list-unstyled mb-0" data-spielplus-pitch-list>';
                 if ($names === []) {
                     $html .= '<li>Noch nicht zugeordnet</li>';
                 } else {
@@ -147,7 +148,8 @@ final class Views
                     }
                 }
                 $html .= '</ul></td><td><span data-spielplus-warmup-label>' . (int) $team['warmup']
-                    . '</span> Min.</td><td><span data-spielplus-duration-label>' . ($team['duration'] === null ? '–' : (string) (int) $team['duration'])
+                    . '</span> Min.</td><td' . ($team['duration'] === null ? ' class="spielplus-missing"' : '')
+                    . ' data-spielplus-duration-cell><span data-spielplus-duration-label>' . ($team['duration'] === null ? '–' : (string) (int) $team['duration'])
                     . '</span> Min.</td><td><input class="form-check-input" type="checkbox" data-spielplus-team-select="'
                     . $escape($key) . '" aria-label="' . $escape('Alle Spiele ' . $team['age'] . ' – ' . $team['team'] . ' auswählen')
                     . '"></td><td><button class="btn btn-sm btn-outline-primary" type="button" data-spielplus-edit>'

@@ -27,6 +27,11 @@ body {
   --bs-table-bg: #fff1f1;
 }
 
+.table > tbody > tr > td.spielplus-missing {
+  --bs-table-bg: #fff1f1;
+  --bs-table-color: #000;
+}
+
 .table > tbody > tr.spielplus-selected > td {
   --bs-table-bg: #eaf5ec;
 }

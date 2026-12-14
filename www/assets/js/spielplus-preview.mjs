@@ -81,6 +81,7 @@ export function initSpielplusPreview(root) {
     const update = previews => {
       const names = inputs.filter(input => input.checked).map(input => input.dataset.spielplusPitchName);
       const list = mapping.querySelector('[data-spielplus-pitch-list]');
+      mapping.querySelector('[data-spielplus-pitch-cell]').classList.toggle('spielplus-missing', names.length === 0);
       list.replaceChildren(...(names.length ? names : ['Noch nicht zugeordnet']).map(name => {
         const item = root.createElement('li');
         item.textContent = name;
@@ -106,6 +107,7 @@ export function initSpielplusPreview(root) {
       }
       mapping.querySelector('[data-spielplus-warmup-label]').textContent = savedWarmup;
       mapping.querySelector('[data-spielplus-duration-label]').textContent = savedDuration;
+      mapping.querySelector('[data-spielplus-duration-cell]').classList.toggle('spielplus-missing', savedDuration === '');
       mapping.querySelector('[data-spielplus-internal-label]').textContent = savedName;
       updateSelection();
     };
