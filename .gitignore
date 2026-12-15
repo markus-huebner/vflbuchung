@@ -3,6 +3,7 @@
 !.env.example
 !.env.production.example
 /node_modules/
+/out/
 /.infinityfree-deploy/
 /www/config/hosting.php
 /www/config/.env.example

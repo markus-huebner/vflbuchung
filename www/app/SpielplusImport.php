@@ -82,8 +82,7 @@ final class SpielplusImport
         if (mb_stripos($row['Spielstätte'], 'verlegt') !== false) {
             return 'Spiel verlegt';
         }
-        if (mb_strtolower($row['Ort']) !== 'kaufering'
-            || preg_match('/\bvfl\s+kaufering\b/iu', $row['Heimmannschaft']) !== 1) {
+        if (!self::isLocalGame($row)) {
             return 'Nicht in Kaufering';
         }
         if (self::duration($row['Mannschaftsart']) === null) {
@@ -93,10 +92,15 @@ final class SpielplusImport
         if ($date === false || $date->format('d.m.Y H:i') !== $row['Spieldatum'] . ' ' . $row['Uhrzeit']) {
             return 'Datum oder Uhrzeit ungültig';
         }
-        if ($row['Gastmannschaft'] === '') {
+        if ($row['Heimmannschaft'] === '' || $row['Gastmannschaft'] === '') {
             return 'Mannschaftsangaben fehlen';
         }
         return 'Importieren';
+    }
+
+    private static function isLocalGame(array $row): bool
+    {
+        return mb_strtolower(trim($row['Ort'])) === 'kaufering';
     }
 
     private static function gameKey(array $row): ?string
@@ -275,7 +279,7 @@ final class SpielplusImport
     {
         $teams = [];
         foreach ($rows as $row) {
-            if ($row['Heimmannschaft'] !== '') {
+            if (self::isLocalGame($row) && $row['Heimmannschaft'] !== '') {
                 $key = self::teamKey($row['Heimmannschaft'], $row['Mannschaftsart']);
                 $teams[$key] = ['team' => $row['Heimmannschaft'], 'age' => $row['Mannschaftsart'],
                     'ids' => [], 'warmup' => 60, 'duration' => self::duration($row['Mannschaftsart']),

@@ -111,7 +111,7 @@ final class Views
         }
         $html .= '<section class="panel-card p-4 mt-3"><h2 class="h4">Vorschau: ' . count($rows) . ' Datensätze</h2>'
             . ($filename !== null && $filename !== '' ? '<p>Ausgewählte Datei: <strong>' . $escape($filename) . '</strong></p>' : '')
-            . '<p>Nur VfL-Heimspiele in Kaufering mit gültigen Angaben werden importiert. '
+            . '<p>Nur Spiele in Kaufering mit gültigen Angaben werden importiert. '
             . 'Verlegte und unveränderte bereits importierte Spiele werden ausgeschlossen. Geänderte Spiele können aktualisiert werden. '
             . 'Bei früheren Importen ohne gespeicherte Spieldaten ist kein Vergleich der SpielPlus-Daten möglich; Spiele ohne Kennung können nicht auf Duplikate geprüft werden. '
             . 'Warm-up und Spieldauer können je Mannschaft angepasst werden. Überschneidungen werden nicht verhindert.</p>'

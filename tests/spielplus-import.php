@@ -44,9 +44,32 @@ check(str_contains($filenameHtml, 'Ausgewählte Datei: <strong>spielplan &lt;tes
 check(!str_contains(Views::spielplusImport('csrf', [], [], [], null, 'alt.csv'), 'alt.csv'),
     'A filename must not be shown without a preview.');
 check(array_column($rows, 'status') === [
-    'Importieren', 'Importieren', 'Nicht in Kaufering', 'Nicht in Kaufering',
+    'Importieren', 'Importieren', 'Nicht in Kaufering', 'Importieren',
     'Altersklasse nicht erkannt', 'Datum oder Uhrzeit ungültig', 'Importieren',
 ], 'Import eligibility must be explicit.');
+$localMappings = $importer->mappings($rows);
+$otherTeamKey = SpielplusImport::teamKey('Anderer Verein', 'Herren');
+check(isset($localMappings[$otherTeamKey])
+    && isset($localMappings[SpielplusImport::teamKey('VfL Kaufering', 'Herren')])
+    && isset($localMappings[SpielplusImport::teamKey('(SG) VfL Kaufering/Partner', 'D-Juniorinnen')]),
+    'Mappings must include local games regardless of the home team.');
+check($importer->mappings([$rows[2]]) === [], 'A VfL home team playing outside Kaufering must not create a mapping.');
+$postponedLocal = $rows[3];
+$postponedLocal['Spielstätte'] = 'verlegt';
+check(isset($importer->mappings([$postponedLocal])[$otherTeamKey]), 'Postponed local games retain their team mappings.');
+$postponedAway = $postponedLocal;
+$postponedAway['Ort'] = 'Landsberg';
+check($importer->mappings([$postponedAway]) === [], 'Postponed games outside Kaufering must not create mappings.');
+$caseInsensitive = $rows[3];
+$caseInsensitive['Ort'] = ' KAUFERING ';
+check(isset($importer->mappings([$caseInsensitive])[$otherTeamKey]), 'The location comparison must ignore case and surrounding whitespace.');
+try {
+    $importer->saveMapping([$postponedAway], $otherTeamKey, [$pitch], '60', '120', 'Anderer Verein');
+    throw new RuntimeException('A mapping for a nonlocal game should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains($exception->getMessage(), 'nicht in der aktuellen Vorschau'),
+        'Saving settings for a nonlocal game must be rejected.');
+}
 $html = Views::spielplusImport('csrf', $rows, $importer->mappings($rows), [
     ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
     ['id' => $pitch2, 'type' => 'pitch', 'name' => 'Zweiter Platz'],
@@ -73,6 +96,12 @@ check(str_contains($html, 'data-spielplus-select-all')
     && str_contains($html, 'data-spielplus-team-select="' . SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren') . '"')
     && str_contains($html, 'data-spielplus-game="' . SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren') . '"'),
     'The preview must expose all-games and team selection controls.');
+check(str_contains($html, 'data-spielplus-mapping="' . $otherTeamKey . '"')
+    && preg_match('/name="selected_games\[\]" value="3"[^>]* checked>/', $html) === 1,
+    'Local games with other home teams must be selectable and appear in the mapping table.');
+$missingHome = SpielplusImport::parse($header . "Herren\tSportzentrum\tKaufering\t05.10.2026\t13:00\t\t\tGast\n");
+check($missingHome[0]['status'] === 'Mannschaftsangaben fehlen' && $importer->mappings($missingHome) === [],
+    'Games without a home team must not be importable or create mappings.');
 $htmlSelection = Views::spielplusImport('csrf', $rows, $importer->mappings($rows), [], ['1']);
 check(preg_match('/name="selected_games\[\]" value="0"[^>]* checked>/', $htmlSelection) === 0
     && preg_match('/name="selected_games\[\]" value="1"[^>]* checked>/', $htmlSelection) === 1
@@ -131,7 +160,7 @@ foreach ([[], ['2'], ['99'], ['0', '0']] as $invalidSelection) {
             'Invalid or ineligible selections must be rejected.');
     }
 }
-check($importer->import($rows, $map, $actor, ['0', '1', '6']) === 3, 'Only eligible home games should be imported.');
+check($importer->import($rows, $map, $actor, ['0', '1', '6']) === 3, 'Selected eligible games should be imported.');
 $stored = $pdo->query('SELECT o.title, o.game_start_time, o.starts_at, o.ends_at, a.resource_id
     FROM booking_occurrences o JOIN booking_resource_assignments a ON a.occurrence_id = o.id ORDER BY o.id, a.resource_id')->fetchAll();
 check($stored[0]['title'] === 'E1 Kaufering / TSV Gegner', 'The internal name must be used for the fixture title.');
@@ -275,7 +304,7 @@ check(isset($importer->mappings([$rechecked[2]])[$teamKey]),
 check(isset($importer->mappings([$rechecked[0]])[$teamKey]),
     'Team settings must be available for postponed games.');
 $unknownTeam = $rechecked[0];
-$unknownTeam['Heimmannschaft'] = 'Weitere Mannschaft';
+$unknownTeam['Heimmannschaft'] = 'VfL Kaufering Weitere Mannschaft';
 $unknownTeam['Mannschaftsart'] = 'Unbekannt';
 $unknownKey = SpielplusImport::teamKey($unknownTeam['Heimmannschaft'], $unknownTeam['Mannschaftsart']);
 check(array_key_exists($unknownKey, $importer->mappings([$unknownTeam]))
@@ -440,4 +469,9 @@ try {
 }
 $manual->deleteInPeriod('2026-10-09', '2026-10-09', 'spielplus', $admin);
 check($importer->classify($duplicates)[2]['status'] === 'Importieren', 'Deleting an import must release its identifier.');
+$localOther = $importer->classify([$rows[3]]);
+check($importer->import($localOther, [$otherTeamKey => [$pitch]], $actor, ['0']) === 1,
+    'A local game must be importable even when the VfL is the away team.');
+check($importer->classify([$rows[3]])[0]['status'] === 'Bereits importiert',
+    'The local game with another home team must be recorded as imported.');
 echo "SpielPlus import checks passed.\n";
