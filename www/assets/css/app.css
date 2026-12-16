@@ -1169,7 +1169,12 @@ dialog::backdrop {
   box-shadow: 0 8px 24px rgb(10 25 40 / 18%);
 }
 
-.suggestion-picker-menu[hidden] {
+.suggestion-input-wrap .form-control[readonly] {
+  cursor: pointer;
+}
+
+.suggestion-picker-menu[hidden],
+.suggestion-picker-option[hidden] {
   display: none;
 }
 

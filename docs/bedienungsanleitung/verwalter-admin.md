@@ -14,7 +14,7 @@ Klicke auf **+ Buchung** (auf kleinen Bildschirmen **+**) und wähle **Platzbuch
 
 ### Eigene Platz- und Kabinennamen als Freitext
 
-Bei einer Platzbelegung lassen sich neben verwalteten Ressourcen auch **eigene Platz- und Kabinennamen als Freitext** eingeben. Im Platzfeld kannst du einen Vorschlag auswählen oder einen Namen eintippen, zum Beispiel „Trainingsplatz West“. Mit **Platz hinzufügen** ergänzt du weitere Platzzeilen. Unter **Kabinen (optional)** lassen sich über **Kabine hinzufügen** ebenfalls zusätzliche Zeilen anlegen; gib den Kabinennamen direkt ein und optional einen Belegungstext wie „Heim“, „Gast“ oder „Schiedsrichter“.
+Bei einer Platzbelegung lassen sich neben verwalteten Ressourcen auch **eigene Platz- und Kabinennamen als Freitext** eingeben. Im Platzfeld kannst du einen Vorschlag auswählen oder einen Namen eintippen, zum Beispiel „Trainingsplatz West“. Ein Tippen ins Feld öffnet die Vorschlagsliste; beim Schreiben werden die Vorschläge gefiltert. Mit **Platz hinzufügen** ergänzt du weitere Platzzeilen. Unter **Kabinen (optional)** lassen sich über **Kabine hinzufügen** ebenfalls zusätzliche Zeilen anlegen; gib den Kabinennamen direkt ein und optional einen Belegungstext wie „Heim“, „Gast“ oder „Schiedsrichter“.
 
 ![Buchungsdialog mit frei eingegebenen Platz- und Kabinennamen](bilder/admin-platz-kabine-freitext-dialog.png)
 

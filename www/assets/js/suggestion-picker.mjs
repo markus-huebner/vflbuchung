@@ -19,6 +19,7 @@ export function createSuggestionPicker(input, values, { id, label }) {
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', label);
   menu.hidden = true;
+  let selecting = false;
   const options = values.map((value) => {
     const option = document.createElement('button');
     option.type = 'button';
@@ -27,9 +28,11 @@ export function createSuggestionPicker(input, values, { id, label }) {
     option.setAttribute('role', 'menuitemradio');
     option.addEventListener('mousedown', keepFocus);
     option.addEventListener('click', () => {
+      selecting = true;
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
+      selecting = false;
       close();
       input.focus();
     });
@@ -47,17 +50,34 @@ export function createSuggestionPicker(input, values, { id, label }) {
   function keepFocus(event) {
     event.preventDefault();
   }
+  function setExpanded(expanded) {
+    trigger.setAttribute('aria-expanded', String(expanded));
+    input.setAttribute('aria-expanded', String(expanded));
+  }
+  function visibleOptions() {
+    return options.filter((option) => !option.hidden);
+  }
+  function filter(query = '') {
+    const needle = query.trim().toLocaleLowerCase('de');
+    options.forEach((option) => {
+      option.hidden = needle !== '' && !option.textContent.toLocaleLowerCase('de').includes(needle);
+    });
+    return visibleOptions().length;
+  }
   function close(restoreFocus = false) {
     menu.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
+    setExpanded(false);
     if (restoreFocus) trigger.focus();
   }
-  function open() {
+  function open({ focusOption = true } = {}) {
+    filter();
     options.forEach((option) => option.setAttribute('aria-checked', String(option.textContent === input.value)));
     menu.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    (options.find((option) => option.textContent === input.value) || options[0])?.focus();
+    setExpanded(true);
+    if (focusOption) (options.find((option) => option.textContent === input.value) || options[0])?.focus();
   }
+  input.setAttribute('aria-controls', id);
+  input.setAttribute('aria-expanded', 'false');
   trigger.addEventListener('mousedown', keepFocus);
   trigger.addEventListener('click', () => {
     if (menu.hidden) open();
@@ -67,6 +87,31 @@ export function createSuggestionPicker(input, values, { id, label }) {
     if (event.key === 'ArrowDown' && menu.hidden) {
       event.preventDefault();
       open();
+    }
+  });
+  // Tapping the field opens the list too. Editable fields keep the caret so
+  // free text can still be typed; read-only fields behave like the trigger.
+  input.addEventListener('click', () => {
+    if (input.readOnly) {
+      if (menu.hidden) open();
+      else close();
+    } else if (menu.hidden) {
+      open({ focusOption: false });
+    }
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    if (menu.hidden) open();
+    else visibleOptions()[0]?.focus();
+  });
+  input.addEventListener('input', () => {
+    if (selecting || input.readOnly) return;
+    if (filter(input.value) > 0) {
+      menu.hidden = false;
+      setExpanded(true);
+    } else {
+      close();
     }
   });
   wrapper.addEventListener('focusout', (event) => {
@@ -79,16 +124,17 @@ export function createSuggestionPicker(input, values, { id, label }) {
     }
   });
   menu.addEventListener('keydown', (event) => {
-    const current = options.indexOf(event.target);
+    const visible = visibleOptions();
+    const current = visible.indexOf(event.target);
     if (current < 0) return;
     let next;
-    if (event.key === 'ArrowDown') next = Math.min(current + 1, options.length - 1);
+    if (event.key === 'ArrowDown') next = Math.min(current + 1, visible.length - 1);
     else if (event.key === 'ArrowUp') next = Math.max(current - 1, 0);
     else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = options.length - 1;
+    else if (event.key === 'End') next = visible.length - 1;
     else return;
     event.preventDefault();
-    options[next].focus();
+    visible[next].focus();
   });
   wrapper.append(input, trigger, menu);
   return wrapper;

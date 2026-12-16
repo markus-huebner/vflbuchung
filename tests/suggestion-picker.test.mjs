@@ -82,6 +82,39 @@ test('tapping an option keeps focus inside so the menu stays open until the clic
   assert.equal(triggerMousedown.defaultPrevented, true);
 });
 
+test('tapping an editable field opens the list without stealing focus and typing filters it', () => {
+  const { input, menu, document } = fixture(['Platz 1', 'Platz 2', 'Kunstrasen']);
+  input.focus();
+  input.dispatchEvent(new Event('click'));
+  assert.equal(menu.hidden, false);
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(document.activeElement, input);
+  input.value = 'kunst';
+  input.dispatchEvent(new Event('input'));
+  assert.deepEqual(menu.children.map(option => Boolean(option.hidden)), [true, true, false]);
+  assert.equal(menu.hidden, false);
+  input.value = 'Trainingsplatz West';
+  input.dispatchEvent(new Event('input'));
+  assert.equal(menu.hidden, true);
+  assert.equal(input.value, 'Trainingsplatz West');
+  input.dispatchEvent(new Event('click'));
+  assert.equal(menu.hidden, false);
+  assert.ok(menu.children.every(option => !option.hidden));
+  menu.children[2].dispatchEvent(new Event('click'));
+  assert.equal(input.value, 'Kunstrasen');
+  assert.equal(menu.hidden, true);
+});
+
+test('tapping a read-only field toggles the list like the arrow', () => {
+  const { input, menu, document } = fixture(['Platz 1', 'Platz 2'], 'Platz 2');
+  input.readOnly = true;
+  input.dispatchEvent(new Event('click'));
+  assert.equal(menu.hidden, false);
+  assert.equal(document.activeElement, menu.children[1]);
+  input.dispatchEvent(new Event('click'));
+  assert.equal(menu.hidden, true);
+});
+
 test('an empty suggestion list remains usable and focus leaving closes the menu', () => {
   const { trigger, menu, wrapper } = fixture([]);
   trigger.dispatchEvent(new Event('click'));
