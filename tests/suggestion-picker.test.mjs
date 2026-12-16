@@ -62,6 +62,26 @@ test('selection updates the free text input and emits input and change', () => {
   assert.equal(input.value, 'Verein');
 });
 
+test('tapping an option keeps focus inside so the menu stays open until the click (iOS Safari)', () => {
+  const { input, trigger, menu, wrapper } = fixture(['Platz 1', 'Platz 2']);
+  trigger.dispatchEvent(new Event('click'));
+  const option = menu.children[1];
+  const mousedown = new Event('mousedown', { cancelable: true });
+  option.dispatchEvent(mousedown);
+  assert.equal(mousedown.defaultPrevented, true);
+  if (!mousedown.defaultPrevented) {
+    const blur = new Event('focusout');
+    Object.defineProperty(blur, 'relatedTarget', { value: null });
+    wrapper.dispatchEvent(blur);
+  }
+  assert.equal(menu.hidden, false);
+  option.dispatchEvent(new Event('click'));
+  assert.equal(input.value, 'Platz 2');
+  const triggerMousedown = new Event('mousedown', { cancelable: true });
+  trigger.dispatchEvent(triggerMousedown);
+  assert.equal(triggerMousedown.defaultPrevented, true);
+});
+
 test('an empty suggestion list remains usable and focus leaving closes the menu', () => {
   const { trigger, menu, wrapper } = fixture([]);
   trigger.dispatchEvent(new Event('click'));

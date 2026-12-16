@@ -25,6 +25,7 @@ export function createSuggestionPicker(input, values, { id, label }) {
     option.className = 'suggestion-picker-option';
     option.textContent = value;
     option.setAttribute('role', 'menuitemradio');
+    option.addEventListener('mousedown', keepFocus);
     option.addEventListener('click', () => {
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -41,6 +42,11 @@ export function createSuggestionPicker(input, values, { id, label }) {
     empty.textContent = 'Keine Vorschläge vorhanden.';
     menu.append(empty);
   }
+  // iOS Safari does not focus tapped buttons, so the focused option would blur
+  // with relatedTarget null and close the menu before the click is delivered.
+  function keepFocus(event) {
+    event.preventDefault();
+  }
   function close(restoreFocus = false) {
     menu.hidden = true;
     trigger.setAttribute('aria-expanded', 'false');
@@ -52,6 +58,7 @@ export function createSuggestionPicker(input, values, { id, label }) {
     trigger.setAttribute('aria-expanded', 'true');
     (options.find((option) => option.textContent === input.value) || options[0])?.focus();
   }
+  trigger.addEventListener('mousedown', keepFocus);
   trigger.addEventListener('click', () => {
     if (menu.hidden) open();
     else close();
