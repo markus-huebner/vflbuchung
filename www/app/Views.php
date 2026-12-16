@@ -43,7 +43,7 @@ final class Views
                     . '</section>' : '')
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
-                    . ($user['role'] === 'admin' ? '<button type="button" data-delete-period-open>Zeitraum löschen</button>' : '')
+                    . '<button type="button" data-delete-period-open>Zeitraum löschen</button>'
                     . '</section>'
                     . '</div></details>';
             }
@@ -89,7 +89,9 @@ final class Views
 <main class="' . $pageShellClass . '">' . $flashHtml . $content . '</main>
 ' . self::actionConfirmationDialog() . '
 ' . self::mailFeedbackDialog() . '
-' . (($user['role'] ?? '') === 'admin' ? self::deletePeriodDialog($csrfToken) : '') . '
+' . (in_array(($user['role'] ?? ''), ['admin', 'manager'], true)
+    ? self::deletePeriodDialog($csrfToken, (string) $user['role'])
+    : '') . '
 </body>
 </html>';
     }
@@ -480,8 +482,15 @@ final class Views
 ' . $printDialog . $bookingDialog . $detailsDialog . self::recurrenceScopeDialog();
     }
 
-    private static function deletePeriodDialog(string $csrf): string
+    private static function deletePeriodDialog(string $csrf, string $role): string
     {
+        $isAdmin = $role === 'admin';
+        $scopeOptions = $isAdmin
+            ? '<option value="all">Alle Termine (inkl. offener und abgeschlossener Anfragen)</option>'
+                . '<option value="confirmed">Bestätigte Buchungen</option>'
+                . '<option value="pending">Offene Anfragen</option>'
+                . '<option value="spielplus">Importierte SpielPlus-Spiele</option>'
+            : '<option value="spielplus">Importierte SpielPlus-Spiele</option>';
         return '<dialog id="delete-period-dialog" aria-labelledby="delete-period-title">
 <form id="delete-period-form" method="post" action="/?action=booking-delete-period">
   <div class="dialog-header"><h2 class="h5 mb-0" id="delete-period-title">Termine löschen</h2></div>
@@ -490,11 +499,11 @@ final class Views
     <input type="hidden" name="confirmed" value="">
     <div data-delete-period-fields>
       <p>Es werden Termine gelöscht, deren Beginn im Datumsbereich liegt. Beide Tage sind eingeschlossen. Serientermine außerhalb des Zeitraums bleiben erhalten.</p>
-      <div class="form-check"><input class="form-check-input" id="delete-period-all-dates" name="all_dates" type="checkbox" value="1"><label class="form-check-label" for="delete-period-all-dates">Alle Termine in der Datenbank löschen (ohne Zeitraum)</label></div>
+      ' . ($isAdmin ? '<div class="form-check"><input class="form-check-input" id="delete-period-all-dates" name="all_dates" type="checkbox" value="1"><label class="form-check-label" for="delete-period-all-dates">Alle Termine in der Datenbank löschen (ohne Zeitraum)</label></div>' : '') . '
       <div class="row g-3">
         <div class="col-sm-6"><label class="form-label" for="delete-period-from">Von</label><input class="form-control" id="delete-period-from" name="from" type="date" required></div>
         <div class="col-sm-6"><label class="form-label" for="delete-period-until">Bis</label><input class="form-control" id="delete-period-until" name="until" type="date" required></div>
-        <div class="col-12"><label class="form-label" for="delete-period-selection">Zu löschende Termine</label><select class="form-select" id="delete-period-selection" name="selection"><option value="all">Alle Termine (inkl. offener und abgeschlossener Anfragen)</option><option value="confirmed">Bestätigte Buchungen</option><option value="pending">Offene Anfragen</option><option value="spielplus">Importierte SpielPlus-Spiele</option></select></div>
+        <div class="col-12"><label class="form-label" for="delete-period-selection">Zu löschende Termine</label><select class="form-select" id="delete-period-selection" name="selection">' . $scopeOptions . '</select></div>
       </div>
       <p class="form-text mt-2">Die Auswahl für SpielPlus erfasst nur Spiele, die seit Einführung dieser Auswahl importiert wurden. Frühere Importe können nicht automatisch erkannt werden.</p>
       <p class="text-danger mt-3 mb-0">Die Löschung ist dauerhaft. Es werden keine E-Mails versendet.</p>

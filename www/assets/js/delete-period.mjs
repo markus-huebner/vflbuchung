@@ -9,7 +9,7 @@ export function initDeletePeriod(root = document) {
   let stage = 0;
   let summary = '';
   function updateScope() {
-    const allDates = form.elements.all_dates.checked;
+    const allDates = form.elements.all_dates?.checked ?? false;
     for (const field of [form.elements.from, form.elements.until]) {
       field.disabled = allDates;
       field.required = !allDates;
@@ -38,7 +38,7 @@ export function initDeletePeriod(root = document) {
     dialog.close();
   });
   dialog.addEventListener('cancel', reset);
-  form.elements.all_dates.addEventListener('change', updateScope);
+  form.elements.all_dates?.addEventListener('change', updateScope);
   for (const field of [form.elements.from, form.elements.until]) {
     field.addEventListener('input', () => form.elements.until.setCustomValidity(''));
   }
@@ -49,7 +49,7 @@ export function initDeletePeriod(root = document) {
     }
     event.preventDefault();
     if (stage === 0) {
-      const allDates = form.elements.all_dates.checked;
+      const allDates = form.elements.all_dates?.checked ?? false;
       if (!allDates && form.elements.until.value < form.elements.from.value) {
         form.elements.until.setCustomValidity('Das Bis-Datum darf nicht vor dem Von-Datum liegen.');
       }

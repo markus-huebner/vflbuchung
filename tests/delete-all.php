@@ -33,9 +33,15 @@ $create('2040-01-01', $actors['admin']);
 $create('2041-01-01', $actors['trainer']);
 $rejected = $create('2042-01-01', $actors['trainer']);
 $service->reject($service->pendingSeriesAssignmentIds($rejected['occurrence_id'], $actors['manager']), $actors['manager'], 'Test');
+$spielplus = $create('2043-01-01', $actors['admin']);
+$pdo->prepare('UPDATE booking_occurrences SET is_spielplus_import = 1 WHERE id = ?')
+    ->execute([$spielplus['occurrence_id']]);
 
 foreach ([
     static fn() => $service->deleteInPeriod('', '', 'all', $actors['manager'], true),
+    static fn() => $service->deleteInPeriod('2040-01-01', '2043-01-01', 'all', $actors['manager']),
+    static fn() => $service->deleteInPeriod('2040-01-01', '2043-01-01', 'confirmed', $actors['manager']),
+    static fn() => $service->deleteInPeriod('2040-01-01', '2043-01-01', 'spielplus', $actors['manager'], true),
     static fn() => $service->deleteInPeriod('', '', 'all', $actors['admin']),
     static fn() => $service->deleteInPeriod('', '', 'confirmed', $actors['admin'], true),
 ] as $attempt) {
@@ -46,8 +52,13 @@ foreach ([
     }
     throw new RuntimeException('Invalid or unauthorized deletion was not rejected.');
 }
-if ((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() !== 4) {
+if ((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() !== 5) {
     throw new RuntimeException('Rejected attempts must not delete bookings.');
+}
+$managerResult = $service->deleteInPeriod('2043-01-01', '2043-01-01', 'spielplus', $actors['manager']);
+if ($managerResult['affected'] !== 1
+    || (int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() !== 4) {
+    throw new RuntimeException('Managers may delete only imported SpielPlus bookings within the selected period.');
 }
 $result = $service->deleteInPeriod('', '', 'all', $actors['admin'], true);
 if ($result['affected'] !== 4 || $result['deleted'] !== 4

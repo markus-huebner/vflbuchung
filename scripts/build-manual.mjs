@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceDirectory = join(root, 'docs', 'bedienungsanleitung');
 const outputDirectory = join(root, 'www', 'anleitung');
 const imageSource = join(sourceDirectory, 'bilder');
+const imageVersions = new Map();
 const manuals = [
   {
     route: 'registrierung',
@@ -25,6 +27,12 @@ const manuals = [
     file: 'verwalter-admin.md',
     title: 'Anleitung für Verwalter und Admins',
     description: 'Anfragen und Buchungen verwalten sowie Ressourcen und Benutzer administrieren.',
+  },
+  {
+    route: 'spielplus-import',
+    file: 'spielplus-import.md',
+    title: 'Anleitung für den SpielPlus-Import',
+    description: 'SpielPlus-Spielplan als CSV exportieren und Spiele in die Platz- und Busbelegung importieren.',
   },
 ];
 
@@ -46,11 +54,17 @@ const navigation = `<nav class="manual-navigation" aria-label="Anleitungen">
   <a href="/anleitung/registrierung/">Registrierung</a>
   <a href="/anleitung/trainer/">Trainer</a>
   <a href="/anleitung/verwalter-admin/">Verwalter / Admin</a>
+  <a href="/anleitung/spielplus-import/">SpielPlus-Import</a>
 </nav>`;
 
 const renderPage = async (title, description, source) => {
   const content = (await marked.parse(source, { gfm: true, renderer }))
-    .replaceAll('src="bilder/', 'src="/anleitung/bilder/');
+    .replaceAll('src="bilder/', 'src="/anleitung/bilder/')
+    .replace(/src="\/anleitung\/bilder\/([^"]+)"/g, (image, filename) => {
+      const version = imageVersions.get(filename);
+      if (!version) throw new Error(`Bildversion fehlt: ${filename}`);
+      return `src="/anleitung/bilder/${filename}?v=${version}"`;
+    });
   return `<!doctype html>
 <html lang="de">
 <head>
@@ -90,7 +104,10 @@ await rm(join(outputDirectory, 'bilder'), { recursive: true, force: true });
 await mkdir(join(outputDirectory, 'bilder'), { recursive: true });
 for (const image of await readdir(imageSource)) {
   if (image.endsWith('.png')) {
-    await cp(join(imageSource, image), join(outputDirectory, 'bilder', image));
+    const source = join(imageSource, image);
+    const data = await readFile(source);
+    imageVersions.set(image, createHash('sha256').update(data).digest('hex').slice(0, 12));
+    await cp(source, join(outputDirectory, 'bilder', image));
   }
 }
 
@@ -111,12 +128,13 @@ Wähle die Anleitung passend zu deiner Aufgabe:
 1. [Registrierungsprozess](/anleitung/registrierung/) – Konto beantragen, Freigabe abwarten und aktivieren.
 2. [Anleitung für Trainer](/anleitung/trainer/) – Platz- und Fahrzeuganfragen stellen und eigene Buchungen verwalten.
 3. [Anleitung für Verwalter und Admins](/anleitung/verwalter-admin/) – Anfragen bearbeiten, Buchungen verwalten sowie Ressourcen und Benutzer administrieren.
+4. [Anleitung für den SpielPlus-Import](/anleitung/spielplus-import/) – Spieltermine aus SpielPlus exportieren und importieren.
 `;
 await writeFile(
   join(outputDirectory, 'index.html'),
   await renderPage(
     'Online-Anleitungen',
-    'Anleitungen für Registrierung, Trainer, Verwalter und Admins.',
+    'Anleitungen für Registrierung, Trainer, Verwalter, Admins und den SpielPlus-Import.',
     overview,
   ),
 );

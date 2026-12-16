@@ -883,7 +883,7 @@ final class Application
                 $this->redirect('/?page=dashboard');
 
             case 'booking-delete-period':
-                $actor = $this->requireRole(['admin']);
+                $actor = $this->requireRole(['admin', 'manager']);
                 if (($_POST['confirmed'] ?? '') !== 'yes') {
                     throw new RuntimeException('Bitte bestätige die Löschung zweimal.');
                 }

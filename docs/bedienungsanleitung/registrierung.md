@@ -1,6 +1,6 @@
 # Registrierungsprozess
 
-Diese Anleitung führt vom Registrierungsantrag bis zum aktivierten Benutzerkonto. Für die spätere Nutzung beachte die [Traineranleitung](/anleitung/trainer/) oder die [Anleitung für Verwalter und Admins](/anleitung/verwalter-admin/).
+Diese Anleitung beschreibt die Registrierung aus deiner Sicht als neue Benutzerin oder neuer Benutzer – vom Antrag bis zur Aktivierung deines Kontos.
 
 ## 1. Registrierungsformular öffnen
 
@@ -16,17 +16,13 @@ Trage deinen Namen, deine E-Mail-Adresse und einen Benutzernamen ein und klicke 
 
 Ist die E-Mail-Adresse oder der Benutzername bereits vergeben oder liegt dazu schon eine Anfrage vor, bleiben deine Angaben erhalten. Für einen bereits verwendeten gültigen Benutzernamen werden auswählbare freie Vorschläge angezeigt; ihre Verfügbarkeit wird beim erneuten Absenden geprüft.
 
-Nach dem Absenden erscheint auf der Anmeldeseite eine Bestätigung. Warnt die Seite, dass nicht alle Administratoren benachrichtigt werden konnten, wende dich an einen Verwalter oder Admin; die Anfrage wurde trotzdem eingereicht.
+Nach dem Absenden erscheint auf der Anmeldeseite eine Bestätigung. Falls eine Warnung zum Versand der Benachrichtigung erscheint, wurde deine Anfrage trotzdem eingereicht. Wende dich bei Bedarf an den Verein.
 
 ![Bestätigung der eingereichten Registrierung](bilder/registrierung-eingereicht.png)
 
-## 3. Freigabe abwarten
+## 3. Auf die Rückmeldung warten
 
-Aktive Admins mit E-Mail-Adresse werden über die Anfrage benachrichtigt. Verwalter und Admins öffnen die Anfragen über **Einstellungen → Benutzer → Registrierungen**. Ein Link aus einer Benachrichtigung meldet nicht automatisch an und ist fünf Tage gültig.
-
-![Registrierungsübersicht mit fiktiver Anfrage, Rollenauswahl und Freigabe- und Ablehnen-Schaltflächen](bilder/registrierung-freigabe.png)
-
-Verwalter und Admins wählen die Benutzerrolle und klicken auf **Freigeben** oder **Ablehnen**. Verwalter können Trainer oder Verwalter vergeben, Admins zusätzlich Admin. Bei Freigabe wird eine Einladung versendet; bei Ablehnung erhält die anfragende Person eine E-Mail und die Anfrage wird entfernt. Schlägt der Versand fehl, bleibt die Anfrage zur erneuten Bearbeitung offen.
+Dein Antrag wird vom Verein geprüft. Warte auf die E-Mail mit der Rückmeldung. Wenn du nach einiger Zeit keine Nachricht erhältst, wende dich an den Verein.
 
 ## 4. Einladung öffnen und Konto aktivieren
 

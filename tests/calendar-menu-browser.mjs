@@ -226,7 +226,7 @@ try {
         role === 'admin' ? ['Benutzer', 'Ressourcen', 'Termine'] : ['Benutzer', 'Termine'],
       );
       assert.equal(await evaluate(`!!document.querySelector('#settings-resources + a ~ a[href="/?page=booking-types"]')`), role === 'admin');
-      assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), role === 'admin');
+      assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), true);
       assert.equal(await evaluate(`(() => { const r=document.querySelector('#settings-menu .user-actions-menu-items').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);
       await evaluate(`document.querySelector('#settings-menu > summary').focus()`);
       await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });

@@ -916,7 +916,8 @@ final class BookingService
 
     public function deleteInPeriod(string $from, string $until, string $selection, array $actor, bool $allDates = false): array
     {
-        if (($actor['role'] ?? '') !== 'admin') {
+        $role = $actor['role'] ?? '';
+        if ($role !== 'admin' && !($role === 'manager' && $selection === 'spielplus' && !$allDates)) {
             throw new RuntimeException('Für das Löschen fehlen die Rechte.');
         }
         if (!in_array($selection, ['all', 'confirmed', 'pending', 'spielplus'], true)) {

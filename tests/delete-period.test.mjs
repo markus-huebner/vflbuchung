@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initDeletePeriod } from '../www/assets/js/delete-period.mjs';
 
-function setup() {
+function setup({ allDates = true, selection = 'Offene Anfragen' } = {}) {
   const element = () => Object.assign(new EventTarget(), {
     value: '', hidden: false, textContent: '', validationMessage: '',
     setCustomValidity(message) { this.validationMessage = message; },
@@ -24,13 +24,18 @@ function setup() {
     '[data-delete-period-submit]': submit,
     '[data-delete-period-cancel]': cancel,
   };
+  const formElements = { from: element(), until: element(), confirmed: element(), selection: element() };
+  if (allDates) formElements.all_dates = element();
   const form = Object.assign(element(), {
-    elements: { from: element(), until: element(), confirmed: element(), selection: element(), all_dates: element() },
+    elements: formElements,
     querySelector: selector => selectors[selector],
     reportValidity() { return !this.elements.until.validationMessage; },
-    reset() { this.elements.confirmed.value = ''; this.elements.all_dates.checked = false; },
+    reset() {
+      this.elements.confirmed.value = '';
+      if (this.elements.all_dates) this.elements.all_dates.checked = false;
+    },
   });
-  form.elements.selection.selectedOptions = [{ textContent: 'Offene Anfragen' }];
+  form.elements.selection.selectedOptions = [{ textContent: selection }];
   initDeletePeriod({
     querySelector: selector => ({
       '#delete-period-dialog': dialog, '#delete-period-form': form,
@@ -58,6 +63,16 @@ test('period deletion requires two explicit confirmations after selection', () =
   assert.equal(ui.send(), true);
   assert.match(ui.confirmation.textContent, /Letzte Bestätigung.*unwiderruflich/);
   assert.equal(ui.form.elements.confirmed.value, '');
+  assert.equal(ui.send(), false);
+  assert.equal(ui.form.elements.confirmed.value, 'yes');
+});
+
+test('SpielPlus-only period deletion works without admin full-deletion controls', () => {
+  const ui = setup({ allDates: false, selection: 'Importierte SpielPlus-Spiele' });
+  assert.equal(ui.send(), true);
+  assert.match(ui.confirmation.textContent, /Importierte SpielPlus-Spiele.*01\.01\.2030.*31\.01\.2030/);
+  assert.equal(ui.send(), true);
+  assert.match(ui.confirmation.textContent, /Importierte SpielPlus-Spiele.*unwiderruflich/);
   assert.equal(ui.send(), false);
   assert.equal(ui.form.elements.confirmed.value, 'yes');
 });
