@@ -982,6 +982,11 @@ function setCombinedTitle(form, value) {
   validateRequiredNonWhitespace(field);
 }
 
+function defaultBookingTitle(form, eventType) {
+  const teamName = (form.dataset.userTeam || '').trim();
+  return eventType === 'match' ? `${teamName || 'Mannschaft'} / ?` : teamName;
+}
+
 function initRequiredNonWhitespace(form) {
   const field = form.querySelector('[data-required-non-whitespace]');
   if (!field) return;
@@ -2051,13 +2056,7 @@ function initControls() {
       bookingForm.elements.team_name.value = '';
       bookingForm.elements.event_type.value = button.dataset.eventType;
       bookingForm.elements.resource_mode.value = button.dataset.resourceMode;
-      const teamName = (bookingForm.dataset.userTeam || '').trim();
-      const defaultTitle = button.dataset.eventType === 'match'
-        ? `${teamName || 'Mannschaft'} / ?`
-        : (bookingForm.dataset.userRole === 'trainer' && teamName
-          ? `${teamName} – Training`
-          : teamName);
-      setCombinedTitle(bookingForm, defaultTitle);
+      setCombinedTitle(bookingForm, defaultBookingTitle(bookingForm, button.dataset.eventType));
       const start = new Date();
       start.setMinutes(Math.ceil(start.getMinutes() / 15) * 15, 0, 0);
       bookingDates.setRange(
@@ -2145,14 +2144,7 @@ function initControls() {
       bookingDates?.setDefaultDuration(bookingDefaultDuration(bookingForm.elements.event_type.value));
       const titleField = bookingForm.elements.combined_title;
       if (!titleField.value.trim() || titleField.value === titleField.dataset.initialValue) {
-        const teamName = (bookingForm.dataset.userTeam || '').trim();
-        const eventType = bookingForm.elements.event_type.value;
-        const defaultTitle = eventType === 'match'
-          ? `${teamName || 'Mannschaft'} / ?`
-          : (bookingForm.dataset.userRole === 'trainer' && teamName
-            ? `${teamName} – Training`
-            : teamName);
-        setCombinedTitle(bookingForm, defaultTitle);
+        setCombinedTitle(bookingForm, defaultBookingTitle(bookingForm, bookingForm.elements.event_type.value));
       }
     }
     updateBookingFields();

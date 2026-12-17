@@ -1155,7 +1155,7 @@ test('switching a new booking to match shows the profile team and opponent defau
     bookingForm: {
       elements: {
         event_type: { value: 'match' },
-        combined_title: { value: 'U17 – Training', dataset: { initialValue: 'U17 – Training' } },
+        combined_title: { value: 'U17', dataset: { initialValue: 'U17' } },
       },
       dataset: { userTeam: 'U17' },
       querySelector: () => ({ addEventListener: (_, listener) => listener() }),
@@ -1171,6 +1171,7 @@ test('switching a new booking to match shows the profile team and opponent defau
     updateBookingFields() {},
   });
 
+  vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
   vm.runInContext(source.slice(listenerStart, listenerEnd), context);
   assert.equal(context.bookingForm.elements.combined_title.value, 'U17 / ?');
 });
@@ -1198,8 +1199,73 @@ test('switching away from match restores the non-match profile team default', ()
     updateBookingFields() {},
   });
 
+  vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
   vm.runInContext(source.slice(listenerStart, listenerEnd), context);
-  assert.equal(context.bookingForm.elements.combined_title.value, 'U17 – Training');
+  assert.equal(context.bookingForm.elements.combined_title.value, 'U17');
+});
+
+test('new bookings use the profile team for every non-match category and preserve edited titles', () => {
+  const menuStart = source.indexOf("  const bookingMenu = document.querySelector('#booking-create-menu');");
+  const menuEnd = source.indexOf('  async function openPendingRequestEditor(', menuStart);
+  const listenerStart = source.indexOf("  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {");
+  const listenerEnd = source.indexOf("  document.addEventListener('click',", listenerStart);
+
+  for (const role of ['trainer', 'manager', 'admin']) {
+    let open;
+    let change;
+    const form = {
+      dataset: { userTeam: ' U17 ', userRole: role },
+      elements: {
+        event_type: { value: '', querySelectorAll: () => [] },
+        resource_mode: { value: '' },
+        occurrence_id: {}, title: {}, team_name: {},
+        combined_title: { value: '', dataset: {} },
+      },
+      reset() {},
+      querySelector: () => ({ addEventListener: (_, listener) => { change = listener; } }),
+    };
+    const button = {
+      dataset: { eventType: 'training', resourceMode: 'pitch' },
+      addEventListener: (_, listener) => { open = listener; },
+    };
+    const context = vm.createContext({
+      bookingForm: form, dialog: { showModal() {} }, editingBooking: null, editingRequest: null,
+      document: { querySelector: () => ({ open: true }), querySelectorAll: () => [button] },
+      bookingError() {}, bookingDates: { setRange() {}, setDefaultDuration() {} },
+      bookingDefaultDuration: () => 90, state: { date: new Date() },
+      localDate: () => '2026-01-01', berlinDateTimeInput: () => '2026-01-01T10:00',
+      updateBookingFields() {}, renderResourceChoices() {},
+      setCombinedTitle(target, value) {
+        target.elements.combined_title.value = value;
+        target.elements.combined_title.dataset.initialValue = value;
+      },
+    });
+    vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
+    vm.runInContext(source.slice(menuStart, menuEnd), context);
+    vm.runInContext(source.slice(listenerStart, listenerEnd), context);
+    for (const type of ['training', 'external', 'tournament', 'bus']) {
+      button.dataset.eventType = type;
+      open();
+      assert.equal(form.elements.combined_title.value, 'U17', `${role}: opening ${type}`);
+      form.elements.event_type.value = 'match';
+      change();
+      assert.equal(form.elements.combined_title.value, 'U17 / ?');
+      form.elements.event_type.value = type;
+      change();
+      assert.equal(form.elements.combined_title.value, 'U17', `${role}: switching to ${type}`);
+    }
+    form.elements.combined_title.value = 'Individueller Text';
+    form.elements.event_type.value = 'match';
+    change();
+    assert.equal(form.elements.combined_title.value, 'Individueller Text');
+    form.dataset.userTeam = '';
+    button.dataset.eventType = 'match';
+    open();
+    assert.equal(form.elements.combined_title.value, 'Mannschaft / ?');
+    form.elements.event_type.value = 'training';
+    change();
+    assert.equal(form.elements.combined_title.value, '');
+  }
 });
 
 test('booking requests are grouped and review opens the editable dialog', () => {
