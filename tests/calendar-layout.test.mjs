@@ -86,7 +86,7 @@ test('calendar scroll surfaces reserve horizontal touch gestures for swipe navig
   const mobileRule = calendarCss.match(/@media \(max-width:\s*700px\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(mobileRule);
   assert.match(mobileRule[1], /height:\s*var\(--calendar-scroll-height,\s*max\(8rem,\s*calc\(100dvh\s*-\s*13rem\)\)\)/);
-  assert.match(views, /<\/div>\s*<div class="calendar-legend">/);
+  assert.match(views, /<section class="calendar-frame">[\s\S]*?<div class="calendar-legend">[\s\S]*?<\/section>/);
   assert.match(calendarCss, /\.calendar-legend-items\s*\{[^}]*flex-wrap:\s*wrap/s);
 });
 
@@ -148,7 +148,7 @@ test('calendar controls fit in one compact toolbar above the scrollable calendar
   const actionsRule = [...calendarCss.matchAll(/\.calendar-actions\s*\{([^}]+)\}/g)]
     .find(([, declarations]) => /order:\s*2/.test(declarations));
   const navigationButtonsRule = calendarCss.match(/\.calendar-navigation > button\s*\{([^}]+)\}/);
-  const menuButtonRule = calendarCss.match(/\.calendar-actions-menu > summary,\s*\.booking-create-menu > summary\s*\{([^}]+)\}/);
+  const menuButtonRule = calendarCss.match(/\.calendar-actions-menu > summary,\s*\.booking-create-menu > summary,\s*\.calendar-print-button\s*\{([^}]+)\}/);
   assert.ok(navigationRule && actionsRule && navigationButtonsRule && menuButtonRule);
   assert.match(navigationRule[1], /order:\s*1/);
   assert.match(actionsRule[1], /margin-left:\s*auto/);
@@ -248,7 +248,7 @@ test('positive success messages are not rendered', () => {
 });
 
 test('week calendar labels wrap inside narrow day columns', () => {
-  const rule = calendarCss.match(/\.booking-category,\s*\.booking-cabin\s*\{([^}]+)\}/);
+  const rule = calendarCss.match(/\.booking-category,\s*\.booking-cabin,\s*\.booking-cabin-text\s*\{([^}]+)\}/);
   assert.ok(rule, 'event labels need a shared wrapping rule');
   assert.match(rule[1], /overflow-wrap:\s*anywhere/);
 });
@@ -324,7 +324,7 @@ test('hour rows and event positions use a compact minimum height', () => {
 test('request selection marks every related calendar entry without selecting its resource heading', () => {
   assert.match(views, /data-occurrence-id="'\s*\.\s*\(int\) \$request\['occurrence_id'\]/);
   assert.match(calendarJs, /wrapper\.dataset\.occurrenceId = event\.occurrence_id/);
-  assert.match(calendarJs, /\.filter\(\(card\) => card\.dataset\.occurrenceId === button\.dataset\.occurrenceId\)/);
+  assert.match(calendarJs, /\.filter\(\(card\) => card\.dataset\.occurrenceId === button\.dataset\.occurrenceId\s*&& card\.classList\.contains\('booking-change-proposal'\) === \(button\.dataset\.changeProposal === 'true'\)\)/);
   assert.match(calendarJs, /booking\.closest\('\.resource-lane'\)\?\.classList\.add\('resource-lane-selected'\)/);
   assert.match(calendarJs, /const row = button\.matches\?\.\('\.request-row'\) \? button : button\.closest\?\.\('\.request-row'\)/);
   assert.match(calendarJs, /row\?\.classList\.add\('request-row-selected'\)/);
@@ -368,7 +368,7 @@ test('calendar dashboard has an adjustable split that remains usable on narrow s
   assert.match(views, /<h2 class="h4">Buchungsanfragen<\/h2>/);
   assert.match(views, /request-row-actions/);
   assert.match(calendarCss, /\.request-row-actions\s*\{[^}]*display:\s*grid;[^}]*width:\s*max-content;[^}]*grid-template-columns:\s*max-content;[^}]*align-items:\s*stretch/s);
-  assert.match(calendarJs, /const shouldRefreshRequestDashboard = hasRequestList && \(isRequestEdit \|\| result\.pending\)/);
+  assert.match(calendarJs, /const shouldRefreshRequestDashboard = hasRequestList && \(isRequestEdit \|\| result\.pending \|\| trainerChange\)/);
   assert.match(calendarJs, /await Promise\.all\(updates\)/);
 });
 

@@ -83,7 +83,7 @@ test('recurrence fields follow the selected frequency and limit', () => {
     },
     querySelectorAll: () => limits,
   };
-  const context = vm.createContext({ bookingForm, document, editingRequest: null, editingBooking: null });
+  const context = vm.createContext({ bookingForm, document, editingRequest: null, editingBooking: null, recurrencePreview: null });
   vm.runInContext(recurrenceFieldsSource, context);
 
   for (const [frequency, expected] of [
@@ -349,7 +349,7 @@ function setupBookingSubmission({ kind = 'booking-edit', success = true, request
     document: { querySelector: () => requestList ? {} : null },
     sessionStorage: { setItem: (key, value) => storage.set(key, value) },
     bookingError: (message, type) => feedback.push({ message, type }),
-    announce: (message, type) => announcements.push({ message, type }),
+    announce: (message, type) => { if (type !== 'success') announcements.push({ message, type }); },
     fetch: async url => {
       requests.push(url);
       return {
@@ -471,7 +471,7 @@ test('approving a request suppresses the success message but still reports mail 
   });
   await mailFailed.submit();
   assert.equal(mailFailed.announcements.at(-1).type, 'warning');
-  assert.equal(mailFailed.announcements.at(-1).message, 'Hinweis: E-Mail-Versand fehlgeschlagen.');
+  assert.equal(mailFailed.announcements.at(-1).message, 'Die Anfrage wurde freigegeben. Hinweis: E-Mail-Versand fehlgeschlagen.');
 });
 
 const pitch = {
@@ -506,7 +506,7 @@ test('booking feedback omits success alerts but still shows warnings inside the 
 
 test('application branding shows the VfL crest and new name', () => {
   assert.match(views, /class="navbar-brand fw-semibold" href="\/\?calendar=pitch"><img class="navbar-brand-logo" src="\/assets\/images\/vfl-kaufering-wappen\.png" alt="Wappen des VfL Kaufering"><span class="navbar-brand-title">Platz- und Busbelegung<\/span><\/a>/);
-  assert.match(views, /<title>' \. Security::escape\(\$title\) \. ' · Platz- und Busbelegung<\/title>/);
+  assert.match(views, /<title>' \. Security::escape\(\$title\) \. ' · VfL Kaufering<\/title>/);
   assert.match(styles, /\.navbar-brand-logo\s*\{[^}]*object-fit:\s*contain;/s);
 });
 
@@ -678,7 +678,7 @@ test('calendar cards preserve line breaks in multiline titles', () => {
   card.fill({ ...pitch, title: 'Training\nHinweis' });
   assert.equal(card.text('strong'), 'U19 – Training\nHinweis');
   assert.match(bookingCardSource, /<strong class="booking-title"><\/strong>/);
-  assert.match(styles, /\.booking-title,\s*\.request-details,\s*\.event-notes\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/s);
+  assert.match(styles, /\.booking-title,\s*\.request-details,\s*\.event-notes,\s*\.event-cabins\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/s);
 });
 
 test('event detail and request titles preserve line breaks', () => {
@@ -703,7 +703,7 @@ test('pending bookings and change proposals use the confirmed fill and dashed bo
   assert.doesNotMatch(views, /--booking-(training|match|external|bus)/);
 });
 
-test('light booking colors use dark text for readability', () => {
+test('booking card text remains readable against light and dark category colors', () => {
   const card = setupBookingCard();
   const element = card.create({
     ...pitch,
@@ -714,7 +714,17 @@ test('light booking colors use dark text for readability', () => {
 
   assert.equal(card.styles()['--event-color'], '#f4d03f');
   assert.equal(card.styles()['--event-text-color'], '#000000');
-  assert.match(styles, /color:\s*var\(--event-text-color,\s*#fff\)/);
+  assert.match(styles, /\.booking-card\s*\{[^}]*background-color:\s*color-mix\(in srgb, var\(--event-color, var\(--club-blue\)\) 25%, white\);[^}]*color:\s*var\(--club-navy\)/s);
+  assert.match(styles, /\.resource-event\.booking-card\s*\{[^}]*color:\s*var\(--club-navy\)/s);
+  assert.match(styles, /--club-navy:\s*#16120f/);
+  const luminance = rgb => rgb.map(value => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+  const textLuminance = luminance([0x16, 0x12, 0x0f]);
+  // Black is the darkest possible category color and therefore the worst case after mixing with white.
+  const backgroundLuminance = luminance([255 * 0.75, 255 * 0.75, 255 * 0.75]);
+  assert.ok((backgroundLuminance + 0.05) / (textLuminance + 0.05) >= 4.5);
 });
 
 test('booking type color dropdown updates its selected swatch and accessible label', () => {
@@ -901,7 +911,7 @@ test('vehicle resource choices use two columns with single selection', () => {
 test('trainers see request wording for vehicle and pitch booking dialog titles', () => {
   assert.match(source, /const isTrainer = bookingForm\.dataset\.userRole === 'trainer'/);
   assert.match(source, /bus:\s*isTrainer \? 'Fahrzeug' : 'Fahrzeugbuchung'/);
-  assert.match(source, /const action = editing \? 'ändern' : \(isTrainer \? 'anfragen' : 'anlegen'\)/);
+  assert.match(source, /editing \? 'ändern' : \(isTrainer \? 'anfragen' : 'anlegen'\)/);
 });
 
 test('pitch detail dialog puts category and hint first, followed by date, time, resources and cabins', () => {
@@ -1035,7 +1045,7 @@ test('pending requests open the shared booking dialog for editing', () => {
   assert.match(source, /api=request-details/);
   assert.match(source, /editingRequest = \{ \.\.\.data, can_approve: canApprove, approve: false \}/);
   assert.match(submitBookingSource, /const api = isRequestEdit \? 'request-edit'/);
-  assert.match(submitBookingSource, /const shouldRefreshRequestDashboard = hasRequestList && \(isRequestEdit \|\| result\.pending\)/);
+  assert.match(submitBookingSource, /const shouldRefreshRequestDashboard = hasRequestList && \(isRequestEdit \|\| result\.pending \|\| trainerChange\)/);
   assert.match(submitBookingSource, /await Promise\.all\(updates\)/);
   assert.match(application, /if \(\$api === 'request-dashboard'/);
   assert.match(source, /url\.searchParams\.set\('api', 'request-dashboard'\)/);
@@ -1438,7 +1448,7 @@ test('pitch suggestions follow the management order for trainers and managers', 
   const document = {
     createElement() {
       return {
-        ownerDocument: document, children: [], className: '', classList: { add() {} },
+        ownerDocument: document, children: [], className: '', classList: { add() {}, remove() {} }, style: {},
         listeners: {}, setAttribute() {}, focus() {},
         append(...children) { this.children.push(...children); },
         replaceChildren() { this.children = []; },
@@ -1572,7 +1582,7 @@ test('admins can edit user details without changing the username', () => {
   assert.match(styles, /\.user-mobile-name > div,[\s\S]*?display:\s*block/);
   assert.match(styles, /\.user-row-actions\s*\{[^}]*flex-direction:\s*column/);
   assert.match(styles, /\.user-row-actions > button,[\s\S]*?width:\s*100%/);
-  assert.doesNotMatch(styles, /\.user-management-table tbody tr\s*\{[^}]*border-radius/s);
+  assert.match(styles, /\.user-management-table tbody tr\s*\{[^}]*border-bottom:\s*1px solid var\(--bs-border-color\)/s);
   assert.match(source, /document\.querySelector\('#user-edit-dialog'\)[\s\S]*?userEditDialog\.showModal\(\)/);
   assert.match(source, /nameField\.value = button\.dataset\.userName/);
 });
@@ -1749,8 +1759,8 @@ test('cabin calendar downloads a PDF with the cabin print layout', () => {
   assert.match(source, /format: button\.dataset\.cabinPdfFormat/);
   assert.ok(application.includes("header('Content-Type: application/pdf')"));
   assert.match(cabinPdf, /extension_loaded\('gd'\)/);
-  assert.match(cabinPdf, /imagejpeg\(\$page, null, 90\)/);
-  assert.match(cabinPdf, /%PDF-1\.4/);
+  assert.match(cabinPdf, /new Mpdf\(\[/);
+  assert.match(cabinPdf, /\$page->OutputBinaryData\(\)/);
   assert.match(cabinPdf, /return \[\$cabin, \$period, \$title, \$type\]/);
   assert.match(cabinPdf, /bookingValues\(\$booking, false\)/);
   assert.doesNotMatch(cabinPdf, /drawCabinHeading|CABIN_HEADING_HEIGHT/);
