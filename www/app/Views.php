@@ -447,7 +447,7 @@ final class Views
   <button id="calendar-date-picker" class="calendar-date-button" type="button" aria-haspopup="dialog" aria-label="Datum im Kalender auswählen">
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3v4m10-4v4M4 10h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z"/></svg>
     <span class="calendar-date-label fw-semibold">
-      <span class="calendar-date-reserve" aria-hidden="true">00.00.–00.00.</span>
+      <span class="calendar-date-reserve" aria-hidden="true">Mo 00.00.0000</span>
       <span id="calendar-range" aria-live="polite"></span>
     </span>
   </button>

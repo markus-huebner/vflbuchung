@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  formatCalendarDate,
   initCalendarScrollChaining,
   initCalendarSwipeNavigation,
   shiftCalendarDate,
 } from '../www/assets/js/calendar-navigation.mjs';
+
+test('calendar dates show two-letter German weekdays and preserve the date format', () => {
+  const expected = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  for (let day = 0; day < 7; day++) {
+    const date = new Date(2026, 11, 13 + day, 12);
+    assert.equal(formatCalendarDate(date), `${expected[day]} ${String(13 + day).padStart(2, '0')}.12.`);
+    assert.equal(formatCalendarDate(date, true), `${expected[day]} ${13 + day}.12.2026`);
+  }
+  assert.equal(formatCalendarDate(new Date(2027, 0, 1, 12), true), 'Fr 01.01.2027');
+});
 
 class CalendarFrame extends EventTarget {}
 

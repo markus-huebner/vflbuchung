@@ -2,6 +2,14 @@ const minimumSwipeDistance = 48;
 const interactiveSelector = 'button, a, input, select, textarea, summary, [role="button"], [contenteditable="true"]';
 const scrollSurfaceSelector = '.resource-day-scroll, .resource-week-scroll';
 
+export function formatCalendarDate(date, includeYear = false) {
+  const weekdays = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  const formatted = date.toLocaleDateString('de-DE', {
+    day: '2-digit', month: '2-digit', ...(includeYear ? { year: 'numeric' } : {}),
+  });
+  return `${weekdays[date.getDay()]} ${formatted}`;
+}
+
 export function initCalendarScrollChaining(root) {
   if (!root) return;
   const doc = root.ownerDocument;

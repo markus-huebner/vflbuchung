@@ -146,28 +146,39 @@ try {
     const metrics = await evaluate(`(() => {
       const picker = document.querySelector('#calendar-date-picker');
       const label = document.querySelector('#calendar-range');
+      const reserve = document.querySelector('.calendar-date-reserve');
+      const navigation = document.querySelector('.calendar-navigation');
       const original = label.textContent;
-      const sizes = ['01.01.2026', '31.12.2026', '01.01.–07.01.', '28.12.–03.01.'].map(value => {
+      const originalReserve = reserve.textContent;
+      const sizes = ['Do 01.01.2026', 'Mo 31.12.2026', 'Mo 01.01.–So 07.01.', 'Mo 28.12.–So 03.01.'].map((value, index) => {
+        reserve.textContent = index < 2 ? 'Mo 00.00.0000' : 'Mo 00.00.–Mo 00.00.';
         label.textContent = value;
         const rect = picker.getBoundingClientRect();
         return { width: rect.width, height: rect.height, clipped: label.scrollWidth > label.clientWidth };
       });
       label.textContent = original;
+      reserve.textContent = originalReserve;
       return {
         sizes,
+        original,
+        navigationFits: navigation.scrollWidth <= navigation.clientWidth,
         previousHeight: document.querySelector('#calendar-prev').getBoundingClientRect().height,
         nextHeight: document.querySelector('#calendar-next').getBoundingClientRect().height,
         rootSize: parseFloat(getComputedStyle(document.documentElement).fontSize),
         arrow: picker.textContent.includes('⌄'),
       };
     })()`);
+    assert.match(metrics.original, /^(So|Mo|Di|Mi|Do|Fr|Sa) \d{2}\.\d{2}\.(?:\d{4}|–(?:So|Mo|Di|Mi|Do|Fr|Sa) \d{2}\.\d{2}\.)$/);
+    assert.equal(metrics.navigationFits, true, 'Calendar navigation must fit without horizontal scrolling');
     assert.equal(metrics.arrow, false);
+    assert.equal(metrics.sizes[0].width, metrics.sizes[1].width, 'Day widths must remain stable');
+    assert.equal(metrics.sizes[2].width, metrics.sizes[3].width, 'Week widths must remain stable');
+    assert.ok(metrics.sizes[0].width < metrics.sizes[2].width - metrics.rootSize, 'Day control must not reserve space for a week');
     for (const size of metrics.sizes) {
-      assert.equal(size.width, metrics.sizes[0].width, 'Date width must not change between dates or views');
       assert.equal(size.height, metrics.previousHeight);
       assert.equal(size.height, metrics.nextHeight);
       assert.equal(size.clipped, false);
-      assert.ok(size.width < 10.5 * metrics.rootSize, 'Date control must shrink below its previous width');
+      assert.ok(size.width < 15 * metrics.rootSize, 'Date control must remain compact');
     }
   };
   const open = async () => {

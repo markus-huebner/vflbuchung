@@ -699,7 +699,7 @@ final class Application
                     (string) ($_POST['team_name'] ?? '')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Daten wurden gespeichert.'];
-                $this->redirect('/?page=profile');
+                $this->redirect('/');
 
             case 'user-password':
                 $this->requireRole(['admin']);

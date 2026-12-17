@@ -5,7 +5,7 @@ import { bookingDefaultDuration, defaultGameStartTime, initBookingDates } from '
 import { initRecurrencePreview } from './recurrence-preview.mjs';
 import { initDeletePeriod } from './delete-period.mjs';
 import { initCalendarActionsMenu } from './calendar-actions.mjs';
-import { initCalendarScrollChaining, initCalendarSwipeNavigation, shiftCalendarDate } from './calendar-navigation.mjs';
+import { formatCalendarDate, initCalendarScrollChaining, initCalendarSwipeNavigation, shiftCalendarDate } from './calendar-navigation.mjs';
 import { initDatePicker } from './date-picker.mjs';
 import {
   DAY_HOUR_HEIGHT,
@@ -327,11 +327,10 @@ function renderCalendar() {
     const fullLabel = state.view === 'day'
       ? start.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
       : `${start.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' })} – ${endLabel.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })}`;
-    const shortDate = (date, year = false) => date.toLocaleDateString('de-DE', {
-      day: '2-digit', month: '2-digit', ...(year ? { year: 'numeric' } : {}),
-    });
+    label.parentElement.querySelector('.calendar-date-reserve').textContent = state.view === 'day'
+      ? 'Mo 00.00.0000' : 'Mo 00.00.–Mo 00.00.';
     label.textContent = state.view === 'day'
-      ? shortDate(start, true) : `${shortDate(start)}–${shortDate(endLabel)}`;
+      ? formatCalendarDate(start, true) : `${formatCalendarDate(start)}–${formatCalendarDate(endLabel)}`;
     const picker = document.querySelector('#calendar-date-picker');
     picker.title = fullLabel;
     picker.setAttribute('aria-label', `Datum auswählen: ${fullLabel}`);

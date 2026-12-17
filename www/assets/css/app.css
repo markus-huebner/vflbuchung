@@ -520,6 +520,21 @@ body {
   white-space: nowrap;
 }
 
+@media (max-width: 420px) {
+  .calendar-toolbar.calendar-heading-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .calendar-navigation {
+    flex-basis: 100%;
+    order: 2;
+  }
+
+  .calendar-actions {
+    order: 1;
+  }
+}
+
 @media (hover: none) {
   .calendar-navigation > .btn:hover {
     color: var(--bs-btn-color);
