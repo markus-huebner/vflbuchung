@@ -16,11 +16,11 @@ Klicke auf **+ Buchung** (auf kleinen Bildschirmen **+**) und wähle **Platzbuch
 
 Bei einer Platzbelegung lassen sich neben verwalteten Ressourcen auch **eigene Platz- und Kabinennamen als Freitext** eingeben. Im Platzfeld kannst du einen Vorschlag auswählen oder einen Namen eintippen, zum Beispiel „Trainingsplatz West“. Ein Tippen ins Feld öffnet die Vorschlagsliste; beim Schreiben werden die Vorschläge gefiltert. Mit **Platz hinzufügen** ergänzt du weitere Platzzeilen. Unter **Kabinen (optional)** lassen sich über **Kabine hinzufügen** ebenfalls zusätzliche Zeilen anlegen; gib den Kabinennamen direkt ein und optional einen Belegungstext wie „Heim“, „Gast“ oder „Schiedsrichter“.
 
-![Buchungsdialog mit frei eingegebenen Platz- und Kabinennamen](bilder/admin-platz-kabine-freitext-dialog.png)
+![Spielbuchung mit dem Vorgabetext „U17 / ?“ und frei eingegebenen Platz- und Kabinennamen](bilder/admin-platz-kabine-freitext-dialog.png)
 
 Freie Namen werden als buchungsbezogene Ressourcen gespeichert und im gebuchten Zeitraum im passenden Kalender angezeigt. Sie erscheinen nicht als regulär verwaltete Ressource in den Einstellungen und stehen Trainern nicht zur Auswahl. Wenn ein Name dauerhaft verwaltet werden soll, lege ihn in den Einstellungen unter **Plätze** oder **Kabinen** an; ein bereits verwendeter buchungsbezogener Name wird dabei übernommen und seine Buchungen bleiben erhalten. Trainer können keine freien Namen eingeben; ihre Platzfelder erlauben nur die Auswahl vorhandener Plätze.
 
-Wähle die Kategorie **Training**, **Spiel** oder **Extern**, ergänze Mannschaft/Hinweis, Datum und Uhrzeit. Training ist standardmäßig 90 Minuten, Spiele 2,5 Stunden und Turniere 4 Stunden lang. Bei Spielen wird zusätzlich der verpflichtende Anstoß erfasst und in den Termindetails angezeigt. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Für mehrere Tage aktiviere **mehrtägig** und gib das Enddatum an. Bei einer Fahrzeugbuchung wählst du das Fahrzeug und gibst Mannschaft/Hinweis sowie den Zeitraum an; die Standarddauer beträgt 5 Stunden. Interne Notizen sind öffentlich nicht sichtbar. Platzserien können täglich, wöchentlich, monatlich oder jährlich wiederkehren; lege Intervall sowie Enddatum oder Terminanzahl fest. Eine Serie ist auf 5.000 Termine begrenzt. Bei einer Serie behält jeder Termin die Dauer des ersten Termins. Zeitliche Überschneidungen werden nicht verhindert.
+Die Kategorie beginnt mit **Training**. Wähle **Spiel** oder **Extern**, wenn du eine andere Buchungsart anlegen möchtest. Ist im Profil eine Mannschaft hinterlegt, wird sie als Vorgabewert für die Mannschaft übernommen; bei Spielen lautet der Vorgabetext „Mannschaft / ?“. Ergänze Datum und Uhrzeit. Training ist standardmäßig 90 Minuten, Spiele 2,5 Stunden und Turniere 4 Stunden lang. Bei Spielen wird zusätzlich der verpflichtende Anstoß erfasst und in den Termindetails angezeigt. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Für mehrere Tage aktiviere **mehrtägig** und gib das Enddatum an. Bei einer Fahrzeugbuchung wählst du das Fahrzeug und gibst Mannschaft/Hinweis sowie den Zeitraum an; die Standarddauer beträgt 5 Stunden. Interne Notizen sind öffentlich nicht sichtbar. Platzserien können täglich, wöchentlich, monatlich oder jährlich wiederkehren; lege Intervall sowie Enddatum oder Terminanzahl fest. Eine Serie ist auf 5.000 Termine begrenzt. Bei einer Serie behält jeder Termin die Dauer des ersten Termins. Zeitliche Überschneidungen werden nicht verhindert.
 
 Ein eigener Platz- oder Kabinenname muss zwischen 1 und 120 Zeichen lang sein. Wähle **Platz hinzufügen** oder **Kabine hinzufügen**, wenn eine Buchung mehrere Ressourcen benötigt. Dieselbe Ressource kann innerhalb einer Buchung nicht doppelt zugeordnet werden.
 
@@ -48,7 +48,7 @@ Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen. Die Menüpunkte s
 
 ### Benutzerverwaltung
 
-Unter **Benutzerverwaltung** kannst du nach Name, Benutzername oder E-Mail suchen, Benutzer einladen, Benutzer ohne E-Mail-Adresse anlegen, Rollen und Kontostatus verwalten sowie Passwörter zurücksetzen. Beim Einladen wird ein Link zum selbstständigen Einrichten des Passworts verschickt. Beim Anlegen ohne E-Mail-Adresse vergibst du ein Startpasswort. Der letzte aktive Admin kann nicht gelöscht werden. Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie bestehen.
+Unter **Benutzerverwaltung** kannst du nach Name, Benutzername oder E-Mail suchen, Benutzer einladen, Benutzer ohne E-Mail-Adresse anlegen, Rollen und Kontostatus verwalten sowie Passwörter zurücksetzen. Beim Einladen wird ein Link zum selbstständigen Einrichten des Passworts verschickt. Beim Anlegen ohne E-Mail-Adresse vergibst du ein Startpasswort. Bei beiden Wegen kannst du optional eine Mannschaft hinterlegen. Ist im Profil eine Mannschaft gespeichert, wird sie bei Platzbuchungen als Vorgabewert übernommen. Der letzte aktive Admin kann nicht gelöscht werden. Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie bestehen.
 
 ### Plätze, Fahrzeuge und Kabinen
 
@@ -62,7 +62,7 @@ Unter **Buchungsarten** kannst du die verfügbaren Kategorien konfigurieren. Die
 
 ## Profil und Kalenderausgabe
 
-**Mein Profil** im Benutzermenü ermöglicht allen angemeldeten Benutzern, Namen und E-Mail-Adresse zu ändern. Der Benutzername kann dort nicht geändert werden.
+**Mein Profil** im Benutzermenü ermöglicht allen angemeldeten Benutzern, Namen, Mannschaft und E-Mail-Adresse zu ändern. Der Benutzername kann dort nicht geändert werden.
 
 In der Kabinenansicht kannst du über die PDF-Schaltfläche das Standard- oder Turnierformat für den gewählten Tag beziehungsweise die Woche ausgeben.
 

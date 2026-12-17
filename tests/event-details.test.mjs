@@ -1128,6 +1128,80 @@ test('prefilling an unchanged booking title clears stale required-field validity
   assert.equal(form.elements.title.value, 'Unchanged team note');
 });
 
+test('match title defaults can store the team and opponent separately', () => {
+  const context = vm.createContext({});
+  const titleHelpers = vm.runInContext(
+    `${bookingTitleSource}; ({ syncCombinedTitle })`,
+    context,
+  );
+  const form = {
+    elements: {
+      event_type: { value: 'match' },
+      combined_title: { value: 'U17 / ?', dataset: { initialValue: 'U17 / ?' } },
+      title: { value: '' },
+      team_name: { value: '' },
+    },
+  };
+
+  titleHelpers.syncCombinedTitle(form, true);
+  assert.equal(form.elements.team_name.value, 'U17');
+  assert.equal(form.elements.title.value, '?');
+});
+
+test('switching a new booking to match shows the profile team and opponent default', () => {
+  const listenerStart = source.indexOf("  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {");
+  const listenerEnd = source.indexOf("  document.addEventListener('click',", listenerStart);
+  const context = vm.createContext({
+    bookingForm: {
+      elements: {
+        event_type: { value: 'match' },
+        combined_title: { value: 'U17 – Training', dataset: { initialValue: 'U17 – Training' } },
+      },
+      dataset: { userTeam: 'U17' },
+      querySelector: () => ({ addEventListener: (_, listener) => listener() }),
+    },
+    bookingDates: { setDefaultDuration() {} },
+    bookingDefaultDuration: () => 150,
+    editingBooking: null,
+    editingRequest: null,
+    setCombinedTitle(form, value) {
+      form.elements.combined_title.value = value;
+      form.elements.combined_title.dataset.initialValue = value;
+    },
+    updateBookingFields() {},
+  });
+
+  vm.runInContext(source.slice(listenerStart, listenerEnd), context);
+  assert.equal(context.bookingForm.elements.combined_title.value, 'U17 / ?');
+});
+
+test('switching away from match restores the non-match profile team default', () => {
+  const listenerStart = source.indexOf("  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {");
+  const listenerEnd = source.indexOf("  document.addEventListener('click',", listenerStart);
+  const context = vm.createContext({
+    bookingForm: {
+      elements: {
+        event_type: { value: 'training' },
+        combined_title: { value: 'U17 / ?', dataset: { initialValue: 'U17 / ?' } },
+      },
+      dataset: { userTeam: 'U17', userRole: 'trainer' },
+      querySelector: () => ({ addEventListener: (_, listener) => listener() }),
+    },
+    bookingDates: { setDefaultDuration() {} },
+    bookingDefaultDuration: () => 90,
+    editingBooking: null,
+    editingRequest: null,
+    setCombinedTitle(form, value) {
+      form.elements.combined_title.value = value;
+      form.elements.combined_title.dataset.initialValue = value;
+    },
+    updateBookingFields() {},
+  });
+
+  vm.runInContext(source.slice(listenerStart, listenerEnd), context);
+  assert.equal(context.bookingForm.elements.combined_title.value, 'U17 – Training');
+});
+
 test('booking requests are grouped and review opens the editable dialog', () => {
   const requestQuery = bookingService.slice(
     bookingService.indexOf('public function requests('),
@@ -1443,7 +1517,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
     source.indexOf("  const resourceOptions = [...document.querySelectorAll('[data-calendar-resource]')];"),
   );
   const fields = Object.fromEntries([
-    '[name="id"]', '[name="name"]', '[name="email"]',
+    '[name="id"]', '[name="name"]', '[name="team_name"]', '[name="email"]',
     '#user-edit-username', '[name="role"]',
   ].map(key => [key, { value: '', focus() {} }]));
   const options = ['active', 'invited', 'inactive'].map(value => ({ value, hidden: false, disabled: false }));

@@ -550,7 +550,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $dialogTitle = $isTrainer ? 'Platzbelegung anfragen' : 'Platzbelegung anlegen';
 
         return '<dialog id="booking-dialog" aria-labelledby="booking-dialog-title">
-<form id="booking-form" method="post" data-allow-cabins="' . ($allowCabins ? 'true' : 'false') . '" data-user-role="' . Security::escape($user['role'] ?? '') . '">
+<form id="booking-form" method="post" data-allow-cabins="' . ($allowCabins ? 'true' : 'false') . '" data-user-role="' . Security::escape($user['role'] ?? '') . '" data-user-team="' . Security::escape((string) ($user['team_name'] ?? '')) . '">
   <div class="dialog-header"><h2 id="booking-dialog-title" class="h5 mb-0">' . $dialogTitle . '</h2><button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>
   <div class="dialog-body">
     <div class="alert alert-danger mb-0" data-booking-error role="alert" aria-live="assertive" hidden></div>
@@ -767,6 +767,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 <form method="post" action="/?action=register">
   <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
   <div class="mb-3"><label class="form-label" for="register-name">Name</label><input class="form-control" id="register-name" name="name" value="' . Security::escape($input['name'] ?? '') . '" maxlength="241" required></div>
+  <div class="mb-3"><label class="form-label" for="register-team-name">Mannschaft (optional)</label><input class="form-control" id="register-team-name" name="team_name" type="text" value="' . Security::escape($input['team_name'] ?? '') . '" maxlength="120"></div>
   <div class="mb-3"><label class="form-label" for="register-email">E-Mail</label><input class="form-control" id="register-email" name="email" type="email" value="' . Security::escape($input['email'] ?? '') . '" maxlength="254" required></div>
   <div class="mb-3"><label class="form-label" for="register-username">Benutzername</label><input class="form-control" id="register-username" name="username" value="' . Security::escape($input['username'] ?? '') . '" minlength="3" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,79}" autocomplete="username" required><div class="form-text">3–80 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich oder Unterstrich.</div>' . $suggestionsHtml . '</div>
   <button class="btn btn-success w-100" type="submit">Registrieren</button>
@@ -781,7 +782,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         }
         $content .= '<div class="table-responsive"><table class="table align-middle registration-table"><thead><tr>'
             . '<th scope="col">Name</th><th scope="col">E-Mail</th>'
-            . '<th scope="col">Benutzername</th><th scope="col">Benutzerrolle</th>'
+            . '<th scope="col">Mannschaft</th><th scope="col">Benutzername</th><th scope="col">Benutzerrolle</th>'
             . '<th scope="col">Aktionen</th></tr></thead><tbody>';
         foreach ($requests as $request) {
             $id = (int) $request['id'];
@@ -795,6 +796,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             }
             $content .= '<tr><td data-label="Name">' . Security::escape((string) $request['name']) . '</td>'
                 . '<td data-label="E-Mail">' . Security::escape((string) $request['email']) . '</td>'
+                . '<td data-label="Mannschaft">' . Security::escape((string) ($request['team_name'] ?? '—')) . '</td>'
                 . '<td data-label="Benutzername">' . Security::escape((string) $request['username']) . '</td>'
                 . '<td data-label="Benutzerrolle"><label class="visually-hidden" for="registration-role-' . $id . '">Benutzerrolle für '
                 . Security::escape((string) $request['username']) . '</label>'
@@ -1113,6 +1115,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '<td class="user-actions-cell"><div class="user-row-actions d-flex flex-wrap gap-2 align-items-start">'
                 . '<button class="btn btn-sm btn-outline-secondary text-nowrap" type="button" data-edit-user'
                 . ' data-user-id="' . $id . '" data-user-name="' . Security::escape($fullName)
+                . '" data-user-team-name="' . Security::escape((string) ($user['team_name'] ?? ''))
                 . '" data-user-email="' . Security::escape((string) ($user['email'] ?? ''))
                 . '" data-user-username="' . Security::escape((string) $user['username'])
                 . '" data-user-role="' . Security::escape((string) $user['role'])
@@ -1197,6 +1200,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="form-text mb-3">Der Benutzername kann nicht geändert werden.</div>'
             . '<label class="form-label" for="user-edit-name">Name</label>'
             . '<input class="form-control mb-2" id="user-edit-name" name="name" maxlength="241" required>'
+            . '<label class="form-label" for="user-edit-team-name">Mannschaft (optional)</label>'
+            . '<input class="form-control mb-2" id="user-edit-team-name" name="team_name" type="text" maxlength="120">'
             . '<label class="form-label" for="user-edit-email">E-Mail</label>'
             . '<input class="form-control mb-2" id="user-edit-email" name="email" type="email" maxlength="254">'
             . '<label class="form-label" for="user-edit-role">Rolle</label>'
@@ -1221,7 +1226,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
     {
         return '<section class="panel-card mx-auto p-4" style="max-width:640px">'
             . '<h1 class="h3">Meine Daten</h1>'
-            . '<p class="text-secondary">Hier kannst du deinen Namen und deine E-Mail-Adresse ändern.</p>'
+            . '<p class="text-secondary">Hier kannst du deinen Namen, deine Mannschaft und deine E-Mail-Adresse ändern.</p>'
             . '<form method="post" action="/?action=profile-update">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<div class="mb-3"><label class="form-label" for="profile-username">Benutzername</label>'
@@ -1231,6 +1236,9 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="mb-3"><label class="form-label" for="profile-name">Name</label>'
             . '<input class="form-control" id="profile-name" name="name" maxlength="241" required value="'
             . Security::escape((string) $user['name']) . '"></div>'
+            . '<div class="mb-3"><label class="form-label" for="profile-team-name">Mannschaft (optional)</label>'
+            . '<input class="form-control" id="profile-team-name" name="team_name" type="text" maxlength="120" value="'
+            . Security::escape((string) ($user['team_name'] ?? '')) . '"></div>'
             . '<div class="mb-3"><label class="form-label" for="profile-email">E-Mail</label>'
             . '<input class="form-control" id="profile-email" name="email" type="email" maxlength="254" value="'
             . Security::escape((string) ($user['email'] ?? '')) . '"></div>'
@@ -1250,6 +1258,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<div class="mb-3"><label class="form-label" for="invite-user-name">Name</label>'
             . '<input class="form-control" id="invite-user-name" name="name" maxlength="241" required></div>'
+            . '<div class="mb-3"><label class="form-label" for="invite-user-team-name">Mannschaft (optional)</label>'
+            . '<input class="form-control" id="invite-user-team-name" name="team_name" type="text" maxlength="120"></div>'
             . '<div class="mb-3"><label class="form-label" for="invite-user-email">E-Mail</label>'
             . '<input class="form-control" id="invite-user-email" name="email" type="email" maxlength="254" required></div>'
             . '<div class="mb-3"><label class="form-label" for="invite-user-username">Benutzername</label>'
@@ -1273,6 +1283,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<div class="mb-3"><label class="form-label" for="create-user-name">Name</label>'
             . '<input class="form-control" id="create-user-name" name="name" maxlength="241" required></div>'
+            . '<div class="mb-3"><label class="form-label" for="create-user-team-name">Mannschaft (optional)</label>'
+            . '<input class="form-control" id="create-user-team-name" name="team_name" type="text" maxlength="120"></div>'
             . '<div class="mb-3"><label class="form-label" for="create-user-username">Benutzername</label>'
             . '<input class="form-control" id="create-user-username" name="username" minlength="3" maxlength="80" '
             . 'pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}" autocomplete="username" required>'
@@ -1484,6 +1496,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $accountForm = $allowAdminCreation
             ? '<h2 class="h5">Erstes Administratorkonto</h2>
   <div class="mb-3"><label class="form-label" for="setup-name">Name</label><input class="form-control" id="setup-name" name="name" maxlength="241" required></div>
+  <div class="mb-3"><label class="form-label" for="setup-team-name">Mannschaft (optional)</label><input class="form-control" id="setup-team-name" name="team_name" type="text" maxlength="120"></div>
   <div class="mb-3"><label class="form-label" for="setup-email">E-Mail (optional)</label><input class="form-control" id="setup-email" type="email" name="email" maxlength="254"><div class="form-text">Ohne E-Mail-Adresse erhält das Konto keine Benachrichtigungen und kann das Passwort nicht per E-Mail zurücksetzen.</div></div>
   <div class="mb-3"><label class="form-label" for="setup-username">Benutzername</label><input class="form-control" id="setup-username" name="username" minlength="3" maxlength="80" pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}" autocomplete="username" required><div class="form-text">3–80 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich oder Unterstrich.</div></div>
   <div class="mb-3"><label class="form-label" for="setup-password">Passwort (mindestens 12 Zeichen)</label><input class="form-control" id="setup-password" type="password" name="password" minlength="12" maxlength="200" autocomplete="new-password" required></div>

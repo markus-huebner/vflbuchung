@@ -21,7 +21,7 @@ final class AuthService
         }
 
         $statement = $this->pdo->prepare(
-            "SELECT id, email, username, name, role
+            "SELECT id, email, username, name, team_name, role
              FROM users
              WHERE id = :id AND status = 'active'"
         );
@@ -208,12 +208,14 @@ final class AuthService
         string $email,
         string $username,
         string $name,
-        string $password
+        string $password,
+        string $teamName = ''
     ): void {
         $this->validatePassword($password);
         $email = self::normalizeOptionalEmail($email);
         $username = self::normalizeUsername($username);
         $name = self::validateName($name);
+        $teamName = self::validateOptionalTeamName($teamName);
         $this->pdo->beginTransaction();
         try {
             $setting = $this->pdo->query(
@@ -228,13 +230,14 @@ final class AuthService
             }
 
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, name, password_hash, role, status, is_initial_admin)
-                 VALUES (:email, :username, :name, :password_hash, 'admin', 'active', 1)"
+                "INSERT INTO users (email, username, name, team_name, password_hash, role, status, is_initial_admin)
+                 VALUES (:email, :username, :name, :team_name, :password_hash, 'admin', 'active', 1)"
             );
             $statement->execute([
                 'email' => $email,
                 'username' => $username,
                 'name' => $name,
+                'team_name' => $teamName,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             ]);
             $this->pdo->prepare(
@@ -297,6 +300,19 @@ final class AuthService
         }
 
         return $name;
+    }
+
+    public static function validateOptionalTeamName(string $teamName): ?string
+    {
+        $teamName = trim($teamName);
+        if ($teamName === '') {
+            return null;
+        }
+        if (mb_strlen($teamName) > 120) {
+            throw new RuntimeException('Die Mannschaft darf höchstens 120 Zeichen lang sein.');
+        }
+
+        return $teamName;
     }
 
     public static function normalizeUsername(string $username): string

@@ -19,7 +19,8 @@ final class UserService
         string $email,
         string $username,
         string $name,
-        string $role
+        string $role,
+        string $teamName = ''
     ): void
     {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
@@ -29,6 +30,7 @@ final class UserService
         $email = AuthService::normalizeEmail($email);
         $username = AuthService::normalizeUsername($username);
         $name = AuthService::validateName($name);
+        $teamName = AuthService::validateOptionalTeamName($teamName);
         $token = Security::randomToken();
 
         $ownsTransaction = !$this->pdo->inTransaction();
@@ -37,13 +39,14 @@ final class UserService
         }
         try {
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, name, role, status, invite_token_hash, invite_expires_at)
-                 VALUES (:email, :username, :name, :role, 'invited', :token_hash, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY))"
+                "INSERT INTO users (email, username, name, team_name, role, status, invite_token_hash, invite_expires_at)
+                 VALUES (:email, :username, :name, :team_name, :role, 'invited', :token_hash, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY))"
             );
             $statement->execute([
                 'email' => $email,
                 'username' => $username,
                 'name' => $name,
+                'team_name' => $teamName,
                 'role' => $role,
                 'token_hash' => Security::tokenHash($token),
             ]);
@@ -93,11 +96,12 @@ final class UserService
         );
     }
 
-    public function register(string $email, string $username, string $name): array
+    public function register(string $email, string $username, string $name, string $teamName = ''): array
     {
         $email = AuthService::normalizeEmail($email);
         $username = AuthService::normalizeUsername($username);
         $name = AuthService::validateName($name);
+        $teamName = AuthService::validateOptionalTeamName($teamName);
         $existing = $this->pdo->prepare('SELECT 1 FROM users WHERE email = :email OR username = :username LIMIT 1');
         $existing->execute(['email' => $email, 'username' => $username]);
         if ($existing->fetchColumn() !== false) {
@@ -105,11 +109,11 @@ final class UserService
         }
         try {
             $statement = $this->pdo->prepare(
-                'INSERT INTO registration_requests (email, username, name, requested_role)
-                 VALUES (:email, :username, :name, \'trainer\')'
+                'INSERT INTO registration_requests (email, username, name, team_name, requested_role)
+                 VALUES (:email, :username, :name, :team_name, \'trainer\')'
             );
             $statement->execute([
-                'email' => $email, 'username' => $username, 'name' => $name,
+                'email' => $email, 'username' => $username, 'name' => $name, 'team_name' => $teamName,
             ]);
         } catch (\PDOException $exception) {
             if ($exception->getCode() === '23000') {
@@ -233,7 +237,13 @@ final class UserService
             if ($request === false) {
                 throw new RuntimeException('Die Registrierung wurde bereits bearbeitet oder nicht gefunden.');
             }
-            $this->invite($request['email'], $request['username'], $request['name'], $role);
+            $this->invite(
+                $request['email'],
+                $request['username'],
+                $request['name'],
+                $role,
+                (string) ($request['team_name'] ?? '')
+            );
             $this->pdo->prepare('DELETE FROM registration_requests WHERE id = :id')->execute(['id' => $id]);
             $this->pdo->commit();
         } catch (\Throwable $exception) {
@@ -283,7 +293,8 @@ final class UserService
         string $name,
         string $role,
         string $password,
-        string $passwordConfirmation
+        string $passwordConfirmation,
+        string $teamName = ''
     ): void {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
             throw new RuntimeException('Diese Rolle kann nicht angelegt werden.');
@@ -291,6 +302,7 @@ final class UserService
 
         $username = AuthService::normalizeUsername($username);
         $name = AuthService::validateName($name);
+        $teamName = AuthService::validateOptionalTeamName($teamName);
         AuthService::validatePassword($password);
         if (!hash_equals($password, $passwordConfirmation)) {
             throw new RuntimeException('Die Passwörter stimmen nicht überein.');
@@ -298,12 +310,13 @@ final class UserService
 
         try {
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, name, password_hash, role, status)
-                 VALUES (NULL, :username, :name, :password_hash, :role, 'active')"
+                "INSERT INTO users (email, username, name, team_name, password_hash, role, status)
+                 VALUES (NULL, :username, :name, :team_name, :password_hash, :role, 'active')"
             );
             $statement->execute([
                 'username' => $username,
                 'name' => $name,
+                'team_name' => $teamName,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
                 'role' => $role,
             ]);
@@ -435,7 +448,7 @@ final class UserService
     public function all(): array
     {
         return $this->pdo->query(
-            'SELECT id, email, username, name, role, status, created_at, password_hash IS NOT NULL AS has_password
+            'SELECT id, email, username, name, team_name, role, status, created_at, password_hash IS NOT NULL AS has_password
              FROM users WHERE is_initial_admin = 0 ORDER BY name, id'
         )->fetchAll();
     }
@@ -446,7 +459,8 @@ final class UserService
         string $name,
         string $role,
         string $status,
-        int $actorId
+        int $actorId,
+        string $teamName = ''
     ): void {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
             throw new RuntimeException('Rolle ungültig.');
@@ -463,6 +477,7 @@ final class UserService
 
         $email = AuthService::normalizeOptionalEmail($email);
         $name = AuthService::validateName($name);
+        $teamName = AuthService::validateOptionalTeamName($teamName);
 
         $this->pdo->beginTransaction();
         try {
@@ -504,6 +519,7 @@ final class UserService
             $parameters = [
                 'email' => $email,
                 'name' => $name,
+                'team_name' => $teamName,
                 'role' => $role,
                 'status' => $status,
                 'id' => $id,
@@ -512,7 +528,7 @@ final class UserService
                 $token = Security::randomToken();
                 $statement = $this->pdo->prepare(
                     'UPDATE users
-                     SET email = :email, name = :name,
+                     SET email = :email, name = :name, team_name = :team_name,
                          role = :role, status = :status, invite_token_hash = :token_hash,
                          invite_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY)
                      WHERE id = :id'
@@ -524,7 +540,7 @@ final class UserService
             } else {
                 $statement = $this->pdo->prepare(
                     "UPDATE users
-                     SET email = :email, name = :name,
+                     SET email = :email, name = :name, team_name = :team_name,
                          role = :role, status = :status,
                          invite_token_hash = CASE WHEN :invite_status = 'inactive' THEN NULL ELSE invite_token_hash END,
                          invite_expires_at = CASE WHEN :invite_expiry_status = 'inactive' THEN NULL ELSE invite_expires_at END
@@ -552,20 +568,22 @@ final class UserService
         }
     }
 
-    public function updateOwnProfile(int $userId, string $email, string $name): void
+    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = ''): void
     {
         $email = AuthService::normalizeOptionalEmail($email);
         $name = AuthService::validateName($name);
+        $teamName = AuthService::validateOptionalTeamName($teamName);
 
         try {
             $statement = $this->pdo->prepare(
                 "UPDATE users
-                 SET email = :email, name = :name
+                 SET email = :email, name = :name, team_name = :team_name
                  WHERE id = :id AND status = 'active'"
             );
             $statement->execute([
                 'email' => $email,
                 'name' => $name,
+                'team_name' => $teamName,
                 'id' => $userId,
             ]);
         } catch (\PDOException $exception) {

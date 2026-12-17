@@ -543,11 +543,16 @@ final class Application
                     throw new RuntimeException('Bitte melde dich vor der Registrierung ab.');
                 }
                 $input = [];
-                foreach (['email', 'username', 'name'] as $field) {
+                foreach (['email', 'username', 'name', 'team_name'] as $field) {
                     $input[$field] = is_string($_POST[$field] ?? null) ? $_POST[$field] : '';
                 }
                 try {
-                    $mailErrors = $this->users->register($input['email'], $input['username'], $input['name']);
+                    $mailErrors = $this->users->register(
+                        $input['email'],
+                        $input['username'],
+                        $input['name'],
+                        $input['team_name']
+                    );
                 } catch (Throwable $exception) {
                     $_SESSION['_registration_input'] = $input;
                     throw $exception;
@@ -630,7 +635,8 @@ final class Application
                     (string) ($_POST['email'] ?? ''),
                     (string) ($_POST['username'] ?? ''),
                     (string) ($_POST['name'] ?? ''),
-                    (string) ($_POST['password'] ?? '')
+                    (string) ($_POST['password'] ?? ''),
+                    (string) ($_POST['team_name'] ?? '')
                 );
                 $this->auth->loginAfterSetup((string) $_POST['username']);
                 $_SESSION['_flash'] = $this->setupCompletionFlash('Das Administratorkonto wurde eingerichtet.');
@@ -665,7 +671,8 @@ final class Application
                     (string) ($_POST['email'] ?? ''),
                     (string) ($_POST['username'] ?? ''),
                     (string) ($_POST['name'] ?? ''),
-                    (string) ($_POST['role'] ?? '')
+                    (string) ($_POST['role'] ?? ''),
+                    (string) ($_POST['team_name'] ?? '')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Einladung wurde versendet.'];
                 $this->redirect('/?page=users');
@@ -677,7 +684,8 @@ final class Application
                     (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['role'] ?? ''),
                     (string) ($_POST['password'] ?? ''),
-                    (string) ($_POST['password_confirm'] ?? '')
+                    (string) ($_POST['password_confirm'] ?? ''),
+                    (string) ($_POST['team_name'] ?? '')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Der Benutzer ohne E-Mail-Adresse wurde angelegt.'];
                 $this->redirect('/?page=users');
@@ -687,7 +695,8 @@ final class Application
                 $this->users->updateOwnProfile(
                     (int) $actor['id'],
                     (string) ($_POST['email'] ?? ''),
-                    (string) ($_POST['name'] ?? '')
+                    (string) ($_POST['name'] ?? ''),
+                    (string) ($_POST['team_name'] ?? '')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Daten wurden gespeichert.'];
                 $this->redirect('/?page=profile');
@@ -710,7 +719,8 @@ final class Application
                     (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['role'] ?? ''),
                     (string) ($_POST['status'] ?? ''),
-                    (int) $actor['id']
+                    (int) $actor['id'],
+                    (string) ($_POST['team_name'] ?? '')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Benutzerdaten wurden gespeichert.'];
                 $this->redirect('/?page=users');

@@ -293,8 +293,9 @@ if (!$auth->authenticate('setup-admin', 'SetupTestPassword123!')
     throw new RuntimeException('The hidden setup administrator must still be able to sign in.');
 }
 $adminId = (int) $auth->currentUser()['id'];
-$userService->updateOwnProfile($adminId, 'setup-admin@example.test', 'Setup Admin Updated');
-if (($auth->currentUser()['name'] ?? null) !== 'Setup Admin Updated') {
+$userService->updateOwnProfile($adminId, 'setup-admin@example.test', 'Setup Admin Updated', 'U17');
+if (($auth->currentUser()['name'] ?? null) !== 'Setup Admin Updated'
+    || ($auth->currentUser()['team_name'] ?? null) !== 'U17') {
     throw new RuntimeException('The hidden setup administrator must be able to edit their own profile.');
 }
 session_destroy();

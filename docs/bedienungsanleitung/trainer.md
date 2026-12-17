@@ -10,18 +10,18 @@ Im Ansichtsmenü wechselst du unter **Belegung** zwischen Plätzen, Kabinen und 
 
 Die Anfrageübersicht zeigt standardmäßig deine offenen Anfragen. **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Anfragen ein. Längere Listen sind in Seiten mit jeweils zehn Einträgen aufgeteilt; Termine, die mehr als drei Monate zurückliegen, werden nicht angezeigt. Ziehe den Trenner neben dem Kalender, um die Breite der Übersicht zu ändern. Die gewählte Breite bleibt im aktuellen Browserfenster erhalten.
 
-Dein Benutzermenü neben dem Namen enthält **Mein Profil** und **Abmelden**. Über **Mein Profil** kannst du Namen und E-Mail-Adresse ändern; den Benutzernamen kannst du dort nur ansehen. **Abmelden** beendet deine Sitzung.
+Dein Benutzermenü neben dem Namen enthält **Mein Profil** und **Abmelden**. Über **Mein Profil** kannst du Namen, Mannschaft und E-Mail-Adresse ändern; den Benutzernamen kannst du dort nur ansehen. Eine hinterlegte Mannschaft wird bei Platzanfragen vorausgefüllt. Bei Spielen lautet der Vorgabewert „Mannschaft / ?“; du kannst ihn im Dialog anpassen. **Abmelden** beendet deine Sitzung.
 
 ## Platzanfrage stellen
 
-Klicke rechts oben auf **+ Anfrage** (auf kleinen Bildschirmen **+**) und wähle **Platz anfragen**. Der Buchungsdialog ist hier allein abgebildet:
+Klicke rechts oben auf **+ Anfrage** (auf kleinen Bildschirmen **+**) und wähle **Platz anfragen**. Die Kategorie beginnt mit **Training**. Wenn du **Spiel** auswählst, wird eine hinterlegte Mannschaft als „Mannschaft / ?“ vorgeschlagen. Der Buchungsdialog ist hier mit diesem Spiel-Vorgabewert abgebildet:
 
-![Dialog Platzbelegung anfragen mit ausgefüllten Trainingsangaben](bilder/trainer-platzanfrage-dialog.png)
+![Spielanfrage mit dem Vorgabetext „U17 / ?“ und Anstoßzeit](bilder/trainer-platzanfrage-dialog.png)
 
 Fülle die Felder aus:
 
 - **Kategorie:** Training oder Spiel.
-- **Mannschaft / Hinweis:** erforderlich, zum Beispiel „U19-Training“.
+- **Mannschaft / Hinweis:** erforderlich, zum Beispiel „U19-Training“. Eine im Profil hinterlegte Mannschaft wird vorausgefüllt.
 - **Datum**, **Beginn** und **Ende:** Bei Spielen wird zusätzlich der verpflichtende **Anstoß** erfasst. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Die Dauer ist für Training standardmäßig 90 Minuten, für Spiele 2,5 Stunden und für Turniere 4 Stunden. Für eine mehrtägige Belegung aktiviere **mehrtägig** und gib das **Enddatum** an.
 - **Plätze:** Wähle mindestens einen vorhandenen Platz. Als Trainer kannst du keine freien Platznamen eingeben.
 - **Wiederholung:** optional täglich, wöchentlich, monatlich oder jährlich. Lege Intervall und Ende fest. Eine Serie kann bis zu 5.000 Termine enthalten.

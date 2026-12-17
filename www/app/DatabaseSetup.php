@@ -100,6 +100,8 @@ final class DatabaseSetup
 
         foreach ([
             ['users', 'is_initial_admin', 'TINYINT(1) NOT NULL DEFAULT 0'],
+            ['users', 'team_name', 'VARCHAR(120) NULL'],
+            ['registration_requests', 'team_name', 'VARCHAR(120) NULL'],
             ['resources', 'is_booking_cabin', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_booking_pitch', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_standard_cabin', 'TINYINT(1) NOT NULL DEFAULT 1'],

@@ -958,7 +958,9 @@ function syncCombinedTitle(form, allowTeamName = true) {
     return;
   }
 
-  const separator = ' – ';
+  const separator = form.elements.event_type?.value === 'match' && !combinedTitle.includes(' – ')
+    ? ' / '
+    : ' – ';
   const separatorIndex = combinedTitle.indexOf(separator);
   if (separatorIndex === -1 || combinedTitle.slice(separatorIndex + separator.length).trim() === '') {
     form.elements.team_name.value = '';
@@ -1350,7 +1352,10 @@ async function submitBooking(event) {
   const resourceType = eventType === 'bus' ? 'bus' : bookingForm.elements.resource_mode.value;
   const isRequestEdit = Boolean(editingRequest);
   const editing = Boolean(editingBooking) || isRequestEdit;
-  syncCombinedTitle(bookingForm, editing && ['training', 'match'].includes(eventType));
+  const trainerTeamRequest = bookingForm.dataset.userRole === 'trainer'
+    && Boolean((bookingForm.dataset.userTeam || '').trim())
+    && ['training', 'match'].includes(eventType);
+  syncCombinedTitle(bookingForm, (editing || trainerTeamRequest) && ['training', 'match'].includes(eventType));
   const selectedResource = resourceType === 'bus'
     ? bookingForm.querySelector('[data-resource-choice][data-resource-kind="bus"][aria-pressed="true"]')
     : bookingForm.querySelector('.pitch-row');
@@ -1913,6 +1918,7 @@ function initControls() {
     button.addEventListener('click', () => {
       const idField = userEditForm?.querySelector('[name="id"]');
       const nameField = userEditForm?.querySelector('[name="name"]');
+      const teamNameField = userEditForm?.querySelector('[name="team_name"]');
       const emailField = userEditForm?.querySelector('[name="email"]');
       const usernameField = userEditForm?.querySelector('#user-edit-username');
       const roleField = userEditForm?.querySelector('[name="role"]');
@@ -1922,11 +1928,12 @@ function initControls() {
       const selfRoleHint = userEditForm?.querySelector('#user-edit-self-role-hint');
       const selfStatusHint = userEditForm?.querySelector('#user-edit-self-status-hint');
       const passwordStatusHint = userEditForm?.querySelector('#user-edit-password-status-hint');
-      if (!userEditDialog || !idField || !nameField
+      if (!userEditDialog || !idField || !nameField || !teamNameField
         || !emailField || !usernameField || !roleField || !statusField || !lockedRole || !lockedStatus) return;
 
       idField.value = button.dataset.userId;
       nameField.value = button.dataset.userName;
+      teamNameField.value = button.dataset.userTeamName || '';
       emailField.value = button.dataset.userEmail;
       usernameField.value = button.dataset.userUsername;
       roleField.value = button.dataset.userRole;
@@ -2043,9 +2050,15 @@ function initControls() {
       bookingForm.elements.occurrence_id.value = '';
       bookingForm.elements.title.value = '';
       bookingForm.elements.team_name.value = '';
-      bookingForm.elements.combined_title.dataset.initialValue = '';
       bookingForm.elements.event_type.value = button.dataset.eventType;
       bookingForm.elements.resource_mode.value = button.dataset.resourceMode;
+      const teamName = (bookingForm.dataset.userTeam || '').trim();
+      const defaultTitle = button.dataset.eventType === 'match'
+        ? `${teamName || 'Mannschaft'} / ?`
+        : (bookingForm.dataset.userRole === 'trainer' && teamName
+          ? `${teamName} – Training`
+          : teamName);
+      setCombinedTitle(bookingForm, defaultTitle);
       const start = new Date();
       start.setMinutes(Math.ceil(start.getMinutes() / 15) * 15, 0, 0);
       bookingDates.setRange(
@@ -2131,6 +2144,17 @@ function initControls() {
   bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {
     if (!editingBooking && !editingRequest) {
       bookingDates?.setDefaultDuration(bookingDefaultDuration(bookingForm.elements.event_type.value));
+      const titleField = bookingForm.elements.combined_title;
+      if (!titleField.value.trim() || titleField.value === titleField.dataset.initialValue) {
+        const teamName = (bookingForm.dataset.userTeam || '').trim();
+        const eventType = bookingForm.elements.event_type.value;
+        const defaultTitle = eventType === 'match'
+          ? `${teamName || 'Mannschaft'} / ?`
+          : (bookingForm.dataset.userRole === 'trainer' && teamName
+            ? `${teamName} – Training`
+            : teamName);
+        setCombinedTitle(bookingForm, defaultTitle);
+      }
     }
     updateBookingFields();
   });
