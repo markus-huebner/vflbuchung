@@ -838,6 +838,12 @@ function showEvent(event) {
       ownTextForm.elements.combined_title.value = [event.team_name, event.title].filter(Boolean).join(' – ');
       ownTextForm.elements.private_notes.value = event.private_notes || '';
       ownTextForm.querySelector('[data-own-text-scope]').hidden = !isRecurring(event);
+      const cabinRows = createCabinLabelRows(Array.isArray(event.cabins_detail) ? event.cabins_detail : [], 'own-text-cabin');
+      const cabinFieldset = ownTextForm.querySelector('[data-own-text-cabins]');
+      if (cabinFieldset) {
+        cabinFieldset.querySelector('[data-own-text-cabin-rows]').replaceChildren(...cabinRows);
+        cabinFieldset.hidden = cabinRows.length === 0;
+      }
     }
   }
   const approveForm = detailsDialog.querySelector('[data-event-approve]');
@@ -982,6 +988,34 @@ function initRequiredNonWhitespace(form) {
   field.addEventListener('input', validate);
   field.addEventListener('change', validate);
   validate();
+}
+
+function createCabinLabelRows(cabins, idPrefix) {
+  return cabins.filter((cabin) => Number(cabin.id) > 0).map((cabin) => {
+    const row = document.createElement('div');
+    row.className = 'own-cabin-label-row';
+    const inputId = `${idPrefix}-${cabin.id}`;
+    const label = document.createElement('label');
+    label.className = 'own-cabin-label-name';
+    label.htmlFor = inputId;
+    label.textContent = cabin.name;
+    const original = document.createElement('input');
+    original.type = 'hidden';
+    original.name = `original_cabin_labels[${cabin.id}]`;
+    original.value = cabin.label || '';
+    const input = document.createElement('input');
+    input.className = 'form-control';
+    input.id = inputId;
+    input.name = `cabin_labels[${cabin.id}]`;
+    input.placeholder = 'Belegung, z. B. Verein, Heim oder Gast';
+    input.setAttribute('autocomplete', 'off');
+    input.maxLength = 500;
+    input.value = cabin.label || '';
+    row.append(label, original, createSuggestionPicker(input, ['Heim', 'Gast', 'Schiedsrichter'], {
+      id: `${inputId}-menu`, label: 'Belegungsvorschlag auswählen',
+    }));
+    return row;
+  });
 }
 
 function renderResourceChoices() {
@@ -1158,6 +1192,15 @@ function renderResourceChoices() {
     add.addEventListener('click', () => addRow());
     (editingBooking?.cabins_detail || []).forEach(addRow);
     cabinGroup.append(marker, rows, add);
+    target.append(group, cabinGroup);
+  } else if (mode === 'pitch' && editingBooking?.is_trainer_change
+    && Array.isArray(editingBooking.cabins_detail) && editingBooking.cabins_detail.length) {
+    const cabinGroup = document.createElement('fieldset');
+    cabinGroup.className = 'resource-choice-group cabin-choice-group own-cabin-labels';
+    const cabinLegend = document.createElement('legend');
+    cabinLegend.className = 'form-label';
+    cabinLegend.textContent = 'Kabinen';
+    cabinGroup.append(cabinLegend, ...createCabinLabelRows(editingBooking.cabins_detail, 'booking-cabin-label'));
     target.append(group, cabinGroup);
   } else {
     target.append(group);

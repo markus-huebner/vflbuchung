@@ -43,16 +43,16 @@ Mit **Alle Anfragen anzeigen** siehst du auch abgeschlossene Einträge und deren
 
 ## Bestätigte eigene Buchung ändern
 
-Öffne den bestätigten Termin im Kalender. Bei Buchungen aus deiner eigenen Anfrage kannst du **Texte ändern**, um Mannschaft/Hinweis oder die interne Notiz sofort zu aktualisieren. Bei einer Serie wählst du, ob die Änderung nur diesen Termin, diesen und zukünftige Termine oder die gesamte Serie betrifft.
+Öffne den bestätigten Termin im Kalender. Bei Buchungen aus deiner eigenen Anfrage kannst du **Texte ändern**, um Mannschaft/Hinweis, die interne Notiz oder die Kabinentexte zugeordneter Kabinen (zum Beispiel Heim, Gast oder Schiedsrichter) sofort zu aktualisieren. Bei einer Serie wählst du, ob die Änderung nur diesen Termin, diesen und zukünftige Termine oder die gesamte Serie betrifft.
 
-Für Änderungen an Termin, Plätzen, Fahrzeug, Buchungsart oder Wiederholung wählst du **Änderung anfragen**. Die Änderungen werden erst nach Freigabe durch einen Verwalter oder Admin wirksam. Kabinen kann nur ein Verwalter oder Admin ändern. Eine neue Anfrage für denselben Termin ersetzt deine noch offene Änderungsanfrage.
+Für Änderungen an Termin, Plätzen, Fahrzeug, Buchungsart oder Wiederholung wählst du **Änderung anfragen**. Die Änderungen werden erst nach Freigabe durch einen Verwalter oder Admin wirksam. Kabinen kann nur ein Verwalter oder Admin ändern. Die Kabinentexte zugeordneter Kabinen kannst du dort ebenfalls anpassen; sie werden sofort gespeichert. Eine neue Anfrage für denselben Termin ersetzt deine noch offene Änderungsanfrage.
 
 Mit **Stornieren** kannst du einen einzelnen Termin deiner bestätigten Buchung unmittelbar stornieren. Die Stornierung wird sofort wirksam; die Verwalter erhalten eine Information.
 
 ## Häufige Fragen
 
 **Warum kann ich keine Kabine oder einen freien Platznamen auswählen?**  
-Trainer können nur vorhandene Plätze auswählen und keine Kabinen zuordnen. Wende dich an einen Verwalter, wenn eine Ressource fehlt.
+Trainer können nur vorhandene Plätze auswählen und keine Kabinen zuordnen. Die Texte bereits zugeordneter Kabinen kannst du über **Texte ändern** anpassen. Wende dich an einen Verwalter, wenn eine Ressource fehlt.
 
 **Verhindert der Kalender Überschneidungen?**  
 Nein. Prüfe vor dem Absenden die Belegung sowie Datum und Uhrzeit.

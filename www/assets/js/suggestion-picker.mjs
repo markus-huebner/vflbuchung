@@ -34,7 +34,7 @@ export function createSuggestionPicker(input, values, { id, label }) {
       input.dispatchEvent(new Event('change', { bubbles: true }));
       selecting = false;
       close();
-      input.focus();
+      (input.readOnly ? trigger : input).focus();
     });
     menu.append(option);
     return option;
@@ -64,6 +64,33 @@ export function createSuggestionPicker(input, values, { id, label }) {
     });
     return visibleOptions().length;
   }
+  // Opens the list upwards when the viewport or a clipping/scrolling ancestor
+  // (e.g. the dialog body) leaves too little room below the field.
+  function place() {
+    menu.classList.remove('is-above');
+    menu.style.maxHeight = '';
+    if (typeof wrapper.getBoundingClientRect !== 'function') return;
+    const view = document.defaultView;
+    let top = 0;
+    let bottom = view?.innerHeight ?? Infinity;
+    for (let node = wrapper.parentElement; node; node = node.parentElement) {
+      const style = view?.getComputedStyle(node);
+      if (style && /auto|scroll|hidden|clip/.test(`${style.overflowX} ${style.overflowY}`)) {
+        const rect = node.getBoundingClientRect();
+        top = Math.max(top, rect.top);
+        bottom = Math.min(bottom, rect.bottom);
+      }
+    }
+    const field = wrapper.getBoundingClientRect();
+    const gap = 8;
+    const below = bottom - field.bottom - gap;
+    const above = field.top - top - gap;
+    const height = menu.offsetHeight;
+    const up = height > below && above > below;
+    menu.classList.toggle('is-above', up);
+    const space = up ? above : below;
+    if (height > space) menu.style.maxHeight = `${Math.max(space, 96)}px`;
+  }
   function close(restoreFocus = false) {
     menu.hidden = true;
     setExpanded(false);
@@ -74,6 +101,7 @@ export function createSuggestionPicker(input, values, { id, label }) {
     options.forEach((option) => option.setAttribute('aria-checked', String(option.textContent === input.value)));
     menu.hidden = false;
     setExpanded(true);
+    place();
     if (focusOption) (options.find((option) => option.textContent === input.value) || options[0])?.focus();
   }
   input.setAttribute('aria-controls', id);
@@ -91,6 +119,11 @@ export function createSuggestionPicker(input, values, { id, label }) {
   });
   // Tapping the field opens the list too. Editable fields keep the caret so
   // free text can still be typed; read-only fields behave like the trigger.
+  // Read-only fields act like a select: no caret and no focus on the text
+  // field itself (which would show the iOS keyboard accessory bar).
+  input.addEventListener('mousedown', (event) => {
+    if (input.readOnly) event.preventDefault();
+  });
   input.addEventListener('click', () => {
     if (input.readOnly) {
       if (menu.hidden) open();
@@ -110,6 +143,7 @@ export function createSuggestionPicker(input, values, { id, label }) {
     if (filter(input.value) > 0) {
       menu.hidden = false;
       setExpanded(true);
+      place();
     } else {
       close();
     }

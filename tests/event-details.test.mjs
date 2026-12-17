@@ -124,6 +124,8 @@ function setup() {
   const busFields = [{ hidden: false }, { hidden: false }];
   const pitchFields = [{ hidden: false }, { hidden: false }];
   const ownScope = { hidden: false };
+  const ownCabinRows = { children: [], replaceChildren(...rows) { this.children = rows; } };
+  const ownCabins = { hidden: true, querySelector: () => ownCabinRows };
   const ownForm = {
     hidden: true,
     elements: Object.fromEntries([
@@ -131,7 +133,7 @@ function setup() {
       'combined_title', 'private_notes', 'scope',
     ].map(name => [name, { value: '' }])),
     reset() { this.elements.scope.value = 'one'; },
-    querySelector: () => ownScope,
+    querySelector: (selector) => (selector === '[data-own-text-cabins]' ? ownCabins : ownScope),
   };
   const dialog = {
     querySelector(selector) {
@@ -158,6 +160,8 @@ function setup() {
     state: { resourceType: 'pitch' },
     bookingTypeInfo: bookingTypeLookup,
     isRecurring: event => Boolean(event?.recurrence_rule && event.recurrence_rule.frequency !== 'none'),
+    createCabinLabelRows: (cabins, idPrefix) => cabins.filter(cabin => Number(cabin.id) > 0)
+      .map(cabin => ({ id: `${idPrefix}-${cabin.id}`, label: cabin.label })),
     Intl,
     Date,
   });
@@ -686,11 +690,11 @@ test('event detail and request titles preserve line breaks', () => {
   assert.match(views, /class="request-details">'\s*\. Security::escape\(\$date/);
 });
 
-test('pending bookings use lighter category colors and standard borders', () => {
-  const pendingStyle = styles.match(/\.booking-pending\s*\{([^}]+)\}/);
-  assert.ok(pendingStyle);
-  assert.match(pendingStyle[1], /color-mix\(in srgb, var\(--event-color\) 40%, white\)/);
-  assert.doesNotMatch(pendingStyle[1], /border-style/);
+test('pending bookings and change proposals use the confirmed fill and dashed borders', () => {
+  assert.match(
+    styles,
+    /\.booking-card\.booking-pending,\s*\.booking-card\.booking-change-proposal\s*\{[^}]*background-color:\s*color-mix\(in srgb, var\(--event-color,\s*var\(--club-blue\)\) 12%, white\);[^}]*border-style:\s*dashed/s,
+  );
 
   assert.match(views, /foreach \(\$activeTypes as \$type\)/);
   assert.match(views, /\$bookingLegend \.= '<span class="legend-item" style="--legend-color:' \. \$color/);
@@ -973,7 +977,12 @@ test('own confirmed booking exposes text editing with the current values and ser
   assert.equal(form.elements.combined_title.value, 'U19 – Training');
   assert.equal(form.elements.original_private_notes.value, pitch.private_notes);
   assert.equal(form.querySelector('[data-own-text-scope]').hidden, false);
+  assert.equal(form.querySelector('[data-own-text-cabins]').hidden, true);
   assert.equal(ui.dialog.querySelector('[data-own-cancel-form]').hidden, false);
+  ui.show({ ...pitch, can_edit_own_text: true, cabins_detail: [{ id: 7, name: 'Kabine 1', label: 'Heim' }, { name: 'Ohne ID' }] });
+  const cabins = form.querySelector('[data-own-text-cabins]');
+  assert.equal(cabins.hidden, false);
+  assert.deepEqual(cabins.querySelector().children, [{ id: 'own-text-cabin-7', label: 'Heim' }]);
   ui.show(pitch);
   assert.equal(ui.dialog.querySelector('[data-edit-own-text]').hidden, true);
   assert.equal(form.hidden, true);

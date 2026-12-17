@@ -714,11 +714,9 @@ body {
   text-align: left;
 }
 
-.booking-card.booking-pending {
-  background-color: color-mix(in srgb, var(--event-color, var(--club-blue)) 12%, white);
-}
-
+.booking-card.booking-pending,
 .booking-card.booking-change-proposal {
+  background-color: color-mix(in srgb, var(--event-color, var(--club-blue)) 12%, white);
   border-style: dashed;
   border-width: 2px;
 }
@@ -1171,6 +1169,14 @@ dialog::backdrop {
 
 .suggestion-input-wrap .form-control[readonly] {
   cursor: pointer;
+  caret-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.suggestion-picker-menu.is-above {
+  top: auto;
+  bottom: calc(100% + .25rem);
 }
 
 .suggestion-picker-menu[hidden],
@@ -1430,6 +1436,28 @@ dialog::backdrop {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: .5rem;
+}
+
+.own-cabin-label-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: .5rem;
+}
+
+.own-cabin-label-row + .own-cabin-label-row {
+  margin-top: .5rem;
+}
+
+.own-cabin-label-name {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 575.98px) {
+  .own-cabin-label-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .25rem;
+  }
 }
 
 .pitch-row {

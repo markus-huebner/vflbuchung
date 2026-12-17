@@ -1213,6 +1213,48 @@ foreach (array_slice($ownTextSeries, 1) as $id) {
     check((int) $seriesCabins->fetchColumn() === 1, 'Text edits must preserve cabin assignments.');
 }
 fails(fn() => $service->editOwnText($ownTextSeries[1], $ownText, $actors['trainer']), 'inzwischen geändert');
+$ownCabinId = $resources['cabin'][0];
+$ownCabinEvent = array_values(array_filter(
+    $service->events('2043-01-10', '2043-01-13', 'pitch', false, true, $actors['trainer'], true),
+    static fn(array $event): bool => $event['occurrence_id'] === $ownTextSeries[1]
+))[0];
+check(array_column($ownCabinEvent['cabins_detail'], 'id') === [$ownCabinId],
+    'Calendar events must expose cabin IDs so trainers can edit cabin labels.');
+$cabinLabelQuery = $pdo->prepare('SELECT label FROM booking_cabin_assignments WHERE occurrence_id = ? AND cabin_id = ?');
+$ownCabinText = [
+    'combined_title' => 'Neue Mannschaft – Neuer Hinweis', 'private_notes' => 'Neue Notiz',
+    'original_title' => 'Neuer Hinweis', 'original_team_name' => 'Neue Mannschaft',
+    'original_private_notes' => 'Neue Notiz', 'scope' => 'one',
+    'cabin_labels' => [$ownCabinId => 'Heim'], 'original_cabin_labels' => [$ownCabinId => ''],
+];
+fails(fn() => $service->editOwnText($ownTextSeries[1], ['cabin_labels' => 'Heim'] + $ownCabinText, $actors['trainer']), 'ungültig');
+fails(fn() => $service->editOwnText($ownTextSeries[1], [
+    'cabin_labels' => [$ownCabinId => 'Heim'], 'original_cabin_labels' => [],
+] + $ownCabinText, $actors['trainer']), 'ungültig');
+fails(fn() => $service->editOwnText($ownTextSeries[1], [
+    'cabin_labels' => [$ownCabinId + 100000 => 'Heim'], 'original_cabin_labels' => [$ownCabinId + 100000 => ''],
+] + $ownCabinText, $actors['trainer']), 'inzwischen geändert');
+fails(fn() => $service->editOwnText($ownTextSeries[1], $ownCabinText, $foreignActor), 'nicht gefunden');
+$service->editOwnText($ownTextSeries[1], $ownCabinText, $actors['trainer']);
+$cabinLabelQuery->execute([$ownTextSeries[1], $ownCabinId]);
+check($cabinLabelQuery->fetchColumn() === 'Heim', 'Trainers must be able to edit the cabin label of their booking.');
+$cabinLabelQuery->execute([$ownTextSeries[2], $ownCabinId]);
+check($cabinLabelQuery->fetchColumn() === null, 'A single-occurrence cabin label edit must not touch the series.');
+$textQuery->execute([$ownTextSeries[1]]);
+check($textQuery->fetch()['title'] === 'Neuer Hinweis', 'Cabin label edits must keep the title.');
+fails(fn() => $service->editOwnText($ownTextSeries[1], $ownCabinText, $actors['trainer']), 'inzwischen geändert');
+$service->editOwnText($ownTextSeries[1], [
+    'cabin_labels' => [$ownCabinId => 'Gast'], 'original_cabin_labels' => [$ownCabinId => 'Heim'], 'scope' => 'future',
+] + $ownCabinText, $actors['trainer']);
+foreach ([[$ownTextSeries[0], null], [$ownTextSeries[1], 'Gast'], [$ownTextSeries[2], 'Gast']] as [$id, $expected]) {
+    $cabinLabelQuery->execute([$id, $ownCabinId]);
+    check($cabinLabelQuery->fetchColumn() === $expected, 'Cabin label edits must follow the selected scope.');
+}
+$service->editOwnText($ownTextSeries[1], [
+    'cabin_labels' => [$ownCabinId => '  '], 'original_cabin_labels' => [$ownCabinId => 'Gast'],
+] + $ownCabinText, $actors['trainer']);
+$cabinLabelQuery->execute([$ownTextSeries[1], $ownCabinId]);
+check($cabinLabelQuery->fetchColumn() === null, 'Clearing a cabin label must store no label.');
 
 $confirmedChangeData = function (int $id, string $scope = 'one', array $changes = []) use ($service, $actors): array {
     $details = $service->editableOccurrence($id, $actors['trainer'], $scope);
@@ -1324,6 +1366,19 @@ $laterText = [
     'original_private_notes' => 'Neue sofortige Notiz', 'scope' => 'one',
 ];
 $service->editOwnText($proposedSeries[1], $laterText, $actors['trainer']);
+$service->editOwnText($proposedSeries[1], [
+    'combined_title' => 'Zwischenzeitlicher Hinweis', 'private_notes' => 'Noch eine Notiz',
+    'original_title' => 'Zwischenzeitlicher Hinweis', 'original_team_name' => '',
+    'original_private_notes' => 'Noch eine Notiz', 'scope' => 'one',
+    'cabin_labels' => [$resources['cabin'][0] => 'Heim'],
+    'original_cabin_labels' => [$resources['cabin'][0] => 'Vertraulicher Kabinentext'],
+], $actors['trainer']);
+$labelProposals = array_values(array_filter(
+    $service->events('2044-01-11', '2044-01-12', 'pitch', false, true, $actors['trainer'], true),
+    static fn(array $event): bool => (int) $event['group_id'] === $proposedGroupId && ($event['is_change_proposal'] ?? false)
+));
+check(count($labelProposals) === 1 && array_column($labelProposals[0]['cabins_detail'], 'label') === ['Heim'],
+    'Change proposals must show the current cabin label.');
 $service->decideConfirmedChange((int) $request['id'], $manager, true, '', $changes[0]['version']);
 check(str_contains($service->editableOccurrence($proposedSeries[0], $manager)['start'], 'T10:00:00'),
     'Future approval leaves earlier occurrences unchanged.');
@@ -1334,7 +1389,18 @@ foreach (array_slice($proposedSeries, 1) as $id) {
         && $updated['title'] === ($laterOccurrence ? 'Zwischenzeitlicher Hinweis' : 'Sofort geändert')
         && $updated['private_notes'] === ($laterOccurrence ? 'Noch eine Notiz' : 'Neue sofortige Notiz')
         && $updated['cabin_ids'] === [$resources['cabin'][0]], 'Approval applies the request and preserves texts and cabins.');
+    check(array_column($updated['cabins_detail'], 'label') === [$laterOccurrence ? 'Heim' : 'Vertraulicher Kabinentext'],
+        'Approval must keep cabin labels edited while the request was open.');
 }
+$cabinChange = $confirmedChangeData($proposedSeries[2], 'one', [
+    'cabin_labels' => [$resources['cabin'][0] => 'Schiedsrichter'],
+    'original_cabin_labels' => [$resources['cabin'][0] => 'Vertraulicher Kabinentext'],
+]);
+check(!$service->requestConfirmedChange($proposedSeries[2], $cabinChange, $actors['trainer'])['pending'],
+    'A cabin label change alone must be saved without approval.');
+check(array_column($service->editableOccurrence($proposedSeries[2], $manager)['cabins_detail'], 'label') === ['Schiedsrichter'],
+    'The change request editor must save cabin labels immediately.');
+fails(fn() => $service->requestConfirmedChange($proposedSeries[2], $cabinChange, $actors['trainer']), 'inzwischen geändert');
 
 $deleteChangeSeries = createBooking('2044-02-15', [], $actors['trainer']);
 $deleteChangeId = $deleteChangeSeries[0];

@@ -9,6 +9,13 @@ class Element extends EventTarget {
     this.children = [];
     this.attributes = new Map();
     this.value = '';
+    this.style = {};
+    const classes = new Set();
+    this.classList = {
+      remove: (name) => classes.delete(name),
+      toggle: (name, force) => (force ? classes.add(name) : classes.delete(name), force),
+      contains: (name) => classes.has(name),
+    };
   }
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
@@ -108,11 +115,18 @@ test('tapping an editable field opens the list without stealing focus and typing
 test('tapping a read-only field toggles the list like the arrow', () => {
   const { input, menu, document } = fixture(['Platz 1', 'Platz 2'], 'Platz 2');
   input.readOnly = true;
+  const mousedown = new Event('mousedown', { cancelable: true });
+  input.dispatchEvent(mousedown);
+  assert.equal(mousedown.defaultPrevented, true);
   input.dispatchEvent(new Event('click'));
   assert.equal(menu.hidden, false);
   assert.equal(document.activeElement, menu.children[1]);
   input.dispatchEvent(new Event('click'));
   assert.equal(menu.hidden, true);
+  input.dispatchEvent(new Event('click'));
+  menu.children[0].dispatchEvent(new Event('click'));
+  assert.equal(input.value, 'Platz 1');
+  assert.notEqual(document.activeElement, input);
 });
 
 test('an empty suggestion list remains usable and focus leaving closes the menu', () => {
@@ -124,4 +138,31 @@ test('an empty suggestion list remains usable and focus leaving closes the menu'
   wrapper.dispatchEvent(event);
   assert.equal(menu.hidden, true);
   assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+});
+
+test('opens upwards when there is not enough room below the field', () => {
+  const { document, input, wrapper, trigger, menu } = fixture(['Heim', 'Gast']);
+  const dialogBody = new Element(document);
+  dialogBody.getBoundingClientRect = () => ({ top: 100, bottom: 700 });
+  wrapper.parentElement = dialogBody;
+  document.defaultView = {
+    innerHeight: 800,
+    getComputedStyle: (node) => (node === dialogBody
+      ? { overflowX: 'hidden', overflowY: 'auto' } : { overflowX: 'visible', overflowY: 'visible' }),
+  };
+  menu.offsetHeight = 200;
+  wrapper.getBoundingClientRect = () => ({ top: 600, bottom: 640 });
+  trigger.dispatchEvent(new Event('click'));
+  assert.equal(menu.classList.contains('is-above'), true);
+  assert.equal(menu.style.maxHeight, '');
+  trigger.dispatchEvent(new Event('click'));
+  wrapper.getBoundingClientRect = () => ({ top: 200, bottom: 240 });
+  input.dispatchEvent(new Event('click'));
+  assert.equal(menu.classList.contains('is-above'), false);
+  trigger.dispatchEvent(new Event('click'));
+  wrapper.getBoundingClientRect = () => ({ top: 230, bottom: 270 });
+  menu.offsetHeight = 500;
+  trigger.dispatchEvent(new Event('click'));
+  assert.equal(menu.classList.contains('is-above'), false);
+  assert.equal(menu.style.maxHeight, '422px');
 });

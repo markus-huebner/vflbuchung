@@ -295,7 +295,7 @@ final class BookingService
         if ($includeCabinTexts && $occurrenceIds !== []) {
             $placeholders = implode(',', array_fill(0, count($occurrenceIds), '?'));
             $cabins = $this->pdo->prepare(
-                'SELECT bca.occurrence_id, c.name, bca.label
+                'SELECT bca.occurrence_id, bca.cabin_id, c.name, bca.label
                  FROM booking_cabin_assignments bca
                  JOIN resources c ON c.id = bca.cabin_id
                  WHERE bca.occurrence_id IN (' . $placeholders . ')
@@ -304,7 +304,7 @@ final class BookingService
             $cabins->execute($occurrenceIds);
             foreach ($cabins->fetchAll() as $cabin) {
                 $cabinsByOccurrence[(int) $cabin['occurrence_id']][] = [
-                    'name' => $cabin['name'], 'label' => $cabin['label'],
+                    'id' => (int) $cabin['cabin_id'], 'name' => $cabin['name'], 'label' => $cabin['label'],
                 ];
             }
         }
@@ -343,7 +343,9 @@ final class BookingService
         $events = [];
         foreach ($requests as $request) {
             $payload = json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR);
-            $snapshot = json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+            $snapshot = $this->withCurrentCabinLabels(
+                json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR)
+            );
             $occurrences = $payload['proposed_occurrences'] ?? null;
             if (!is_array($occurrences) || $occurrences === []) {
                 $firstStart = Recurrence::parseLocalDateTime(
@@ -1376,6 +1378,7 @@ final class BookingService
             }
             $data[$field] = str_replace(["\r\n", "\r"], "\n", $data[$field]);
         }
+        $cabinLabels = $this->ownCabinLabels($data);
         $target = $this->occurrenceDetails($occurrenceId);
         if ($target === null || $target['status'] !== 'confirmed'
             || (int) $target['requested_by'] !== (int) $actor['id']) {
@@ -1428,6 +1431,26 @@ final class BookingService
                 str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes']), 4000
             );
             $selected = $this->occurrencesForScope($groupId, $occurrenceId, $scope, true);
+            $cabinChanges = [];
+            if ($cabinLabels !== []) {
+                $currentCabins = $this->pdo->prepare(
+                    'SELECT cabin_id, label FROM booking_cabin_assignments WHERE occurrence_id = :id FOR UPDATE'
+                );
+                $currentCabins->execute(['id' => $occurrenceId]);
+                $currentLabels = [];
+                foreach ($currentCabins->fetchAll() as $cabin) {
+                    $currentLabels[(int) $cabin['cabin_id']] = str_replace(["\r\n", "\r"], "\n", (string) $cabin['label']);
+                }
+                foreach ($cabinLabels as $cabinId => [$label, $original]) {
+                    if (!array_key_exists($cabinId, $currentLabels) || $currentLabels[$cabinId] !== $original) {
+                        throw new RuntimeException('Die Texte wurden inzwischen geändert. Bitte öffne die Buchung erneut.');
+                    }
+                    $label = $this->optionalText($label, 500);
+                    if ($label !== $this->optionalText($original, 500)) {
+                        $cabinChanges[$cabinId] = $label;
+                    }
+                }
+            }
             $fields = [];
             $values = ['group_id' => $groupId];
             if ($titleChanged) {
@@ -1447,6 +1470,22 @@ final class BookingService
                     $update->execute($values + ['id' => $id]);
                 }
             }
+            if ($cabinChanges !== []) {
+                $updateCabin = $this->pdo->prepare(
+                    "UPDATE booking_cabin_assignments bca
+                     JOIN booking_occurrences o ON o.id = bca.occurrence_id
+                     SET bca.label = :label
+                     WHERE bca.occurrence_id = :id AND bca.cabin_id = :cabin_id
+                        AND o.group_id = :group_id AND o.status = 'confirmed'"
+                );
+                foreach ($selected as $id) {
+                    foreach ($cabinChanges as $cabinId => $label) {
+                        $updateCabin->execute([
+                            'label' => $label, 'id' => $id, 'cabin_id' => $cabinId, 'group_id' => $groupId,
+                        ]);
+                    }
+                }
+            }
             if ($ownTransaction) {
                 $this->pdo->commit();
             }
@@ -1457,6 +1496,30 @@ final class BookingService
             }
             throw $exception;
         }
+    }
+
+    /**
+     * @return array<int, array{0: string, 1: string}> cabin ID => [new label, original label]
+     */
+    private function ownCabinLabels(array $data): array
+    {
+        $labels = $data['cabin_labels'] ?? [];
+        $originals = $data['original_cabin_labels'] ?? [];
+        if (!is_array($labels) || !is_array($originals)) {
+            throw new RuntimeException('Die Kabinentexte sind ungültig.');
+        }
+        $result = [];
+        foreach ($labels as $cabinId => $label) {
+            $id = filter_var($cabinId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($id === false || !is_string($label) || !is_string($originals[$cabinId] ?? null)) {
+                throw new RuntimeException('Die Kabinentexte sind ungültig.');
+            }
+            $result[$id] = [
+                str_replace(["\r\n", "\r"], "\n", $label),
+                str_replace(["\r\n", "\r"], "\n", $originals[$cabinId]),
+            ];
+        }
+        return $result;
     }
 
     private function changeSnapshot(array $target, string $scope, bool $forUpdate = false): array
@@ -1499,7 +1562,50 @@ final class BookingService
 
     private function snapshotHash(array $snapshot): string
     {
-        return hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode($this->snapshotWithoutCabinLabels($snapshot), JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Trainers may edit cabin labels directly, like titles and notes, so labels
+     * must not invalidate an open change request.
+     */
+    private function snapshotWithoutCabinLabels(array $snapshot): array
+    {
+        foreach ($snapshot['occurrences'] ?? [] as $index => $occurrence) {
+            foreach ($occurrence['cabins'] ?? [] as $cabinIndex => $cabin) {
+                unset($snapshot['occurrences'][$index]['cabins'][$cabinIndex]['label']);
+            }
+        }
+        return $snapshot;
+    }
+
+    private function withCurrentCabinLabels(array $snapshot): array
+    {
+        $ids = array_values(array_unique(array_map(
+            static fn(array $occurrence): int => (int) $occurrence['id'],
+            $snapshot['occurrences'] ?? []
+        )));
+        if ($ids === []) {
+            return $snapshot;
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT occurrence_id, cabin_id, label FROM booking_cabin_assignments
+             WHERE occurrence_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
+        );
+        $statement->execute($ids);
+        $labels = [];
+        foreach ($statement->fetchAll() as $row) {
+            $labels[(int) $row['occurrence_id']][(int) $row['cabin_id']] = $row['label'];
+        }
+        foreach ($snapshot['occurrences'] as $index => $occurrence) {
+            foreach ($occurrence['cabins'] ?? [] as $cabinIndex => $cabin) {
+                $current = $labels[(int) $occurrence['id']] ?? [];
+                if (array_key_exists((int) $cabin['cabin_id'], $current)) {
+                    $snapshot['occurrences'][$index]['cabins'][$cabinIndex]['label'] = $current[(int) $cabin['cabin_id']];
+                }
+            }
+        }
+        return $snapshot;
     }
 
     private function changeRequestVersion(?array $request): string
@@ -1581,7 +1687,8 @@ final class BookingService
                 ));
                 if (trim((string) ($data['combined_title'] ?? '')) !== $currentCombined
                     || str_replace(["\r\n", "\r"], "\n", (string) ($data['private_notes'] ?? ''))
-                        !== str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes'])) {
+                        !== str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes'])
+                    || $this->ownCabinLabels($data) !== []) {
                     $this->editOwnText($occurrenceId, $data, $actor);
                 } elseif (str_replace(["\r\n", "\r"], "\n", (string) ($data['original_title'] ?? ''))
                         !== str_replace(["\r\n", "\r"], "\n", $target['title'])
@@ -1687,7 +1794,9 @@ final class BookingService
         foreach ($rows as &$row) {
             $row['version'] = $this->changeRequestVersion($row);
             $row['payload'] = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
-            $row['snapshot'] = json_decode($row['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+            $row['snapshot'] = $this->withCurrentCabinLabels(
+                json_decode($row['snapshot'], true, 512, JSON_THROW_ON_ERROR)
+            );
             $row['original'] = $row['snapshot']['occurrences'][0] ?? null;
             foreach ($row['snapshot']['occurrences'] as $occurrence) {
                 if ((int) $occurrence['id'] === (int) ($row['snapshot']['target_id'] ?? $row['occurrence_id'])) {
@@ -1808,7 +1917,8 @@ final class BookingService
                 if ($target === null || $target['status'] !== 'confirmed'
                     || (int) $target['group_id'] !== (int) $snapshot['group_id']
                     || (int) $target['requested_by'] !== (int) $request['requester_id']
-                    || $this->changeSnapshot($target, $request['scope'], true) != $snapshot) {
+                    || $this->snapshotWithoutCabinLabels($this->changeSnapshot($target, $request['scope'], true))
+                        != $this->snapshotWithoutCabinLabels($snapshot)) {
                     throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte die Anfrage erneut stellen.');
                 }
                 if ($request['kind'] === 'cancel') {
