@@ -48,7 +48,7 @@ Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen. Die Menüpunkte s
 
 ### Benutzerverwaltung
 
-Unter **Benutzerverwaltung** kannst du nach Name, Benutzername oder E-Mail suchen, Benutzer einladen, Benutzer ohne E-Mail-Adresse anlegen, Rollen und Kontostatus verwalten sowie Passwörter zurücksetzen. Beim Einladen wird ein Link zum selbstständigen Einrichten des Passworts verschickt. Beim Anlegen ohne E-Mail-Adresse vergibst du ein Startpasswort. Bei beiden Wegen kannst du optional eine Mannschaft hinterlegen. Ist im Profil eine Mannschaft gespeichert, wird sie bei Platzbuchungen als Vorgabewert übernommen. Der letzte aktive Admin kann nicht gelöscht werden. Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie bestehen.
+Unter **Benutzerverwaltung** kannst du nach Name, Benutzername oder E-Mail suchen, Benutzer einladen, Benutzer ohne E-Mail-Adresse anlegen, Rollen und Kontostatus verwalten sowie Passwörter zurücksetzen. Die Übersicht zeigt auch die im Profil hinterlegte Mannschaft. Beim Einladen wird ein Link zum selbstständigen Einrichten des Passworts verschickt. Beim Anlegen ohne E-Mail-Adresse vergibst du ein Startpasswort. Bei beiden Wegen kannst du optional eine Mannschaft hinterlegen. Ist im Profil eine Mannschaft gespeichert, wird sie bei Platzbuchungen als Vorgabewert übernommen. Der letzte aktive Admin kann nicht gelöscht werden. Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie bestehen.
 
 ### Plätze, Fahrzeuge und Kabinen
 

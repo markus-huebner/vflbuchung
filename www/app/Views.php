@@ -1099,13 +1099,17 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $roleLabels = ['admin' => 'Admin', 'manager' => 'Verwalter', 'trainer' => 'Trainer'];
             $statusLabels = ['active' => 'Aktiv', 'invited' => 'Eingeladen', 'inactive' => 'Deaktiviert'];
             $fullName = (string) $user['name'];
+            $teamName = (string) ($user['team_name'] ?? '');
+            $displayTeam = $teamName !== '' ? $teamName : '—';
             $rows .= '<tr data-user-search-row><td class="user-desktop-cell fw-semibold">' . Security::escape($fullName)
+                . '</td><td class="user-desktop-cell">' . Security::escape($displayTeam)
                 . '</td><td class="user-desktop-cell">' . Security::escape((string) ($user['email'] ?? '—'))
                 . '</td><td class="user-desktop-cell">' . Security::escape((string) ($user['username'] ?? '—'))
                 . '</td><td class="user-desktop-cell">' . Security::escape($roleLabels[$user['role']] ?? $user['role'])
                 . '</td><td class="user-desktop-cell">' . Security::escape($statusLabels[$user['status']] ?? $user['status'])
                 . '</td><td class="user-mobile-cell user-mobile-name">'
-                . '<div data-label="Name">' . Security::escape($fullName) . '</div></td>'
+                . '<div data-label="Name">' . Security::escape($fullName) . '</div>'
+                . '<div data-label="Mannschaft">' . Security::escape($displayTeam) . '</div></td>'
                 . '<td class="user-mobile-cell user-mobile-account">'
                 . '<div data-label="Benutzername">' . Security::escape((string) ($user['username'] ?? '—')) . '</div>'
                 . '<div data-label="E-Mail">' . Security::escape((string) ($user['email'] ?? '—')) . '</div></td>'
@@ -1140,7 +1144,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '</div></td></tr>';
         }
 
-        $empty = $rows === '' ? '<tr><td colspan="9" class="text-center text-secondary py-4">'
+        $empty = $rows === '' ? '<tr><td colspan="10" class="text-center text-secondary py-4">'
             . 'Es sind noch keine Benutzer angelegt.</td></tr>' : $rows;
 
         $header = '<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">'
@@ -1166,10 +1170,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '<p class="form-text mb-0" role="status" data-user-search-status></p></div>')
             . '<div class="table-responsive">'
             . '<table id="user-management-table" class="table align-middle mb-0 user-management-table">'
-            . '<thead><tr><th class="user-desktop-cell">Name</th>'
+            . '<thead><tr><th class="user-desktop-cell">Name</th><th class="user-desktop-cell">Mannschaft</th>'
             . '<th class="user-desktop-cell">E-Mail</th><th class="user-desktop-cell">Benutzername</th>'
             . '<th class="user-desktop-cell">Rolle</th><th class="user-desktop-cell">Status</th>'
-            . '<th scope="col" class="user-mobile-cell"><span>Name</span></th>'
+            . '<th scope="col" class="user-mobile-cell"><span>Name</span><span>Mannschaft</span></th>'
             . '<th scope="col" class="user-mobile-cell"><span>Benutzername</span><span>E-Mail</span></th>'
             . '<th scope="col" class="user-mobile-cell"><span>Rolle</span><span>Status</span></th>'
             . '<th class="user-actions-heading">Aktionen</th></tr></thead><tbody>'

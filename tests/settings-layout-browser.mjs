@@ -10,10 +10,10 @@ const php = `
 require '/var/www/app/www/vendor/autoload.php';
 $resource = ['id' => 1, 'type' => 'pitch', 'name' => 'Platz A', 'is_active' => 1];
 $user = ['id' => 2, 'name' => 'Anna Beispiel',
-    'email' => 'sehrlangeemailadresse@example.test', 'username' => 'anna',
+    'email' => 'sehrlangeemailadresse@example.test', 'username' => 'anna', 'team_name' => 'U17 <Heim>',
     'role' => 'trainer', 'status' => 'active', 'has_password' => 1];
 $user2 = ['id' => 4, 'name' => 'Jörg Müller',
-    'email' => null, 'username' => 'joerg', 'role' => 'manager',
+    'email' => null, 'username' => 'joerg', 'team_name' => null, 'role' => 'manager',
     'status' => 'inactive', 'has_password' => 1];
 $registration = ['id' => 3, 'name' => 'Ben Test',
     'email' => 'ben@example.test', 'username' => 'ben', 'requested_role' => 'trainer'];
@@ -128,6 +128,10 @@ try {
         assert.equal(await evaluate("getComputedStyle(document.querySelector('.resource-name-cell'), '::before').content"), '"Name"');
       }
       if (name === 'user') {
+        assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"]').textContent"), 'U17 <Heim>');
+        assert.equal(await evaluate("getComputedStyle(document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"]')).display"), 'grid');
+        assert.equal(await evaluate("document.querySelectorAll('.user-mobile-name [data-label=\"Mannschaft\"]')[1].textContent"), '—');
+        assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"] > *')"), null);
         await checkPasswordButtonAlignment(`${width}px, closed`);
         const passwordForm = await evaluate(`(() => {
           const details = document.querySelector('.user-row-actions details');
@@ -162,6 +166,18 @@ try {
       frameId: frameTree.frame.id,
       html: `<!doctype html><style>${css}</style><main class="page-shell">${fixtures.user}</main>`,
     });
+    const team = await evaluate(`(() => {
+      const th = [...document.querySelectorAll('.user-management-table thead th')].find(cell =>
+        ${width} > 900 ? cell.classList.contains('user-desktop-cell') && cell.textContent === 'Mannschaft'
+          : cell.classList.contains('user-mobile-cell') && cell.textContent.includes('Mannschaft'));
+      const cells = [...document.querySelectorAll('.user-management-table tbody tr:first-child td')];
+      const visible = cells.filter(cell => getComputedStyle(cell).display !== 'none');
+      return { header: getComputedStyle(th).display, value: visible.find(cell => cell.textContent.includes('U17 <Heim>'))?.textContent,
+        empty: document.querySelectorAll('.user-mobile-name [data-label="Mannschaft"]')[1].textContent };
+    })()`);
+    assert.equal(team.header, 'table-cell');
+    assert.match(team.value, /U17 <Heim>/);
+    assert.equal(team.empty, '—');
     await checkPasswordButtonAlignment(`${width}px, closed`);
     await evaluate("document.querySelector('.user-row-actions details').open = true");
     await checkPasswordButtonAlignment(`${width}px, open`);

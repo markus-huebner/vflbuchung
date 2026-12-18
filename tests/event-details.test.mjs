@@ -1569,7 +1569,7 @@ test('admins can edit user details without changing the username', () => {
   assert.match(views, /user-mobile-name/);
   assert.match(views, /user-mobile-account/);
   assert.match(views, /user-mobile-role-status/);
-  assert.match(views, /user-mobile-cell"><span>Name<\/span>/);
+  assert.match(views, /user-mobile-cell"><span>Name<\/span><span>Mannschaft<\/span>/);
   assert.match(views, /user-mobile-cell"><span>Benutzername<\/span><span>E-Mail<\/span>/);
   assert.match(views, /user-mobile-cell"><span>Rolle<\/span><span>Status<\/span>/);
   assert.match(styles, /\.user-management-table\s*\{[^}]*width:\s*100%[^}]*table-layout:\s*auto/s);
