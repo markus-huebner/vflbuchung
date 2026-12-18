@@ -8,6 +8,8 @@ use RuntimeException;
 
 final class AuthService
 {
+    private const SESSION_PASSWORD_HASH = '_auth_password_hash';
+
     public function __construct(
         private readonly PDO $pdo
     ) {
@@ -21,13 +23,15 @@ final class AuthService
         }
 
         $statement = $this->pdo->prepare(
-            "SELECT id, email, username, name, team_name, role
+            "SELECT id, email, username, name, team_name, role, password_hash
              FROM users
              WHERE id = :id AND status = 'active'"
         );
         $statement->execute(['id' => $id]);
         $user = $statement->fetch();
-        if ($user === false) {
+        if ($user === false || !is_string($user['password_hash'])
+            || !is_string($_SESSION[self::SESSION_PASSWORD_HASH] ?? null)
+            || !hash_equals($user['password_hash'], $_SESSION[self::SESSION_PASSWORD_HASH])) {
             $this->logout();
             return null;
         }
@@ -62,6 +66,7 @@ final class AuthService
 
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
+        $_SESSION[self::SESSION_PASSWORD_HASH] = (string) $user['password_hash'];
         $_SESSION['created_at'] = time();
         Security::rotateCsrfToken();
 
@@ -168,21 +173,46 @@ final class AuthService
 
     public function loginAfterEmailVerification(int $userId): void
     {
-        $statement = $this->pdo->prepare("SELECT id FROM users WHERE id = :id AND status = 'active'");
+        $statement = $this->pdo->prepare(
+            "SELECT id, password_hash FROM users WHERE id = :id AND status = 'active'"
+        );
         $statement->execute(['id' => $userId]);
-        if ($statement->fetchColumn() === false) {
+        $user = $statement->fetch();
+        if ($user === false || !is_string($user['password_hash'])) {
             throw new RuntimeException('Das Empfängerkonto ist nicht mehr aktiv.');
         }
-        $this->replaceEmailSession($userId);
+        $this->replaceEmailSession($userId, $user['password_hash']);
     }
 
-    private function replaceEmailSession(?int $userId): void
+    private function replaceEmailSession(?int $userId, ?string $passwordHash = null): void
     {
         $_SESSION = [];
         session_regenerate_id(true);
         if ($userId !== null) {
             $_SESSION['user_id'] = $userId;
+            $_SESSION[self::SESSION_PASSWORD_HASH] = $passwordHash;
         }
+        $_SESSION['created_at'] = time();
+        Security::rotateCsrfToken();
+    }
+
+    public function refreshPasswordSession(int $userId): void
+    {
+        if (filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT) !== $userId) {
+            throw new RuntimeException('Die Anmeldung konnte nach der Passwortänderung nicht aktualisiert werden.');
+        }
+
+        $statement = $this->pdo->prepare(
+            "SELECT password_hash FROM users WHERE id = :id AND status = 'active'"
+        );
+        $statement->execute(['id' => $userId]);
+        $passwordHash = $statement->fetchColumn();
+        if (!is_string($passwordHash)) {
+            throw new RuntimeException('Das Benutzerkonto konnte nach der Passwortänderung nicht geladen werden.');
+        }
+
+        session_regenerate_id(true);
+        $_SESSION[self::SESSION_PASSWORD_HASH] = $passwordHash;
         $_SESSION['created_at'] = time();
         Security::rotateCsrfToken();
     }
@@ -263,16 +293,18 @@ final class AuthService
     public function loginAfterSetup(string $username): void
     {
         $statement = $this->pdo->prepare(
-            "SELECT id FROM users WHERE username = :username AND role = 'admin' AND status = 'active'"
+            "SELECT id, password_hash FROM users
+             WHERE username = :username AND role = 'admin' AND status = 'active'"
         );
         $statement->execute(['username' => self::normalizeUsername($username)]);
-        $id = $statement->fetchColumn();
-        if ($id === false) {
+        $user = $statement->fetch();
+        if ($user === false || !is_string($user['password_hash'])) {
             throw new RuntimeException('Das Administratorkonto konnte nicht geladen werden.');
         }
 
         session_regenerate_id(true);
-        $_SESSION['user_id'] = (int) $id;
+        $_SESSION['user_id'] = (int) $user['id'];
+        $_SESSION[self::SESSION_PASSWORD_HASH] = $user['password_hash'];
         $_SESSION['created_at'] = time();
         Security::rotateCsrfToken();
     }

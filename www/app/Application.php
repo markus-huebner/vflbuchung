@@ -720,6 +720,7 @@ final class Application
                     (string) ($_POST['password'] ?? ''),
                     (string) ($_POST['password_confirm'] ?? '')
                 );
+                $this->auth->refreshPasswordSession((int) $actor['id']);
                 $_SESSION['_flash'] = ['type' => 'info', 'message' => 'Das Passwort wurde geändert.'];
                 $this->redirect('/');
 

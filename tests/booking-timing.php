@@ -11,9 +11,12 @@ if (!preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME'))) {
     throw new RuntimeException('Run only with an isolated booking test database.');
 }
 $pdo = Database::connect($config);
+$passwordHash = password_hash('TestBookingPassword123!', PASSWORD_DEFAULT);
 foreach (['admin', 'trainer'] as $role) {
-    $pdo->prepare("INSERT INTO users (username, name, role, status) VALUES (?, ?, ?, 'active')")
-        ->execute([$role, $role, $role]);
+    $pdo->prepare(
+        "INSERT INTO users (username, name, password_hash, role, status)
+         VALUES (?, ?, ?, ?, 'active')"
+    )->execute([$role, $role, $passwordHash, $role]);
     $actors[$role] = (int) $pdo->lastInsertId();
 }
 $pdo->exec("INSERT INTO resources (category_id, name) SELECT id, 'Testplatz' FROM resource_categories WHERE code = 'pitch'");
@@ -49,7 +52,14 @@ try {
     foreach ($actors as $role => $actorId) {
         session_id(bin2hex(random_bytes(16)));
         session_start();
-        $_SESSION = ['user_id' => $actorId, 'created_at' => time(), 'csrf_token' => bin2hex(random_bytes(32))];
+        $statement = $pdo->prepare('SELECT password_hash FROM users WHERE id = :id');
+        $statement->execute(['id' => $actorId]);
+        $_SESSION = [
+            'user_id' => $actorId,
+            '_auth_password_hash' => $statement->fetchColumn(),
+            'created_at' => time(),
+            'csrf_token' => bin2hex(random_bytes(32)),
+        ];
         $token = $_SESSION['csrf_token'];
         $sessionId = session_id();
         session_write_close();

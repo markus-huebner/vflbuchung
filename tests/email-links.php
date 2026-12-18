@@ -58,6 +58,19 @@ function runChild(string $mode, array $environment = []): string
     return (string) $output;
 }
 
+if ($mode === '--auth-session-check') {
+    $input = json_decode((string) getenv('AUTH_SESSION_CHECK'), true, 512, JSON_THROW_ON_ERROR);
+    Security::startSession();
+    $_SESSION['user_id'] = $input['user_id'];
+    $_SESSION['_auth_password_hash'] = $input['password_hash'];
+    $authenticated = (new AuthService(Database::connect($config)))->currentUser() !== null;
+    echo json_encode(['authenticated' => $authenticated], JSON_THROW_ON_ERROR);
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
+    exit;
+}
+
 if ($mode === '--registration-route') {
     $input = json_decode((string) getenv('REGISTRATION_ROUTE'), true, 512, JSON_THROW_ON_ERROR);
     if ($input['disable_mail'] ?? false) {
@@ -69,18 +82,29 @@ if ($mode === '--registration-route') {
     Security::startSession();
     if ($input['user_id'] !== null) {
         $_SESSION['user_id'] = $input['user_id'];
+        $statement = Database::connect($config)->prepare('SELECT password_hash FROM users WHERE id = :id');
+        $statement->execute(['id' => $input['user_id']]);
+        $_SESSION['_auth_password_hash'] = $statement->fetchColumn();
     }
+    $initialSessionId = session_id();
     $_GET = $input['method'] === 'POST' ? ['action' => $input['target']] : ['page' => $input['target']];
     $_SERVER['REQUEST_METHOD'] = $input['method'];
     $_POST = array_merge($input['data'], ['_csrf' => Security::csrfToken()]);
     ob_start();
-    register_shutdown_function(static function () use ($input): void {
+    register_shutdown_function(static function () use ($input, $initialSessionId, $config): void {
         $html = (string) ob_get_clean();
+        $authenticatedAfterPasswordChange = null;
+        if ($input['target'] === 'profile-password' && $input['user_id'] !== null) {
+            $authenticatedAfterPasswordChange =
+                (new AuthService(Database::connect($config)))->currentUser() !== null;
+        }
         echo json_encode([
             'status' => http_response_code(),
             'html' => $html,
             'flash' => $_SESSION['_flash'] ?? null,
             'session_id' => session_id(),
+            'session_changed' => session_id() !== $initialSessionId,
+            'authenticated_after_password_change' => $authenticatedAfterPasswordChange,
         ], JSON_THROW_ON_ERROR);
         if (session_status() === PHP_SESSION_ACTIVE) {
             if ($input['keep_session'] ?? false) {
@@ -99,6 +123,9 @@ if ($mode === '--booking-api') {
     Security::startSession();
     if ($input['user_id'] !== null) {
         $_SESSION['user_id'] = $input['user_id'];
+        $statement = Database::connect($config)->prepare('SELECT password_hash FROM users WHERE id = :id');
+        $statement->execute(['id' => $input['user_id']]);
+        $_SESSION['_auth_password_hash'] = $statement->fetchColumn();
     }
     $_GET = array_merge(['api' => $input['api']], $input['query'] ?? []);
     $_SERVER['REQUEST_METHOD'] = $input['method'];
@@ -116,6 +143,9 @@ if ($mode === '--route') {
     Security::startSession();
     if ($input['current_user'] !== null) {
         $_SESSION['user_id'] = $input['current_user'];
+        $statement = Database::connect($config)->prepare('SELECT password_hash FROM users WHERE id = :id');
+        $statement->execute(['id' => $input['current_user']]);
+        $_SESSION['_auth_password_hash'] = $statement->fetchColumn();
     }
     $_SESSION['wrong_account_state'] = 'must not survive account switching';
     $oldSession = session_id();
@@ -211,6 +241,13 @@ foreach (['admin', 'manager', 'trainer'] as $role) {
         'Each signed-in role must have access to its own profile and password dialogs.');
 }
 $originalHash = $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-trainer'")->fetchColumn();
+$checkPasswordSession = static function (string $passwordHash) use ($actors): bool {
+    return json_decode(runChild('--auth-session-check', ['AUTH_SESSION_CHECK' => json_encode([
+        'user_id' => $actors['trainer']['id'],
+        'password_hash' => $passwordHash,
+    ], JSON_THROW_ON_ERROR)]), true, 512, JSON_THROW_ON_ERROR)['authenticated'];
+};
+expect($checkPasswordSession($originalHash), 'A session with the current password hash must remain authenticated.');
 $anonymousPassword = json_decode(runChild('--registration-route', ['REGISTRATION_ROUTE' => json_encode([
     'method' => 'POST', 'target' => 'profile-password', 'user_id' => null,
     'data' => ['current_password' => 'OriginalPassword123!', 'password' => 'ChangedPassword123!',
@@ -238,9 +275,12 @@ $changedPassword = $userRoute('POST', 'profile-password', $actors['trainer']['id
     'password' => 'ChangedPassword123!', 'password_confirm' => 'ChangedPassword123!',
 ]);
 expect(($changedPassword['flash']['type'] ?? '') === 'info'
+    && $changedPassword['session_changed']
+    && $changedPassword['authenticated_after_password_change']
     && password_verify('ChangedPassword123!', $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-trainer'")->fetchColumn())
+    && !$checkPasswordSession($originalHash)
     && $adminHash === $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-admin'")->fetchColumn(),
-    'A user can change only their own password, regardless of a submitted user ID.');
+    'A user can change only their own password, and previous sessions must be invalidated.');
 $restorePassword = $userRoute('POST', 'profile-password', $actors['trainer']['id'], [
     'current_password' => 'ChangedPassword123!', 'password' => 'OriginalPassword123!',
     'password_confirm' => 'OriginalPassword123!',
