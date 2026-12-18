@@ -1718,15 +1718,29 @@ dialog::backdrop {
   gap: .5rem;
 }
 
-.user-password-form {
-  min-width: 240px;
+.user-management-table .user-actions-heading {
+  text-align: right;
 }
 
-.user-row-actions > details > summary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
+.user-row-actions {
+  display: grid !important;
+  grid-template-columns: repeat(3, 2.5rem);
+  justify-content: flex-end;
+}
+
+.user-row-actions > button {
+  width: 2.5rem;
+  min-height: 2.5rem;
+}
+
+.user-row-actions > button svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .user-actions-menu {
@@ -2039,9 +2053,14 @@ dialog::backdrop {
 
 @media (max-width: 900px) {
   .user-management-table {
+    display: block;
     width: 100%;
     max-width: 100%;
     table-layout: auto;
+  }
+
+  .user-management-table thead {
+    display: none;
   }
 
   .user-management-table thead .user-desktop-cell,
@@ -2049,107 +2068,76 @@ dialog::backdrop {
     display: none;
   }
 
-  .user-management-table thead .user-mobile-cell {
-    display: table-cell;
-    min-width: 0;
-    padding: .35rem .25rem;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    color: var(--bs-body-color);
-    font-size: .8rem;
-    font-weight: 700;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
-  .user-management-table thead .user-actions-heading {
-    display: table-cell;
-    min-width: 0;
-    padding: .35rem .25rem;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    color: var(--bs-body-color);
-    font-size: .8rem;
-    font-weight: 700;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
-  .user-management-table thead .user-mobile-cell > span {
-    display: block;
+  .user-management-table tbody {
+    display: grid;
+    gap: .65rem;
   }
 
   .user-management-table tbody tr {
-    border-bottom: 1px solid var(--bs-border-color);
-  }
-
-  .user-management-table tbody .user-mobile-cell {
-    display: table-cell;
+    display: grid;
     min-width: 0;
-    padding: .2rem .25rem;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    overflow-wrap: anywhere;
+    padding: .55rem .7rem;
+    border: 1px solid var(--club-line);
+    border-radius: .7rem;
+    background: #fff;
   }
 
-  .user-mobile-account {
-    color: var(--bs-secondary-color);
-  }
-
-  .user-mobile-role-status {
-    color: var(--bs-secondary-color);
-  }
-
-  .user-mobile-name,
-  .user-mobile-account,
-  .user-mobile-role-status {
-    font-size: .875rem;
-    overflow-wrap: anywhere;
-  }
-
-  .user-mobile-name > div,
-  .user-mobile-account > div,
-  .user-mobile-role-status > div {
+  .user-management-table tbody .user-mobile-cell,
+  .user-management-table tbody .user-actions-cell {
     display: block;
     min-width: 0;
-  }
-
-  .user-management-table tbody .user-actions-cell {
-    display: table-cell;
-    min-width: 0;
-    padding: .2rem .25rem;
+    padding: 0;
     border: 0;
     background: transparent;
     box-shadow: none;
+    overflow-wrap: anywhere;
+  }
+
+  .user-management-table tbody .user-mobile-cell > div {
+    display: grid;
+    grid-template-columns: minmax(6.5rem, 34%) minmax(0, 1fr);
+    gap: .5rem;
+    padding: .15rem .15rem;
+    border-bottom: 1px solid #eef0ec;
+    color: var(--club-navy);
+    font-size: 1rem;
+    font-weight: 400;
+    min-width: 0;
+  }
+
+  .user-management-table tbody .user-mobile-cell > div::before {
+    color: var(--bs-secondary-color);
+    content: attr(data-label);
+    font-size: 1rem;
+    font-weight: 700;
   }
 
   .user-management-table tbody td[colspan] {
     text-align: center;
   }
 
-  .user-row-actions {
-    display: flex !important;
-    flex-direction: column;
-    align-items: stretch !important;
-    gap: .4rem !important;
+  .user-management-table tbody .user-actions-cell {
+    padding: .45rem .15rem;
   }
 
-  .user-row-actions > button,
-  .user-row-actions > details,
-  .user-row-actions > details > summary {
+  .user-row-actions {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .35rem !important;
+  }
+
+  .user-row-actions > button {
     width: 100%;
     min-width: 0;
-    white-space: normal !important;
     text-align: center;
   }
 
-  .user-row-actions .user-password-form {
-    width: 100%;
-    min-width: 0;
+  .user-row-actions > button {
+    min-height: 2.5rem;
+    padding-right: .2rem;
+    padding-left: .2rem;
   }
+
 }
 
 @media (max-width: 700px) {
@@ -2191,23 +2179,20 @@ dialog::backdrop {
 
   .registration-table thead,
   .resource-management-table thead,
-  .booking-type-table thead,
-  .user-management-table thead {
+  .booking-type-table thead {
     display: none;
   }
 
   .registration-table tbody,
   .resource-management-table tbody,
-  .booking-type-table tbody,
-  .user-management-table tbody {
+  .booking-type-table tbody {
     display: grid;
     gap: .65rem;
   }
 
   .registration-table tbody tr,
   .resource-management-table tbody tr,
-  .booking-type-table tbody tr,
-  .user-management-table tbody tr {
+  .booking-type-table tbody tr {
     display: grid;
     min-width: 0;
     padding: .55rem .7rem;
@@ -2295,61 +2280,6 @@ dialog::backdrop {
     min-height: 2.5rem;
     padding-right: .2rem;
     padding-left: .2rem;
-  }
-
-  .user-management-table {
-    display: block;
-  }
-
-  .user-management-table tbody .user-mobile-cell,
-  .user-management-table tbody .user-actions-cell {
-    display: block;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    overflow-wrap: anywhere;
-  }
-
-  .user-management-table tbody .user-mobile-cell > div {
-    display: grid;
-    grid-template-columns: minmax(6.5rem, 34%) minmax(0, 1fr);
-    gap: .5rem;
-    padding: .45rem .15rem;
-    border-bottom: 1px solid #eef0ec;
-    color: var(--club-navy);
-    font-size: 1rem;
-    font-weight: 400;
-  }
-
-  .user-management-table tbody .user-mobile-cell > div::before {
-    color: var(--bs-secondary-color);
-    content: attr(data-label);
-    font-size: .78rem;
-    font-weight: 700;
-  }
-
-  .user-management-table tbody .user-actions-cell {
-    padding: .45rem .15rem;
-  }
-
-  .user-row-actions {
-    display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: .35rem !important;
-  }
-
-  .user-row-actions > button,
-  .user-row-actions > details > summary {
-    min-height: 2.5rem;
-    padding-right: .2rem;
-    padding-left: .2rem;
-  }
-
-  .user-row-actions > details[open] {
-    grid-column: 1 / -1;
-    order: 1;
   }
 
   .resource-day-scroll,

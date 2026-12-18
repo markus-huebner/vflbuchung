@@ -22,6 +22,8 @@ $type = ['code' => 'training', 'name' => 'Training', 'color' => 'green-medium',
 echo json_encode([
     'resource' => App\\Views::resources([$resource], [['code' => 'pitch', 'name' => 'Platz']], 'csrf', '', '', 'pitch'),
     'user' => App\\Views::users([$user, $user2], 'csrf', 1),
+    'selfUser' => App\\Views::users([$user, $user2], 'csrf', 2),
+    'layout' => App\\Views::layout('Test', App\\Views::users([$user, $user2], 'csrf', 2), $user, 'csrf', 'http://localhost'),
     'emptyUsers' => App\\Views::users([], 'csrf', 1),
     'registration' => App\\Views::registrations([$registration], 'csrf', 'admin'),
     'booking' => App\\Views::bookingTypes([$type], 'csrf'),
@@ -77,22 +79,45 @@ try {
     if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
     return response.result.value;
   };
-  const checkPasswordButtonAlignment = async context => {
-    const alignment = await evaluate(`(() => {
-      const summary = document.querySelector('.user-row-actions details > summary');
-      const range = document.createRange();
-      range.selectNodeContents(summary);
-      const button = summary.getBoundingClientRect();
-      const text = range.getBoundingClientRect();
-      const lines = Array.from(range.getClientRects(), rect => ({ left: rect.left, right: rect.right }));
-      return { button: { left: button.left, right: button.right, top: button.top, bottom: button.bottom },
-        text: { top: text.top, bottom: text.bottom }, lines };
+  const checkUserActionWidths = async context => {
+    const rows = await evaluate(`Array.from(document.querySelectorAll('.user-row-actions'), actions =>
+      Array.from(actions.querySelectorAll(':scope > button'), button =>
+        ({ text: button.textContent.trim(), label: button.getAttribute('aria-label'),
+          title: button.getAttribute('title'), icon: button.querySelector('svg[aria-hidden="true"]') !== null,
+          width: button.getBoundingClientRect().width, left: button.getBoundingClientRect().left })))`);
+    for (const buttons of rows) {
+      assert.deepEqual(buttons.map(button => button.label),
+        ['Benutzer ändern', 'Passwort ändern', ...(buttons.length === 3 ? ['Benutzer löschen'] : [])],
+        `${context}: action labels`);
+      assert.ok(buttons.every(button => button.text === '' && button.icon && button.title === button.label),
+        `${context}: actions must show accessible icons`);
+      assert.ok(buttons.every(button => Math.abs(button.width - buttons[0].width) < 1),
+        `${context}: user actions must have equal widths: ${JSON.stringify(buttons)}`);
+    }
+    if (rows.length > 1) {
+      for (let i = 0; i < Math.min(rows[0].length, rows[1].length); i++) {
+        assert.ok(Math.abs(rows[0][i].left - rows[1][i].left) < 1,
+          `${context}: matching actions must align vertically`);
+      }
+    }
+  };
+  const checkDesktopRightAlignment = async context => {
+    const result = await evaluate(`(() => {
+      const heading = document.querySelector('.user-actions-heading');
+      const rows = [...document.querySelectorAll('.user-actions-cell')].map(cell => {
+        const actions = cell.querySelector('.user-row-actions');
+        const visible = [...actions.querySelectorAll(':scope > button')];
+        return { right: actions.getBoundingClientRect().right, justify: getComputedStyle(actions).justifyContent,
+          count: visible.length,
+          actionRight: Math.max(...visible.map(button => button.getBoundingClientRect().right)) };
+      });
+      return { headerAlign: getComputedStyle(heading).textAlign, rows };
     })()`);
-    const center = (alignment.button.left + alignment.button.right) / 2;
-    assert.ok(alignment.lines.every(line => Math.abs((line.left + line.right) / 2 - center) < 2),
-      `${context}: password button text must be horizontally centered`);
-    assert.ok(Math.abs((alignment.text.top + alignment.text.bottom - alignment.button.top - alignment.button.bottom) / 2) < 2,
-      `${context}: password button text must be vertically centered`);
+    assert.equal(result.headerAlign, 'right', `${context}: action heading must be right aligned`);
+    for (const row of result.rows) {
+      assert.ok(['end', 'flex-end', 'flow-end'].includes(row.justify), `${context}: action grid must align right`);
+      if (row.count === 3) assert.ok(Math.abs(row.right - row.actionRight) < 1, `${context}: actions must align right`);
+    }
   };
   const selectors = {
     resource: '.resource-actions-cell',
@@ -100,9 +125,10 @@ try {
     registration: '.registration-actions-cell',
     booking: '.booking-type-actions-cell',
   };
-  for (const width of [320, 375, 700]) {
+  for (const width of [320, 375, 700, 701, 800, 900]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: true });
     for (const [name, selector] of Object.entries(selectors)) {
+      if (width > 700 && name !== 'user') continue;
       const content = fixtures[name];
       const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><main class="page-shell">${content}</main>`;
       await command('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
@@ -128,20 +154,30 @@ try {
         assert.equal(await evaluate("getComputedStyle(document.querySelector('.resource-name-cell'), '::before').content"), '"Name"');
       }
       if (name === 'user') {
+        assert.equal(await evaluate("getComputedStyle(document.querySelector('.user-management-table thead')).display"), 'none');
+        const compact = await evaluate(`(() => {
+          const row = document.querySelector('.user-management-table tbody tr');
+          const fields = [...row.querySelectorAll('.user-mobile-cell > div')];
+          const height = row.getBoundingClientRect().height;
+          fields.forEach(field => { field.style.paddingTop = '.45rem'; field.style.paddingBottom = '.45rem'; });
+          const previousHeight = row.getBoundingClientRect().height;
+          fields.forEach(field => { field.style.paddingTop = ''; field.style.paddingBottom = ''; });
+          return { height, previousHeight, labels: fields.map(field => field.dataset.label),
+            buttons: [...row.querySelectorAll('.user-row-actions > button')]
+              .map(button => button.getBoundingClientRect().height) };
+        })()`);
+        assert.deepEqual(compact.labels, ['Name', 'Mannschaft', 'Benutzername', 'E-Mail', 'Rolle', 'Status']);
+        assert.ok(compact.previousHeight - compact.height >= 50, `${width}px: user row must save at least 50px`);
+        assert.ok(compact.buttons.every(height => height >= 40), `${width}px: action buttons must remain usable`);
+        assert.equal(await evaluate(`(() => {
+          const field = document.querySelector('.user-mobile-name [data-label="Mannschaft"]');
+          return getComputedStyle(field, '::before').fontSize === getComputedStyle(field).fontSize;
+        })()`), true, `${width}px: labels and values must have the same font size`);
         assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"]').textContent"), 'U17 <Heim>');
         assert.equal(await evaluate("getComputedStyle(document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"]')).display"), 'grid');
         assert.equal(await evaluate("document.querySelectorAll('.user-mobile-name [data-label=\"Mannschaft\"]')[1].textContent"), '—');
         assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"] > *')"), null);
-        await checkPasswordButtonAlignment(`${width}px, closed`);
-        const passwordForm = await evaluate(`(() => {
-          const details = document.querySelector('.user-row-actions details');
-          details.open = true;
-          const form = details.querySelector('form');
-          const rect = form.getBoundingClientRect();
-          return { width: rect.width, right: rect.right, viewport: innerWidth };
-        })()`);
-        assert.ok(passwordForm.width >= 200 && passwordForm.right <= passwordForm.viewport, 'Password form must remain usable');
-        await checkPasswordButtonAlignment(`${width}px, open`);
+        await checkUserActionWidths(`${width}px, closed`);
         assert.equal(await evaluate("getComputedStyle(document.querySelector('.user-mobile-account > div'), '::before').content"), '"Benutzername"');
       }
     }
@@ -160,7 +196,7 @@ try {
     html: `<!doctype html><style>${css}</style><main class="page-shell">${fixtures.registration}</main>`,
   });
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.registration-actions')).display"), 'flex');
-  for (const width of [800, 1200]) {
+  for (const width of [901, 1200]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await command('Page.setDocumentContent', {
       frameId: frameTree.frame.id,
@@ -168,8 +204,7 @@ try {
     });
     const team = await evaluate(`(() => {
       const th = [...document.querySelectorAll('.user-management-table thead th')].find(cell =>
-        ${width} > 900 ? cell.classList.contains('user-desktop-cell') && cell.textContent === 'Mannschaft'
-          : cell.classList.contains('user-mobile-cell') && cell.textContent.includes('Mannschaft'));
+        cell.classList.contains('user-desktop-cell') && cell.textContent === 'Mannschaft');
       const cells = [...document.querySelectorAll('.user-management-table tbody tr:first-child td')];
       const visible = cells.filter(cell => getComputedStyle(cell).display !== 'none');
       return { header: getComputedStyle(th).display, value: visible.find(cell => cell.textContent.includes('U17 <Heim>'))?.textContent,
@@ -178,10 +213,72 @@ try {
     assert.equal(team.header, 'table-cell');
     assert.match(team.value, /U17 <Heim>/);
     assert.equal(team.empty, '—');
-    await checkPasswordButtonAlignment(`${width}px, closed`);
-    await evaluate("document.querySelector('.user-row-actions details').open = true");
-    await checkPasswordButtonAlignment(`${width}px, open`);
+    await checkUserActionWidths(`${width}px, closed`);
+    await checkDesktopRightAlignment(`${width}px, closed`);
   }
+  for (const width of [320, 900, 901, 1200]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width <= 900 });
+    await command('Page.setDocumentContent', {
+      frameId: frameTree.frame.id,
+      html: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><main class="page-shell">${fixtures.selfUser}</main>`,
+    });
+    await checkUserActionWidths(`${width}px, own account, closed`);
+    if (width > 900) await checkDesktopRightAlignment(`${width}px, own account, closed`);
+    const positions = await evaluate(`(() => {
+      const actions = document.querySelector('.user-row-actions');
+      const buttons = [...actions.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+      const grid = getComputedStyle(actions).gridTemplateColumns.split(' ').map(parseFloat);
+      return { left: actions.getBoundingClientRect().left, buttons: buttons.map(rect => rect.left), grid,
+        gap: parseFloat(getComputedStyle(actions).columnGap) };
+    })()`);
+    assert.ok(Math.abs(positions.buttons[1] - positions.buttons[0] - positions.grid[0] - positions.gap) < 1,
+      `${width}px: own-account actions must retain their columns`);
+  }
+  await command('Page.setDocumentContent', {
+    frameId: frameTree.frame.id, html: fixtures.layout.replace('</head>', `<style>${css}</style></head>`),
+  });
+  const passwordModule = readFileSync('www/assets/js/password-dialogs.mjs', 'utf8');
+  await evaluate(`import('data:text/javascript;base64,${Buffer.from(passwordModule).toString('base64')}').then(module => module.initPasswordDialogs())`);
+  const adminDialog = await evaluate(`(() => {
+    document.querySelectorAll('[data-user-password]')[1].click();
+    const dialog = document.querySelector('#user-password-dialog');
+    return { open: dialog.open, id: dialog.querySelector('[name="id"]').value,
+      name: dialog.querySelector('[data-password-user-name]').textContent, action: dialog.querySelector('form').getAttribute('action') };
+  })()`);
+  assert.deepEqual(adminDialog, { open: true, id: '4', name: 'Jörg Müller', action: '/?action=user-password' });
+  await evaluate("document.querySelector('#user-password-dialog').close()");
+  const ownDialog = await evaluate(`(() => {
+    const menu = document.querySelector('#user-menu');
+    menu.open = true;
+    menu.querySelector('[data-own-password]').click();
+    const dialog = document.querySelector('#own-password-dialog');
+    return { open: dialog.open, menuOpen: menu.open, action: dialog.querySelector('form').getAttribute('action'),
+      current: dialog.querySelector('[name="current_password"]').required,
+      id: dialog.querySelector('[name="id"]') };
+  })()`);
+  assert.deepEqual(ownDialog, { open: true, menuOpen: false, action: '/?action=profile-password', current: true, id: null });
+  const passwordButtons = await evaluate(`Array.from(document.querySelectorAll('#own-password-dialog .dialog-footer button'), button => ({
+    text: button.textContent.trim(), left: button.getBoundingClientRect().left, right: button.getBoundingClientRect().right
+  }))`);
+  await evaluate("document.querySelector('#own-password-dialog').close()");
+  const profileDialog = await evaluate(`(() => {
+    const menu = document.querySelector('#user-menu');
+    menu.open = true;
+    menu.querySelector('[data-own-profile]').click();
+    const dialog = document.querySelector('#own-profile-dialog');
+    return { open: dialog.open, menuOpen: menu.open, action: dialog.querySelector('form').getAttribute('action'),
+      name: dialog.querySelector('[name="name"]').value, team: dialog.querySelector('[name="team_name"]').value,
+      username: dialog.querySelector('#profile-username').readOnly };
+  })()`);
+  assert.deepEqual(profileDialog, { open: true, menuOpen: false, action: '/?action=profile-update',
+    name: 'Anna Beispiel', team: 'U17 <Heim>', username: true });
+  const profileButtons = await evaluate(`Array.from(document.querySelectorAll('#own-profile-dialog .dialog-footer button'), button => ({
+    text: button.textContent.trim(), left: button.getBoundingClientRect().left, right: button.getBoundingClientRect().right
+  }))`);
+  assert.deepEqual(profileButtons, passwordButtons, 'Profile and password dialog buttons must be identically placed');
+  await evaluate("document.querySelector('#own-profile-dialog [name=name]').value = 'Nicht gespeichert'; document.querySelector('#own-profile-dialog').close()");
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(await evaluate("document.querySelector('#own-profile-dialog [name=name]').value"), 'Anna Beispiel');
   const searchModule = readFileSync('www/assets/js/user-search.mjs', 'utf8');
   for (const width of [320, 1200]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 700 });

@@ -198,7 +198,8 @@ final class Application
                 'password-reset' => '/?page=reset&token=' . rawurlencode((string) ($_POST['token'] ?? '')),
                 'user-invite' => '/?page=users&form=invite',
                 'user-create' => '/?page=users&form=create',
-                'profile-update' => '/?page=profile',
+                'profile-update' => '/',
+                'profile-password' => '/',
                 'user-update', 'user-password', 'user-role', 'user-deactivate', 'user-delete' => '/?page=users',
                 'resource-save' => trim((string) ($_POST['id'] ?? '')) === ''
                     ? $this->resourceReturnUrl() . '&form=create'
@@ -711,6 +712,17 @@ final class Application
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Das Passwort wurde geändert.'];
                 $this->redirect('/?page=users');
 
+            case 'profile-password':
+                $actor = $this->requireUser();
+                $this->users->changeOwnPassword(
+                    (int) $actor['id'],
+                    (string) ($_POST['current_password'] ?? ''),
+                    (string) ($_POST['password'] ?? ''),
+                    (string) ($_POST['password_confirm'] ?? '')
+                );
+                $_SESSION['_flash'] = ['type' => 'info', 'message' => 'Das Passwort wurde geändert.'];
+                $this->redirect('/');
+
             case 'user-update':
                 $actor = $this->requireRole(['admin']);
                 $this->users->updateDetails(
@@ -1121,9 +1133,8 @@ final class Application
                 break;
 
             case 'profile':
-                $user = $this->requireUser();
-                $content = Views::profile($user, $this->csrf);
-                break;
+                $this->requireUser();
+                $this->redirect('/?edit-profile=1');
 
             case 'spielplus':
                 $user = $this->requireRole(['admin', 'manager']);

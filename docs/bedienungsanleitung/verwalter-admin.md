@@ -62,7 +62,7 @@ Unter **Buchungsarten** kannst du die verfügbaren Kategorien konfigurieren. Die
 
 ## Profil und Kalenderausgabe
 
-**Mein Profil** im Benutzermenü ermöglicht allen angemeldeten Benutzern, Namen, Mannschaft und E-Mail-Adresse zu ändern. Der Benutzername kann dort nicht geändert werden.
+**Mein Profil** im Benutzermenü ermöglicht allen angemeldeten Benutzern, Namen, Mannschaft und E-Mail-Adresse in einem Dialog zu ändern. Der Benutzername kann dort nicht geändert werden. Über **Passwort ändern** im Benutzermenü können alle angemeldeten Benutzer in einem Dialog mit ihrem aktuellen Passwort ein neues Passwort festlegen.
 
 In der Kabinenansicht kannst du über die PDF-Schaltfläche das Standard- oder Turnierformat für den gewählten Tag beziehungsweise die Woche ausgeben.
 

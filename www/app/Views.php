@@ -24,7 +24,8 @@ final class Views
                 . '<summary class="btn btn-sm user-account-trigger" aria-label="Benutzermenü">'
                 . '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>'
                 . '</summary><div class="user-actions-menu-items">'
-                . '<a href="/?page=profile">Mein Profil</a>'
+                . '<button type="button" data-own-profile>Mein Profil</button>'
+                . '<button type="button" data-own-password>Passwort ändern</button>'
                 . '<form method="post" action="/?action=logout" class="m-0"><input type="hidden" name="_csrf" value="' . Security::escape($csrfToken) . '"><button type="submit">Abmelden</button></form>'
                 . '</div></details>';
             if (in_array($user['role'], ['admin', 'manager'], true)) {
@@ -89,6 +90,8 @@ final class Views
 <main class="' . $pageShellClass . '">' . $flashHtml . $content . '</main>
 ' . self::actionConfirmationDialog() . '
 ' . self::mailFeedbackDialog() . '
+' . ($user !== null ? self::profile($user, $csrfToken) : '') . '
+' . ($user !== null ? self::passwordDialog($csrfToken, true) : '') . '
 ' . (in_array(($user['role'] ?? ''), ['admin', 'manager'], true)
     ? self::deletePeriodDialog($csrfToken, (string) $user['role'])
     : '') . '
@@ -1117,7 +1120,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '<div data-label="Rolle">' . Security::escape($roleLabels[$user['role']] ?? $user['role']) . '</div>'
                 . '<div data-label="Status">' . Security::escape($statusLabels[$user['status']] ?? $user['status']) . '</div></td>'
                 . '<td class="user-actions-cell"><div class="user-row-actions d-flex flex-wrap gap-2 align-items-start">'
-                . '<button class="btn btn-sm btn-outline-secondary text-nowrap" type="button" data-edit-user'
+                . '<button class="btn btn-sm btn-outline-secondary text-nowrap" type="button" aria-label="Benutzer ändern" title="Benutzer ändern" data-edit-user'
                 . ' data-user-id="' . $id . '" data-user-name="' . Security::escape($fullName)
                 . '" data-user-team-name="' . Security::escape((string) ($user['team_name'] ?? ''))
                 . '" data-user-email="' . Security::escape((string) ($user['email'] ?? ''))
@@ -1126,21 +1129,13 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '" data-user-status="' . Security::escape((string) $user['status'])
                 . '" data-user-has-password="' . ((bool) $user['has_password'] ? 'true' : 'false')
                 . '" data-user-self="' . ($id === $actorId ? 'true' : 'false')
-                . '">Ändern</button>'
-                . '<details><summary class="btn btn-sm btn-outline-secondary text-nowrap">Passwort ändern</summary>'
-                . '<form method="post" action="/?action=user-password" class="user-password-form mt-2">'
-                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf)
-                . '"><input type="hidden" name="id" value="' . $id
-                . '"><label class="form-label small" for="new-password-' . $id . '">Neues Passwort</label>'
-                . '<input class="form-control form-control-sm mb-2" id="new-password-' . $id
-                . '" type="password" name="password" minlength="12" maxlength="200" autocomplete="new-password" required>'
-                . '<label class="form-label small" for="confirm-password-' . $id . '">Passwort wiederholen</label>'
-                . '<input class="form-control form-control-sm mb-2" id="confirm-password-' . $id
-                . '" type="password" name="password_confirm" minlength="12" maxlength="200" autocomplete="new-password" required>'
-                . '<button class="btn btn-sm btn-success" type="submit">Speichern</button></form></details>'
-                . ($id === $actorId ? '' : '<button class="btn btn-sm btn-outline-danger text-nowrap" type="button" data-delete-user'
+                . '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20l4-.8L19 8.2 15.8 5 4.8 16zM14 6.8l3.2 3.2"/></svg></button>'
+                . '<button class="btn btn-sm btn-outline-secondary" type="button" aria-label="Passwort ändern" title="Passwort ändern" data-user-password'
+                . ' data-user-id="' . $id . '" data-user-name="' . Security::escape($fullName) . '">'
+                . '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12L20 3m-3 3 2 2m-5 1 2 2"/></svg></button>'
+                . ($id === $actorId ? '' : '<button class="btn btn-sm btn-outline-danger text-nowrap" type="button" aria-label="Benutzer löschen" title="Benutzer löschen" data-delete-user'
                     . ' data-user-id="' . $id . '" data-user-name="' . Security::escape($fullName)
-                    . '">Löschen</button>')
+                    . '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>')
                 . '</div></td></tr>';
         }
 
@@ -1179,6 +1174,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<th class="user-actions-heading">Aktionen</th></tr></thead><tbody>'
             . $empty . '</tbody></table></div></section>'
             . self::userEditDialog($csrf)
+            . self::passwordDialog($csrf, false)
             . '<dialog id="delete-user-dialog" aria-labelledby="delete-user-title">'
             . '<form method="post" action="/?action=user-delete">'
             . '<div class="dialog-header"><h2 id="delete-user-title" class="h5 mb-0">Benutzer löschen</h2>'
@@ -1189,6 +1185,26 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<p class="mb-0 text-secondary">Alle zugehörigen Reservierungen bleiben erhalten und werden keinem Benutzer mehr zugeordnet.</p></div>'
             . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>'
             . 'Abbrechen</button><button class="btn btn-danger" type="submit">Löschen</button></div></form></dialog>';
+    }
+
+    private static function passwordDialog(string $csrf, bool $own): string
+    {
+        $prefix = $own ? 'own-password' : 'user-password';
+        return '<dialog id="' . $prefix . '-dialog" aria-labelledby="' . $prefix . '-title">'
+            . '<form method="post" action="/?action=' . ($own ? 'profile-password' : 'user-password') . '">'
+            . '<div class="dialog-header"><h2 id="' . $prefix . '-title" class="h5 mb-0">Passwort ändern</h2>'
+            . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
+            . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . ($own
+                ? '<label class="form-label" for="own-password-current">Aktuelles Passwort</label>'
+                    . '<input class="form-control mb-3" id="own-password-current" name="current_password" type="password" autocomplete="current-password" required>'
+                : '<input type="hidden" name="id"><p>Neues Passwort für <strong data-password-user-name></strong> festlegen.</p>')
+            . '<label class="form-label" for="' . $prefix . '-new">Neues Passwort (mindestens 12 Zeichen)</label>'
+            . '<input class="form-control mb-3" id="' . $prefix . '-new" name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password" required>'
+            . '<label class="form-label" for="' . $prefix . '-confirm">Passwort wiederholen</label>'
+            . '<input class="form-control" id="' . $prefix . '-confirm" name="password_confirm" type="password" minlength="12" maxlength="200" autocomplete="new-password" required></div>'
+            . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
+            . '<button class="btn btn-success" type="submit">Speichern</button></div></form></dialog>';
     }
 
     private static function userEditDialog(string $csrf): string
@@ -1228,14 +1244,16 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 
     public static function profile(array $user, string $csrf): string
     {
-        return '<section class="panel-card mx-auto p-4" style="max-width:640px">'
-            . '<h1 class="h3">Meine Daten</h1>'
-            . '<p class="text-secondary">Hier kannst du deinen Namen, deine Mannschaft und deine E-Mail-Adresse ändern.</p>'
+        return '<dialog id="own-profile-dialog" aria-labelledby="own-profile-title">'
             . '<form method="post" action="/?action=profile-update">'
+            . '<div class="dialog-header"><h2 id="own-profile-title" class="h5 mb-0">Meine Daten</h2>'
+            . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
+            . '<div class="dialog-body">'
+            . '<p class="text-secondary">Hier kannst du deinen Namen, deine Mannschaft und deine E-Mail-Adresse ändern.</p>'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<div class="mb-3"><label class="form-label" for="profile-username">Benutzername</label>'
             . '<input class="form-control" id="profile-username" readonly tabindex="-1" value="'
-            . Security::escape((string) $user['username']) . '">'
+            . Security::escape((string) ($user['username'] ?? '')) . '">'
             . '<div class="form-text">Der Benutzername kann nicht selbst geändert werden.</div></div>'
             . '<div class="mb-3"><label class="form-label" for="profile-name">Name</label>'
             . '<input class="form-control" id="profile-name" name="name" maxlength="241" required value="'
@@ -1246,10 +1264,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="mb-3"><label class="form-label" for="profile-email">E-Mail</label>'
             . '<input class="form-control" id="profile-email" name="email" type="email" maxlength="254" value="'
             . Security::escape((string) ($user['email'] ?? '')) . '"></div>'
-            . '<div class="d-flex flex-wrap gap-2">'
-            . '<a class="btn btn-outline-secondary" href="/">Abbrechen</a>'
+            . '</div><div class="dialog-footer">'
+            . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button class="btn btn-success" type="submit">Speichern</button>'
-            . '</div></form></section>';
+            . '</div></form></dialog>';
     }
 
     private static function inviteUserForm(string $csrf): string

@@ -17,6 +17,7 @@ import { initTimePicker } from './time-picker.mjs';
 import { createSuggestionPicker } from './suggestion-picker.mjs';
 import { calendarCabins, calendarPitches, sortCabins } from './cabin-resources.mjs';
 import { initUserSearch } from './user-search.mjs';
+import { initPasswordDialogs } from './password-dialogs.mjs';
 import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
 import { initSpielplusPreview } from './spielplus-preview.mjs';
 
@@ -1839,6 +1840,7 @@ function initControls() {
   initHeaderName();
   initUserMenu();
   initUserSearch();
+  initPasswordDialogs();
   initBookingTypeColorPickers();
   initBookingTypeEditor();
   initCalendarActionsMenu();

@@ -207,7 +207,7 @@ try {
     await evaluate(`document.querySelector('#user-menu > summary').click()`);
     await waitFor(`document.querySelector('#user-menu').open`);
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('#user-menu > summary'), '::after').display`), 'none');
-    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#user-menu a')).map(link => link.getAttribute('href'))`), ['/?page=profile']);
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#user-menu .user-actions-menu-items > button')).map(button => button.textContent.trim())`), ['Mein Profil', 'Passwort ändern']);
     assert.equal(await evaluate(`document.querySelector('#settings-menu') !== null`), role === 'admin' || role === 'manager');
     assert.equal(await evaluate(`document.querySelector('#user-menu form').getAttribute('method')`), 'post');
     assert.equal(await evaluate(`document.querySelector('#user-menu form input[name="_csrf"]').value`), 'test-csrf');

@@ -202,6 +202,56 @@ $userRoute = static function (string $method, string $target, int $userId, array
         'method' => $method, 'target' => $target, 'user_id' => $userId, 'data' => $data,
     ], JSON_THROW_ON_ERROR)]), true, 512, JSON_THROW_ON_ERROR);
 };
+foreach (['admin', 'manager', 'trainer'] as $role) {
+    $page = $userRoute('GET', '', $actors[$role]['id']);
+    expect(str_contains($page['html'], 'data-own-password')
+        && str_contains($page['html'], 'id="own-password-dialog"')
+        && str_contains($page['html'], 'data-own-profile')
+        && str_contains($page['html'], 'id="own-profile-dialog"'),
+        'Each signed-in role must have access to its own profile and password dialogs.');
+}
+$originalHash = $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-trainer'")->fetchColumn();
+$anonymousPassword = json_decode(runChild('--registration-route', ['REGISTRATION_ROUTE' => json_encode([
+    'method' => 'POST', 'target' => 'profile-password', 'user_id' => null,
+    'data' => ['current_password' => 'OriginalPassword123!', 'password' => 'ChangedPassword123!',
+        'password_confirm' => 'ChangedPassword123!'],
+], JSON_THROW_ON_ERROR)]), true, 512, JSON_THROW_ON_ERROR);
+expect(($anonymousPassword['flash']['type'] ?? '') === 'danger',
+    'Changing a password requires an authenticated user.');
+$wrongPassword = $userRoute('POST', 'profile-password', $actors['trainer']['id'], [
+    'id' => $actors['admin']['id'], 'current_password' => 'WrongPassword123!',
+    'password' => 'ChangedPassword123!', 'password_confirm' => 'ChangedPassword123!',
+]);
+expect(($wrongPassword['flash']['type'] ?? '') === 'danger'
+    && $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-trainer'")->fetchColumn() === $originalHash,
+    'An incorrect current password must not change the account password.');
+$mismatchedPassword = $userRoute('POST', 'profile-password', $actors['trainer']['id'], [
+    'current_password' => 'OriginalPassword123!',
+    'password' => 'ChangedPassword123!', 'password_confirm' => 'DifferentPassword123!',
+]);
+expect(($mismatchedPassword['flash']['type'] ?? '') === 'danger'
+    && $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-trainer'")->fetchColumn() === $originalHash,
+    'Mismatched confirmation must not change the password.');
+$adminHash = $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-admin'")->fetchColumn();
+$changedPassword = $userRoute('POST', 'profile-password', $actors['trainer']['id'], [
+    'id' => $actors['admin']['id'], 'current_password' => 'OriginalPassword123!',
+    'password' => 'ChangedPassword123!', 'password_confirm' => 'ChangedPassword123!',
+]);
+expect(($changedPassword['flash']['type'] ?? '') === 'info'
+    && password_verify('ChangedPassword123!', $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-trainer'")->fetchColumn())
+    && $adminHash === $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-admin'")->fetchColumn(),
+    'A user can change only their own password, regardless of a submitted user ID.');
+$restorePassword = $userRoute('POST', 'profile-password', $actors['trainer']['id'], [
+    'current_password' => 'ChangedPassword123!', 'password' => 'OriginalPassword123!',
+    'password_confirm' => 'OriginalPassword123!',
+]);
+expect(($restorePassword['flash']['type'] ?? '') === 'info', 'The changed password must be usable as the current password.');
+$forbiddenAdminReset = $userRoute('POST', 'user-password', $actors['trainer']['id'], [
+    'id' => $actors['admin']['id'], 'password' => 'ChangedPassword123!', 'password_confirm' => 'ChangedPassword123!',
+]);
+expect(($forbiddenAdminReset['flash']['type'] ?? '') === 'danger'
+    && $adminHash === $pdo->query("SELECT password_hash FROM users WHERE username = 'email-link-admin'")->fetchColumn(),
+    'The administrator password reset must remain restricted to admins.');
 $userPage = $userRoute('GET', 'users', $actors['admin']['id']);
 $userDocument = new DOMDocument();
 expect($userDocument->loadHTML('<?xml encoding="UTF-8">' . $userPage['html'], LIBXML_NOERROR | LIBXML_NOWARNING), 'The user page must render valid HTML.');

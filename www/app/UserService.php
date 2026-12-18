@@ -596,6 +596,16 @@ final class UserService
 
     public function setPassword(int $id, string $password, string $passwordConfirmation): void
     {
+        $this->updatePassword($id, $password, $passwordConfirmation, null);
+    }
+
+    public function changeOwnPassword(int $id, string $currentPassword, string $password, string $passwordConfirmation): void
+    {
+        $this->updatePassword($id, $password, $passwordConfirmation, $currentPassword);
+    }
+
+    private function updatePassword(int $id, string $password, string $passwordConfirmation, ?string $currentPassword): void
+    {
         AuthService::validatePassword($password);
         if (!hash_equals($password, $passwordConfirmation)) {
             throw new RuntimeException('Die Passwörter stimmen nicht überein.');
@@ -603,10 +613,15 @@ final class UserService
 
         $this->pdo->beginTransaction();
         try {
-            $target = $this->pdo->prepare('SELECT id FROM users WHERE id = :id FOR UPDATE');
+            $target = $this->pdo->prepare('SELECT password_hash, status FROM users WHERE id = :id FOR UPDATE');
             $target->execute(['id' => $id]);
-            if ($target->fetchColumn() === false) {
+            $user = $target->fetch();
+            if ($user === false) {
                 throw new RuntimeException('Der Benutzer wurde nicht gefunden.');
+            }
+            if ($currentPassword !== null && ($user['status'] !== 'active'
+                || !is_string($user['password_hash']) || !password_verify($currentPassword, $user['password_hash']))) {
+                throw new RuntimeException('Das aktuelle Passwort ist nicht korrekt.');
             }
 
             $this->pdo->prepare('UPDATE users SET password_hash = :password_hash WHERE id = :id')

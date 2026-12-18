@@ -644,9 +644,10 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
         $accountXPath->query($accountMenu . '/summary[@aria-label="Benutzermenü"]//*[local-name()="svg"]')->length === 1
             && $accountXPath->query($accountMenu . '/preceding-sibling::span[@class="user-account-name" and normalize-space()="Test User"]')->length === 1
             && $accountXPath->query($accountMenu . '/summary//*[contains(@class, "user-account-name")]')->length === 0
-            && $accountXPath->query($accountMenu . '//a[@href="/?page=profile"]')->length === 1
-            && $accountXPath->query($accountMenu . '//a')->length === 1
-            && $accountXPath->query($accountMenu . '//button')->length === 1
+            && $accountXPath->query($accountMenu . '//button[@data-own-profile]')->length === 1
+            && $accountXPath->query($accountMenu . '//button[@data-own-password]')->length === 1
+            && $accountXPath->query($accountMenu . '//a')->length === 0
+            && $accountXPath->query($accountMenu . '//button')->length === 3
             && $accountXPath->query($accountMenu . '//form[@action="/?action=logout"][@method="post"]//input[@name="_csrf"][@value="test-csrf"]')->length === 1
             && $accountXPath->query('//nav//details[@id="user-menu"][@open]')->length === 0
             && $accountXPath->query('//nav//a[@href="/?page=login"]')->length === 0,
@@ -684,19 +685,19 @@ $profileDocument->loadHTML(
 );
 $profileXPath = new DOMXPath($profileDocument);
 check(
-    $profileXPath->query('//form[@action="/?action=profile-update"]//a[@href="/" and normalize-space()="Abbrechen"]')->length === 1
+    $profileXPath->query('//dialog[@id="own-profile-dialog"]//form[@action="/?action=profile-update"]//button[@data-dialog-close and normalize-space()="Abbrechen"]')->length === 1
         && $profileXPath->query('//form[@action="/?action=profile-update"]//button[@type="submit" and normalize-space()="Speichern"]')->length === 1,
     'The profile must offer cancellation without submitting changes and retain its save button.'
 );
 $profileFieldIds = [];
-foreach ($profileXPath->query('//form[@action="/?action=profile-update"]/div/input[@id]') as $input) {
+foreach ($profileXPath->query('//form[@action="/?action=profile-update"]//div/input[@id]') as $input) {
     $profileFieldIds[] = $input->getAttribute('id');
 }
 check(
     $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="name"]')->length === 1
         && $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="username"]')->length === 0
         && $profileXPath->query('//form[@action="/?action=profile-update"]//input[@readonly and @tabindex="-1" and @value="test.user"]')->length === 1
-        && $profileFieldIds === ['profile-username', 'profile-name', 'profile-email'],
+        && $profileFieldIds === ['profile-username', 'profile-name', 'profile-team-name', 'profile-email'],
     'The profile must put the read-only, keyboard-skipped username first, followed by editable fields.'
 );
 $setupHtml = Views::setup('test-csrf');
