@@ -229,12 +229,12 @@ try {
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu a')).map(link => link.getAttribute('href'))`),
         role === 'admin'
-          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=booking-types', '/?page=spielplus']
-          : ['/?page=registrations', '/?page=spielplus'],
+          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=teams', '/?page=booking-types', '/?page=spielplus']
+          : ['/?page=registrations', '/?page=teams', '/?page=spielplus'],
       );
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu section h2')).map(heading => heading.textContent)`),
-        role === 'admin' ? ['Benutzer', 'Ressourcen', 'Termine'] : ['Benutzer', 'Termine'],
+        ['Benutzer', 'Ressourcen', 'Termine'],
       );
       assert.equal(await evaluate(`!!document.querySelector('#settings-resources + a ~ a[href="/?page=booking-types"]')`), role === 'admin');
       assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), true);

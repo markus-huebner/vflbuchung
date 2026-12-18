@@ -30,7 +30,10 @@ test('dialog saves selections persistently, updates preview and discards cancell
   const error = {};
   const warmup = { value: '60', reportValidity: () => true };
   const duration = { value: '90', reportValidity: () => true };
-  const internalName = { value: 'VfL Kaufering', reportValidity: () => true };
+  const internalName = {
+    value: '', reportValidity: () => true,
+    get selectedOptions() { return [{ textContent: this.value === '7' ? 'E1' : 'Keine Zuordnung' }]; },
+  };
   const internalLabel = {};
   const warmupLabel = {};
   const durationLabel = {};
@@ -127,13 +130,13 @@ test('dialog saves selections persistently, updates preview and discards cancell
     inputs[0].checked = inputs[1].checked = true;
     warmup.value = '30';
     duration.value = '75';
-    internalName.value = 'E1';
+    internalName.value = '7';
     await callbacks['save:click']();
     assert.deepEqual(submitted.getAll('resource_ids[]'), ['1', '2']);
     assert.deepEqual(submitted.getAll('selected_games[]'), ['2']);
     assert.equal(submitted.get('team_key'), 'team1');
     assert.equal(submitted.get('warmup'), '30');
-    assert.equal(submitted.get('internal_name'), 'E1');
+    assert.equal(submitted.get('team_id'), '7');
     assert.equal(title.textContent, 'E1 / Gegner');
     assert.equal(internalLabel.textContent, 'E1');
     assert.equal(truncated.hidden, false);
@@ -147,10 +150,10 @@ test('dialog saves selections persistently, updates preview and discards cancell
     assert.equal(other.textContent, 'Unverändert');
     callbacks['edit:click']();
     inputs[0].checked = false;
-    internalName.value = 'Nicht gespeichert';
+    internalName.value = '';
     callbacks['cancel:click']();
     assert.equal(inputs[0].checked, true);
-    assert.equal(internalName.value, 'E1');
+    assert.equal(internalName.value, '7');
     callbacks['edit:click']();
     globalThis.fetch = async () => ({ ok: false, json: async () => ({ error: 'Fehler beim Speichern' }) });
     inputs[1].checked = false;

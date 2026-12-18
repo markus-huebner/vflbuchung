@@ -25,13 +25,14 @@ const bookingTypeColorPickerSource = source.slice(
   source.indexOf('function initControls()'),
 );
 const showEventSource = source.slice(source.indexOf('function showEvent('), source.indexOf('function createResourceChip('));
+const bookingDisplayTitleSource = source.slice(source.indexOf('function bookingDisplayTitle('), source.indexOf('function renderPrintCabinTable()'));
 const eventCardSource = source.slice(source.indexOf('function eventCard('), source.indexOf('function isRecurring('));
 const bookingCardSource = source.slice(source.indexOf('function isRecurring('), source.indexOf('function showEvent('));
 const printCabinTableSource = source.slice(
   source.indexOf('function renderPrintCabinTable()'),
   source.indexOf('function eventCard('),
 );
-const bookingTitleSource = source.slice(source.indexOf('function syncCombinedTitle('), source.indexOf('function renderResourceChoices('));
+const bookingTitleSource = source.slice(source.indexOf('function syncVehicleTitle('), source.indexOf('function renderResourceChoices('));
 const bookingFeedbackSource = source.slice(source.indexOf('function bookingError('), source.indexOf('async function submitBooking('));
 const recurrenceFieldsSource = source.slice(source.indexOf('function updateRecurrenceFields('), source.indexOf('function bookingError('));
 const submitBookingSource = source.slice(source.indexOf('async function submitBooking('), source.indexOf('async function saveResourceOrder('));
@@ -165,7 +166,7 @@ function setup() {
     Intl,
     Date,
   });
-  vm.runInContext(showEventSource, context);
+  vm.runInContext(`${bookingDisplayTitleSource}; ${showEventSource}`, context);
   return {
     show: (event) => context.showEvent(event),
     setResourceType: (resourceType) => { context.state.resourceType = resourceType; },
@@ -220,7 +221,7 @@ function setupBookingCard() {
       },
     },
   });
-  vm.runInContext(`${eventCardSource}; ${bookingCardSource}; eventCard; fillBookingCard`, context);
+  vm.runInContext(`${bookingDisplayTitleSource}; ${eventCardSource}; ${bookingCardSource}; eventCard; fillBookingCard`, context);
   return {
     fill: (event) => context.fillBookingCard(wrapper, event),
     setResourceType: (resourceType) => { context.state.resourceType = resourceType; },
@@ -261,7 +262,7 @@ function setupPrintCabinTable(events) {
     document,
     state: { events },
   });
-  vm.runInContext(printCabinTableSource, context);
+  vm.runInContext(`${bookingDisplayTitleSource}; ${printCabinTableSource}`, context);
   return {
     render: () => context.renderPrintCabinTable(),
     days: () => target.children.map(day => {
@@ -336,7 +337,8 @@ function setupBookingSubmission({ kind = 'booking-edit', success = true, request
     state: { date: new Date(2026, 9, 24) },
     localDate: date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
     validateRequiredNonWhitespace() {},
-    syncCombinedTitle() {},
+    syncVehicleTitle() {},
+    syncBookingText() {},
     updateBookingFields() {},
     app: {},
     mailFeedback: {
@@ -676,7 +678,7 @@ test('calendar cards display internal notes as text in both regular and compact 
 test('calendar cards preserve line breaks in multiline titles', () => {
   const card = setupBookingCard();
   card.fill({ ...pitch, title: 'Training\nHinweis' });
-  assert.equal(card.text('strong'), 'U19 – Training\nHinweis');
+  assert.equal(card.text('strong'), 'U19\nTraining\nHinweis');
   assert.match(bookingCardSource, /<strong class="booking-title"><\/strong>/);
   assert.match(styles, /\.booking-title,\s*\.request-details,\s*\.event-notes,\s*\.event-cabins\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/s);
 });
@@ -684,10 +686,22 @@ test('calendar cards preserve line breaks in multiline titles', () => {
 test('event detail and request titles preserve line breaks', () => {
   const ui = setup();
   ui.show({ ...pitch, team_name: 'U19', title: 'Training\nHinweis' });
-  assert.equal(ui.text('title'), 'U19 – Training\nHinweis');
+  assert.equal(ui.text('title'), 'U19\nTraining\nHinweis');
   assert.match(views, /<h2 class="h5 mb-0 booking-title"[^>]*data-event-title/);
-  assert.match(views, /<strong class="booking-title">'\s*\. Security::escape\(\$request\['title'\]\)/);
+  assert.match(views, /<strong class="booking-title">'\s*\. Security::escape\(\$requestTitle/);
   assert.match(views, /class="request-details">'\s*\. Security::escape\(\$date/);
+});
+
+test('calendar separates match teams with a slash and places notes on the next line', () => {
+  const card = setupBookingCard();
+  card.fill({ ...pitch, event_type: 'match', team_name: 'U19', opponent: 'Gäste', title: 'Hinweis' });
+  assert.equal(card.text('strong'), 'U19 / Gäste\nHinweis');
+  card.fill({ ...pitch, event_type: 'match', team_name: 'U19', opponent: null, title: 'Hinweis' });
+  assert.equal(card.text('strong'), 'U19\nHinweis');
+  card.fill({ ...pitch, event_type: 'match', team_name: 'U19', opponent: 'Gäste', title: '' });
+  assert.equal(card.text('strong'), 'U19 / Gäste');
+  card.fill({ ...pitch, event_type: 'training', team_name: 'U19', title: 'Hinweis' });
+  assert.equal(card.text('strong'), 'U19\nHinweis');
 });
 
 test('pending bookings and change proposals use the confirmed fill and dashed borders', () => {
@@ -931,7 +945,7 @@ test('clicking a pitch shows all booking details as text in Berlin time', () => 
   const ui = setup();
   ui.show(pitch);
   assert.equal(ui.dialog.open, true);
-  assert.equal(ui.text('title'), 'U19 – Training');
+  assert.equal(ui.text('title'), 'U19\nTraining');
   assert.equal(ui.text('resources'), 'Platz 1, Platz 2');
   assert.equal(ui.text('cabins'), pitch.cabins);
   assert.equal(ui.text('resource-label'), 'Plätze');
@@ -1107,16 +1121,17 @@ test('new trainer requests select the list row and open the matching calendar en
 });
 
 test('prefilling an unchanged booking title clears stale required-field validity', () => {
-  assert.match(pendingRequestEditorSource, /setCombinedTitle\(bookingForm, combined\)/);
-  assert.match(bookingEditorSource, /setCombinedTitle\(bookingForm, combined\)/);
+  assert.match(pendingRequestEditorSource, /prepareBookingTeam\(bookingForm, data\.team_name \|\| ''\)/);
+  assert.match(bookingEditorSource, /prepareBookingTeam\(bookingForm, data\.team_name \|\| ''\)/);
 
   const context = vm.createContext({});
   const titleHelpers = vm.runInContext(
-    `${bookingTitleSource}; ({ setCombinedTitle, syncCombinedTitle, validateRequiredNonWhitespace })`,
+    `${bookingTitleSource}; ({ setCombinedTitle, syncVehicleTitle, validateRequiredNonWhitespace })`,
     context,
   );
   const field = {
     value: '',
+    required: true,
     dataset: { initialValue: '' },
     validityMessage: '',
     setCustomValidity(message) { this.validityMessage = message; },
@@ -1134,31 +1149,109 @@ test('prefilling an unchanged booking title clears stale required-field validity
 
   titleHelpers.setCombinedTitle(form, 'Unchanged team note');
   assert.equal(field.validityMessage, '');
-  titleHelpers.syncCombinedTitle(form, true);
+  titleHelpers.syncVehicleTitle(form);
   assert.equal(form.elements.title.value, 'Unchanged team note');
 });
 
-test('match title defaults can store the team and opponent separately', () => {
-  const context = vm.createContext({});
-  const titleHelpers = vm.runInContext(
-    `${bookingTitleSource}; ({ syncCombinedTitle })`,
-    context,
-  );
-  const form = {
-    elements: {
-      event_type: { value: 'match' },
-      combined_title: { value: 'U17 / ?', dataset: { initialValue: 'U17 / ?' } },
-      title: { value: '' },
-      team_name: { value: '' },
-    },
+test('team selection controls the optional note and the opponent stays optional', () => {
+  const teamChoice = {};
+  const opponentChoice = {};
+  const titleLabel = {};
+  const title = { value: '', setCustomValidity(message) { this.message = message; } };
+  const opponent = { value: '' };
+  const team = { value: '1' };
+  const elements = {
+    event_type: { value: 'match' }, resource_mode: { value: 'pitch' },
+    team_id: team, opponent, combined_title: title, scope: { value: 'one' },
   };
+  const form = {
+    elements, dataset: { userRole: 'trainer', teamCount: '2' },
+    querySelector(selector) {
+      return ({
+        '[data-booking-team]': teamChoice,
+        '[data-booking-opponent]': opponentChoice,
+        '#booking-title-label': titleLabel,
+        '#booking-dialog-title': {},
+        '[data-booking-submit]': {},
+        '[data-booking-close]': {},
+      })[selector] || null;
+    },
+    querySelectorAll: () => [],
+  };
+  const context = vm.createContext({
+    bookingForm: form, editingBooking: null, editingRequest: null,
+    document: { querySelector: () => null, querySelectorAll: () => [] },
+    validateRequiredNonWhitespace(field) {
+      field.setCustomValidity(!field.required || field.value.trim() ? '' : 'required');
+    },
+    updateRecurrenceFields() {},
+  });
+  const start = source.indexOf('function updateBookingFields()');
+  const end = source.indexOf('function syncGameStartTimeValidity()', start);
+  vm.runInContext(source.slice(start, end), context);
+  context.updateBookingFields();
+  assert.equal(teamChoice.hidden, false);
+  assert.equal(title.required, false);
+  assert.equal(title.message, '');
+  assert.equal(opponentChoice.hidden, false);
+  assert.equal(opponent.required, false);
 
-  titleHelpers.syncCombinedTitle(form, true);
-  assert.equal(form.elements.team_name.value, 'U17');
-  assert.equal(form.elements.title.value, '?');
+  team.value = '';
+  context.updateBookingFields();
+  assert.equal(title.required, true);
+  assert.equal(title.message, 'required');
+  elements.event_type.value = 'training';
+  context.updateBookingFields();
+  assert.equal(opponent.disabled, true);
+  assert.equal(opponentChoice.hidden, true);
+  elements.resource_mode.value = 'bus';
+  elements.event_type.value = 'bus';
+  context.updateBookingFields();
+  assert.equal(teamChoice.hidden, true);
+  assert.equal(title.required, true);
 });
 
-test('switching a new booking to match shows the profile team and opponent default', () => {
+test('editing selects the saved team, including inactive teams, without splitting the note', () => {
+  const options = [
+    { value: '', textContent: 'Keine Mannschaft' },
+    { value: '12', textContent: 'U19' },
+  ];
+  const select = {
+    options, value: '',
+    querySelectorAll: () => options.filter(option => option.dataset?.existingTeam),
+    append(option) { options.push(option); },
+    get selectedOptions() { return options.filter(option => option.value === this.value); },
+  };
+  const context = vm.createContext({
+    document: {
+      createElement: () => ({
+        dataset: {},
+        remove() { options.splice(options.indexOf(this), 1); },
+      }),
+    },
+  });
+  vm.runInContext(bookingTitleSource, context);
+  const form = {
+    elements: {
+      team_id: select, combined_title: { value: 'Hinweis – Details' },
+      title: { value: '' }, team_name: { value: '' },
+    },
+  };
+  context.prepareBookingTeam(form, 'U19');
+  assert.equal(select.value, '12');
+  context.syncBookingText(form);
+  assert.equal(form.elements.team_name.value, 'U19');
+  assert.equal(form.elements.title.value, 'Hinweis – Details');
+  context.prepareBookingTeam(form, 'Alte Mannschaft');
+  assert.equal(select.value, 'existing');
+  context.syncBookingText(form);
+  assert.equal(form.elements.team_name.value, 'Alte Mannschaft');
+  context.prepareBookingTeam(form, '');
+  assert.equal(select.value, '');
+  assert.equal(options.length, 2);
+});
+
+test('switching a new booking to match does not prefill the note', () => {
   const listenerStart = source.indexOf("  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {");
   const listenerEnd = source.indexOf("  document.addEventListener('click',", listenerStart);
   const context = vm.createContext({
@@ -1183,10 +1276,10 @@ test('switching a new booking to match shows the profile team and opponent defau
 
   vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
   vm.runInContext(source.slice(listenerStart, listenerEnd), context);
-  assert.equal(context.bookingForm.elements.combined_title.value, 'U17 / ?');
+  assert.equal(context.bookingForm.elements.combined_title.value, '');
 });
 
-test('switching away from match restores the non-match profile team default', () => {
+test('switching away from match leaves the default note empty', () => {
   const listenerStart = source.indexOf("  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {");
   const listenerEnd = source.indexOf("  document.addEventListener('click',", listenerStart);
   const context = vm.createContext({
@@ -1211,10 +1304,10 @@ test('switching away from match restores the non-match profile team default', ()
 
   vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
   vm.runInContext(source.slice(listenerStart, listenerEnd), context);
-  assert.equal(context.bookingForm.elements.combined_title.value, 'U17');
+  assert.equal(context.bookingForm.elements.combined_title.value, '');
 });
 
-test('new bookings use the profile team for every non-match category and preserve edited titles', () => {
+test('new bookings start with an empty note and preserve edited notes', () => {
   const menuStart = source.indexOf("  const bookingMenu = document.querySelector('#booking-create-menu');");
   const menuEnd = source.indexOf('  async function openPendingRequestEditor(', menuStart);
   const listenerStart = source.indexOf("  bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {");
@@ -1245,6 +1338,7 @@ test('new bookings use the profile team for every non-match category and preserv
       bookingDefaultDuration: () => 90, state: { date: new Date() },
       localDate: () => '2026-01-01', berlinDateTimeInput: () => '2026-01-01T10:00',
       updateBookingFields() {}, renderResourceChoices() {},
+      prepareBookingTeam() {},
       setCombinedTitle(target, value) {
         target.elements.combined_title.value = value;
         target.elements.combined_title.dataset.initialValue = value;
@@ -1256,13 +1350,14 @@ test('new bookings use the profile team for every non-match category and preserv
     for (const type of ['training', 'external', 'tournament', 'bus']) {
       button.dataset.eventType = type;
       open();
-      assert.equal(form.elements.combined_title.value, 'U17', `${role}: opening ${type}`);
+      const expected = type === 'bus' && role !== 'trainer' ? 'U17' : '';
+      assert.equal(form.elements.combined_title.value, expected, `${role}: opening ${type}`);
       form.elements.event_type.value = 'match';
       change();
-      assert.equal(form.elements.combined_title.value, 'U17 / ?');
+      assert.equal(form.elements.combined_title.value, '');
       form.elements.event_type.value = type;
       change();
-      assert.equal(form.elements.combined_title.value, 'U17', `${role}: switching to ${type}`);
+      assert.equal(form.elements.combined_title.value, expected, `${role}: switching to ${type}`);
     }
     form.elements.combined_title.value = 'Individueller Text';
     form.elements.event_type.value = 'match';
@@ -1271,7 +1366,7 @@ test('new bookings use the profile team for every non-match category and preserv
     form.dataset.userTeam = '';
     button.dataset.eventType = 'match';
     open();
-    assert.equal(form.elements.combined_title.value, 'Mannschaft / ?');
+    assert.equal(form.elements.combined_title.value, '');
     form.elements.event_type.value = 'training';
     change();
     assert.equal(form.elements.combined_title.value, '');
@@ -1609,11 +1704,13 @@ test('user editor locks unavailable status and the signed-in administrator role'
   ];
   const buttons = scenarios.map(({ self, status, password }) => ({
     dataset: { userId: '1', userName: 'Name', userEmail: '',
-      userUsername: 'user', userRole: 'admin', userStatus: status, userSelf: self, userHasPassword: password },
+      userUsername: 'user', userRole: 'admin', userStatus: status, userSelf: self, userHasPassword: password,
+      userTeamIds: '[2,3]' },
     addEventListener: (_, listener) => listeners.push(listener),
   }));
   const dialog = { showModal() {} };
-  const form = { querySelector: key => fields[key] };
+  const teams = [{ value: '1', checked: true }, { value: '2', checked: false }, { value: '3', checked: false }];
+  const form = { querySelector: key => fields[key], querySelectorAll: () => teams };
   const document = {
     querySelector: key => key === '#user-edit-dialog' ? dialog : form,
     querySelectorAll: () => buttons,
@@ -1621,6 +1718,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
   vm.runInNewContext(snippet, { document });
   listeners.forEach((listener, index) => {
     listener();
+    assert.deepEqual(teams.map(team => team.checked), [false, true, true]);
     const scenario = scenarios[index];
     assert.equal(fields['[name="status"]'].disabled, scenario.statusLocked);
     assert.equal(fields['#user-edit-locked-status'].disabled, !scenario.statusLocked);
@@ -1708,7 +1806,7 @@ test('vehicle details retain the title and both dates without removed fields', (
   const ui = setup();
   ui.show({
     ...pitch, event_type: 'bus', title: 'Auswärtsfahrt', team_name: null,
-    display_title: 'Turnier', destination: 'Berlin', purpose: 'Turnier', driver_name: 'Max',
+    display_title: 'Auswärtsfahrt', destination: 'Berlin', purpose: 'Turnier', driver_name: 'Max',
     end: '2026-10-26T09:00:00Z',
   });
   assert.equal(ui.text('title'), 'Auswärtsfahrt');
@@ -1760,7 +1858,7 @@ test('cabin calendar downloads a PDF with the cabin print layout', () => {
   assert.match(cabinPdf, /return \[\$cabin, \$period, \$title, \$type\]/);
   assert.match(cabinPdf, /bookingValues\(\$booking, false\)/);
   assert.doesNotMatch(cabinPdf, /drawCabinHeading|CABIN_HEADING_HEIGHT/);
-  assert.match(source, /function renderPrintCabinTable\(\)[\s\S]*?event\.resource_name[\s\S]*?event\.title \|\| event\.display_title/);
+  assert.match(source, /function renderPrintCabinTable\(\)[\s\S]*?event\.resource_name[\s\S]*?bookingDisplayTitle\(event/);
   assert.doesNotMatch(printCabinTableSource, /event\.status/);
   assert.match(printCabinTableSource, /weekday: 'long'/);
   assert.match(printCabinTableSource, /calendar-print-day[\s\S]*?calendar-print-date/);
@@ -1814,8 +1912,8 @@ test('cabin print table lists each cabin once per section and groups by date', (
       columnWidths: ['18%', '18%', '44%', '20%'],
       separatorRows: [1],
       rows: [
-        ['Kabine 1', '16:00–17:00', 'U19 – Training', 'Training'],
-        ['Kabine 2', '14:00–15:30', 'U17 – Heimspiel – Heim', 'Spiel'],
+        ['Kabine 1', '16:00–17:00', 'U19\nTraining', 'Training'],
+        ['Kabine 2', '14:00–15:30', 'U17\nHeimspiel – Heim', 'Spiel'],
         ['', 'Dienstag, 24.11.2026 23:30 – Mittwoch, 25.11.2026 01:15', 'Übernachtung', 'Spiel'],
       ],
     },
@@ -1826,7 +1924,7 @@ test('cabin print table lists each cabin once per section and groups by date', (
       columnWidths: ['18%', '18%', '44%', '20%'],
       separatorRows: [],
       rows: [
-        ['Kabine 1', '09:00–10:00', 'U13 – Training', 'Training'],
+        ['Kabine 1', '09:00–10:00', 'U13\nTraining', 'Training'],
       ],
     },
   ]);

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('booking-edit.php', 'booking-cancel.php', 'cabin-standard.php', 'booking-timing.php', 'spielplus-import.php', 'delete-all.php')]
+    [ValidateSet('booking-edit.php', 'booking-cancel.php', 'cabin-standard.php', 'booking-timing.php', 'spielplus-import.php', 'spielplus-team-import.php', 'team-management.php', 'team-permissions.php', 'delete-all.php')]
     [string]$TestFile = 'booking-edit.php'
 )
 
@@ -36,7 +36,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not install the isolated test schema." }
     $testDirectory = Join-Path (Get-Location).Path 'tests'
     docker compose run --rm --no-deps -T --volume "${testDirectory}:/var/www/app/tests:ro" -e "DB_NAME=$testDatabase" web php "tests/$TestFile"
-    if ($LASTEXITCODE -ne 0) { throw "Booking editing checks failed." }
+    if ($LASTEXITCODE -ne 0) { throw "Integration checks failed." }
 } finally {
     $cleanupExitCode = 0
     if ($created) {

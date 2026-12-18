@@ -1,6 +1,6 @@
 # Anleitung für Verwalter und Admins
 
-Verwalter können Buchungen anlegen, Anfragen bearbeiten und bestätigte Termine verwalten. Admins können das ebenfalls und zusätzlich Benutzer, Ressourcen und Buchungsarten administrieren. Eine separate [Anleitung zum SpielPlus-Import](/anleitung/spielplus-import/) beschreibt den Export und Import von Spielterminen.
+Verwalter können Buchungen anlegen, Anfragen bearbeiten, bestätigte Termine und Mannschaften verwalten. Admins können das ebenfalls und zusätzlich Benutzer, Ressourcen und Buchungsarten administrieren. Eine separate [Anleitung zum SpielPlus-Import](/anleitung/spielplus-import/) beschreibt den Export und Import von Spielterminen.
 
 ## Kalender und Anfrageübersicht
 
@@ -16,11 +16,11 @@ Klicke auf **+ Buchung** (auf kleinen Bildschirmen **+**) und wähle **Platzbuch
 
 Bei einer Platzbelegung lassen sich neben verwalteten Ressourcen auch **eigene Platz- und Kabinennamen als Freitext** eingeben. Im Platzfeld kannst du einen Vorschlag auswählen oder einen Namen eintippen, zum Beispiel „Trainingsplatz West“. Ein Tippen ins Feld öffnet die Vorschlagsliste; beim Schreiben werden die Vorschläge gefiltert. Mit **Platz hinzufügen** ergänzt du weitere Platzzeilen. Unter **Kabinen (optional)** lassen sich über **Kabine hinzufügen** ebenfalls zusätzliche Zeilen anlegen; gib den Kabinennamen direkt ein und optional einen Belegungstext wie „Heim“, „Gast“ oder „Schiedsrichter“.
 
-![Spielbuchung mit dem Vorgabetext „U17 / ?“ und frei eingegebenen Platz- und Kabinennamen](bilder/admin-platz-kabine-freitext-dialog.png)
+![Spielbuchung mit frei eingegebenen Platz- und Kabinennamen](bilder/admin-platz-kabine-freitext-dialog.png)
 
 Freie Namen werden als buchungsbezogene Ressourcen gespeichert und im gebuchten Zeitraum im passenden Kalender angezeigt. Sie erscheinen nicht als regulär verwaltete Ressource in den Einstellungen und stehen Trainern nicht zur Auswahl. Wenn ein Name dauerhaft verwaltet werden soll, lege ihn in den Einstellungen unter **Plätze** oder **Kabinen** an; ein bereits verwendeter buchungsbezogener Name wird dabei übernommen und seine Buchungen bleiben erhalten. Trainer können keine freien Namen eingeben; ihre Platzfelder erlauben nur die Auswahl vorhandener Plätze.
 
-Die Kategorie beginnt mit **Training**. Wähle **Spiel** oder **Extern**, wenn du eine andere Buchungsart anlegen möchtest. Ist im Profil eine Mannschaft hinterlegt, wird sie als Vorgabewert für die Mannschaft übernommen; bei Spielen lautet der Vorgabetext „Mannschaft / ?“. Ergänze Datum und Uhrzeit. Training ist standardmäßig 90 Minuten, Spiele 2,5 Stunden und Turniere 4 Stunden lang. Bei Spielen wird zusätzlich der verpflichtende Anstoß erfasst und in den Termindetails angezeigt. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Für mehrere Tage aktiviere **mehrtägig** und gib das Enddatum an. Bei einer Fahrzeugbuchung wählst du das Fahrzeug und gibst Mannschaft/Hinweis sowie den Zeitraum an; die Standarddauer beträgt 5 Stunden. Interne Notizen sind öffentlich nicht sichtbar. Platzserien können täglich, wöchentlich, monatlich oder jährlich wiederkehren; lege Intervall sowie Enddatum oder Terminanzahl fest. Eine Serie ist auf 5.000 Termine begrenzt. Bei einer Serie behält jeder Termin die Dauer des ersten Termins. Zeitliche Überschneidungen werden nicht verhindert.
+Die Kategorie beginnt mit **Training**. Wähle bei Bedarf eine andere Kategorie und eine aktive **Mannschaft** aus. Bei Spielen kannst du optional den **Gegner** angeben. Der **Hinweis** ist optional, wenn eine Mannschaft ausgewählt wurde, sonst erforderlich. Im Belegungsplan stehen Mannschaft und Gegner bei Spielen durch „/“ getrennt; der Hinweis erscheint in der nächsten Zeile. Ergänze Datum und Uhrzeit. Training ist standardmäßig 90 Minuten, Spiele 2,5 Stunden und Turniere 4 Stunden lang. Bei Spielen wird zusätzlich der verpflichtende Anstoß erfasst und in den Termindetails angezeigt. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Für mehrere Tage aktiviere **mehrtägig** und gib das Enddatum an. Bei einer Fahrzeugbuchung wählst du das Fahrzeug und gibst einen Hinweis sowie den Zeitraum an; die Standarddauer beträgt 5 Stunden. Interne Notizen sind öffentlich nicht sichtbar. Platzserien können täglich, wöchentlich, monatlich oder jährlich wiederkehren; lege Intervall sowie Enddatum oder Terminanzahl fest. Eine Serie ist auf 5.000 Termine begrenzt. Bei einer Serie behält jeder Termin die Dauer des ersten Termins. Zeitliche Überschneidungen werden nicht verhindert.
 
 Ein eigener Platz- oder Kabinenname muss zwischen 1 und 120 Zeichen lang sein. Wähle **Platz hinzufügen** oder **Kabine hinzufügen**, wenn eine Buchung mehrere Ressourcen benötigt. Dieselbe Ressource kann innerhalb einer Buchung nicht doppelt zugeordnet werden.
 
@@ -36,11 +36,15 @@ Wähle **Freigeben**, um die angezeigten Angaben zu bestätigen. Mit **Ablehnen*
 
 ## Bestätigte Buchungen verwalten
 
-Öffne einen bestätigten Kalendereintrag und wähle **Ändern**, um Termin, Kategorie, Plätze, Kabinen, Fahrzeug, Wiederholung oder interne Notiz zu bearbeiten. Bei Serienterminen bestimmst du, ob die Änderung nur diesen Termin oder diesen und zukünftige Termine betrifft. Nach erfolgreichem Speichern wird der Kalender aktualisiert. Beim Löschen einer Serie wählst du ebenfalls den Umfang; anschließend bestätigst du die Löschung. Wird der letzte Platz einer Platzbuchung entfernt, wird auch der Termin mit seinen Kabinenzuordnungen gelöscht.
+Öffne einen bestätigten Kalendereintrag und wähle **Ändern**, um Termin, Kategorie, Mannschaft, Gegner, Hinweis, Plätze, Kabinen, Fahrzeug, Wiederholung oder interne Notiz zu bearbeiten. Die bisherige Mannschaft bleibt ausgewählt, auch wenn sie inzwischen nicht mehr aktiv ist. Bei Serienterminen bestimmst du, ob die Änderung nur diesen Termin oder diesen und zukünftige Termine betrifft. Nach erfolgreichem Speichern wird der Kalender aktualisiert. Beim Löschen einer Serie wählst du ebenfalls den Umfang; anschließend bestätigst du die Löschung. Wird der letzte Platz einer Platzbuchung entfernt, wird auch der Termin mit seinen Kabinenzuordnungen gelöscht.
 
 Direkt angelegte Buchungen erscheinen nicht in der Anfrageübersicht. Wenn eine Aktion eine E-Mail-Benachrichtigung auslöst, zeigt die Anwendung während der Verarbeitung einen Wartehinweis und danach Erfolg oder einen Versandfehler an. Ein Versandfehler macht eine bereits gespeicherte Buchung nicht rückgängig.
 
 Verwalter und Admins finden im Zahnrad-Menü unter **Einstellungen → Zeitraum löschen** die Funktion, Termine nach Von- und Bis-Datum zu löschen. Maßgeblich ist der lokale Buchungsbeginn; beide Datumsgrenzen sind eingeschlossen. Verwalter können dort ausschließlich **Importierte SpielPlus-Spiele** im gewählten Zeitraum löschen. Wähle diese Option aus und bestätige die Löschung zweimal. Die Herkunft wird erst seit Einführung dieser Auswahl gespeichert: Frühere Importe lassen sich nicht zuverlässig erkennen und sind ausgenommen. Admins können zusätzlich alle Termine, nur bestätigte Buchungen oder nur offene Anfragen im Zeitraum löschen. Außerdem können Admins mit **Alle Termine in der Datenbank löschen (ohne Zeitraum)** sämtliche Termine einschließlich offener und abgeschlossener Anfragen entfernen. Jede Löschung ist dauerhaft und versendet keine E-Mails.
+
+## Mannschaften verwalten
+
+Verwalter und Admins öffnen die Mannschaftsliste über **Einstellungen → Mannschaften**. Die Tabelle zeigt Namen, zugeordnete Personen und Status. Über **+** legst du Mannschaften in einem Dialog an; mit den Aktionsbuttons kannst du sie bearbeiten, aktivieren, deaktivieren oder löschen. Beim Anlegen und Bearbeiten kannst du Personen nach Name oder Benutzername suchen und durch Anklicken ihrer Zeile zuordnen oder abwählen. **Nur Zugeordnete** zeigt die aktuelle Auswahl; sie bleibt auch beim Ändern der Suche erhalten. Deaktivierte Mannschaften stehen für neue Traineranfragen nicht zur Auswahl. Beim Löschen werden ihre Zuordnungen entfernt; bestehende Buchungen behalten ihren Mannschaftsnamen.
 
 ## Admin: Benutzer und Ressourcen
 
@@ -48,7 +52,7 @@ Das Zahnrad neben dem Benutzernamen öffnet die Einstellungen. Die Menüpunkte s
 
 ### Benutzerverwaltung
 
-Unter **Benutzerverwaltung** kannst du nach Name, Benutzername oder E-Mail suchen, Benutzer einladen, Benutzer ohne E-Mail-Adresse anlegen, Rollen und Kontostatus verwalten sowie Passwörter zurücksetzen. Die Übersicht zeigt auch die im Profil hinterlegte Mannschaft. Beim Einladen wird ein Link zum selbstständigen Einrichten des Passworts verschickt. Beim Anlegen ohne E-Mail-Adresse vergibst du ein Startpasswort. Bei beiden Wegen kannst du optional eine Mannschaft hinterlegen. Ist im Profil eine Mannschaft gespeichert, wird sie bei Platzbuchungen als Vorgabewert übernommen. Der letzte aktive Admin kann nicht gelöscht werden. Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie bestehen.
+Unter **Benutzerverwaltung** kannst du nach Name, Benutzername oder E-Mail suchen, Benutzer einladen, Benutzer ohne E-Mail-Adresse anlegen, Rollen und Kontostatus verwalten sowie Passwörter zurücksetzen. Dabei lassen sich mehrere Mannschaften aus der Liste zuordnen. Beim Einladen wird ein Link zum selbstständigen Einrichten des Passworts verschickt. Beim Anlegen ohne E-Mail-Adresse vergibst du ein Startpasswort. Der letzte aktive Admin kann nicht gelöscht werden. Beim Löschen eines Benutzers bleiben Buchungen und Buchungshistorie bestehen.
 
 ### Plätze, Fahrzeuge und Kabinen
 
@@ -62,10 +66,10 @@ Unter **Buchungsarten** kannst du die verfügbaren Kategorien konfigurieren. Die
 
 ## Profil und Kalenderausgabe
 
-**Mein Profil** im Benutzermenü ermöglicht allen angemeldeten Benutzern, Namen, Mannschaft und E-Mail-Adresse in einem Dialog zu ändern. Der Benutzername kann dort nicht geändert werden. Über **Passwort ändern** im Benutzermenü können alle angemeldeten Benutzer in einem Dialog mit ihrem aktuellen Passwort ein neues Passwort festlegen.
+**Mein Profil** im Benutzermenü ermöglicht allen angemeldeten Benutzern, Namen, Mannschaften und E-Mail-Adresse in einem Dialog zu ändern. Der Benutzername kann dort nicht geändert werden. Über **Passwort ändern** im Benutzermenü können alle angemeldeten Benutzer in einem Dialog mit ihrem aktuellen Passwort ein neues Passwort festlegen.
 
 In der Kabinenansicht kannst du über die PDF-Schaltfläche das Standard- oder Turnierformat für den gewählten Tag beziehungsweise die Woche ausgeben.
 
 ## Unterschiede zwischen Verwalter und Admin
 
-Verwalter können Platz-, Kabinen- und Fahrzeugbelegungen verwalten sowie Anfragen freigeben oder ablehnen. Admins haben zusätzlich Zugriff auf Benutzerverwaltung, Ressourcen, Buchungsarten und das Löschen von Terminen nach Zeitraum. Die Registrierungsanleitung ist separat unter [Registrierungsprozess](/anleitung/registrierung/) verfügbar.
+Verwalter können Mannschaften und Platz-, Kabinen- und Fahrzeugbelegungen verwalten sowie Anfragen freigeben oder ablehnen. Admins haben zusätzlich Zugriff auf Benutzerverwaltung, Ressourcen, Buchungsarten und weitere Optionen zum Löschen von Terminen nach Zeitraum. Die Registrierungsanleitung ist separat unter [Registrierungsprozess](/anleitung/registrierung/) verfügbar.

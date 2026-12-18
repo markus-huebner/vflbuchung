@@ -17,6 +17,7 @@ import { initTimePicker } from './time-picker.mjs';
 import { createSuggestionPicker } from './suggestion-picker.mjs';
 import { calendarCabins, calendarPitches, sortCabins } from './cabin-resources.mjs';
 import { initUserSearch } from './user-search.mjs';
+import { initTeamUserPicker } from './team-user-picker.mjs';
 import { initPasswordDialogs } from './password-dialogs.mjs';
 import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
 import { initSpielplusPreview } from './spielplus-preview.mjs';
@@ -345,6 +346,16 @@ function renderCalendar() {
   }
 }
 
+function bookingDisplayTitle(event, cabinLabel = '') {
+  const heading = [
+    String(event.team_name || '').trim(),
+    event.event_type === 'match' ? String(event.opponent || '').trim() : '',
+  ].filter(Boolean).join(' / ');
+  const note = String(event.title ?? event.display_title ?? '').trim();
+  const title = [heading, note].filter(Boolean).join('\n');
+  return [title, cabinLabel].filter(Boolean).join(' – ');
+}
+
 function renderPrintCabinTable() {
   const target = document.querySelector('[data-calendar-print-days]');
   if (!target) return;
@@ -418,7 +429,7 @@ function renderPrintCabinTable() {
     const type = event.event_type_name
       || bookingTypeInfo(event.event_type)?.name
       || (event.event_type === 'bus' ? 'Fahrzeug' : event.event_type || 'Belegung');
-    const title = [event.team_name, event.title || event.display_title, event.cabin_label].filter(Boolean).join(' – ');
+    const title = bookingDisplayTitle(event, event.cabin_label);
     const row = document.createElement('tr');
     if (cabinChanged) row.className = 'calendar-print-cabin-separator';
     for (const value of [
@@ -494,10 +505,9 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
     event.is_change_proposal ? 'Änderung angefragt' : event.status === 'pending' ? 'Anfrage' : '',
   ].filter(Boolean).join(' · ');
   category.hidden = !category.textContent;
-  wrapper.querySelector('strong').textContent = [
-    event.team_name, event.title || event.display_title,
-    state.resourceType === 'cabin' ? event.cabin_label : '',
-  ].filter(Boolean).join(' – ');
+  wrapper.querySelector('strong').textContent = bookingDisplayTitle(
+    event, state.resourceType === 'cabin' ? event.cabin_label : '',
+  );
   wrapper.querySelector('.booking-time').textContent = visibleRange?.allDay
     ? 'Ganztägig'
     : `${formatTime(visibleRange?.start || event.start)}–${formatTime(visibleRange?.end || event.end)}`;
@@ -772,10 +782,7 @@ function showEvent(event) {
     });
   };
   const hasValue = value => Boolean(String(value || '').trim());
-  set('[data-event-title]', [
-    event.team_name, event.title || event.display_title,
-    state.resourceType === 'cabin' ? event.cabin_label : '',
-  ].filter(Boolean).join(' – '));
+  set('[data-event-title]', bookingDisplayTitle(event, state.resourceType === 'cabin' ? event.cabin_label : ''));
   set('[data-event-resources]', event.resource_names || event.resource_name);
   const resourceLabel = detailsDialog.querySelector('[data-event-resource-label]');
   if (resourceLabel) {
@@ -945,35 +952,38 @@ function createResourceChip(resource, fieldName, initiallySelected = false, sing
   return wrapper;
 }
 
-function syncCombinedTitle(form, allowTeamName = true) {
-  const combinedField = form.elements.combined_title;
-  if (combinedField.value === combinedField.dataset.initialValue
-    && combinedField.value.trim() !== '' && form.elements.title.value.trim() !== ''
-    && (allowTeamName || form.elements.team_name.value.trim() === '')) return;
+function syncVehicleTitle(form) {
+  form.elements.team_name.value = '';
+  form.elements.title.value = form.elements.combined_title.value.trim();
+}
 
-  const combinedTitle = combinedField.value;
-  if (!allowTeamName) {
-    form.elements.team_name.value = '';
-    form.elements.title.value = combinedTitle.trim();
-    return;
-  }
-
-  const separator = form.elements.event_type?.value === 'match' && !combinedTitle.includes(' – ')
-    ? ' / '
-    : ' – ';
-  const separatorIndex = combinedTitle.indexOf(separator);
-  if (separatorIndex === -1 || combinedTitle.slice(separatorIndex + separator.length).trim() === '') {
-    form.elements.team_name.value = '';
-    form.elements.title.value = combinedTitle.trim();
+function prepareBookingTeam(form, teamName = '') {
+  const select = form.elements.team_id;
+  select.querySelectorAll('[data-existing-team]').forEach(option => option.remove());
+  const team = [...select.options].find(option => option.value && option.textContent === teamName);
+  if (team) {
+    select.value = team.value;
+  } else if (teamName) {
+    const option = document.createElement('option');
+    option.value = 'existing';
+    option.textContent = teamName;
+    option.dataset.existingTeam = 'true';
+    select.append(option);
+    select.value = option.value;
   } else {
-    form.elements.team_name.value = combinedTitle.slice(0, separatorIndex).trim();
-    form.elements.title.value = combinedTitle.slice(separatorIndex + separator.length).trim();
+    select.value = '';
   }
+}
+
+function syncBookingText(form) {
+  form.elements.title.value = form.elements.combined_title.value.trim();
+  const select = form.elements.team_id;
+  form.elements.team_name.value = select.value ? select.selectedOptions[0].textContent : '';
 }
 
 function validateRequiredNonWhitespace(field) {
   const hasNonWhitespace = /[^\s\p{Z}]/u.test(field.value);
-  field.setCustomValidity(hasNonWhitespace ? '' : 'Bitte gib eine Mannschaft oder einen Hinweis an.');
+  field.setCustomValidity(!field.required || hasNonWhitespace ? '' : 'Bitte gib eine Mannschaft oder einen Hinweis an.');
 }
 
 function setCombinedTitle(form, value) {
@@ -984,8 +994,9 @@ function setCombinedTitle(form, value) {
 }
 
 function defaultBookingTitle(form, eventType) {
-  const teamName = (form.dataset.userTeam || '').trim();
-  return eventType === 'match' ? `${teamName || 'Mannschaft'} / ?` : teamName;
+  return eventType === 'bus' && form.dataset.userRole !== 'trainer'
+    ? (form.dataset.userTeam || '').trim()
+    : '';
 }
 
 function initRequiredNonWhitespace(form) {
@@ -1219,6 +1230,27 @@ function updateBookingFields() {
   const resourceMode = bookingForm?.elements.resource_mode?.value || 'pitch';
   const requestEdit = Boolean(editingRequest);
   const editing = Boolean(editingBooking) || requestEdit;
+  const teamChoice = bookingForm?.querySelector('[data-booking-team]');
+  if (teamChoice) {
+    const show = resourceMode === 'pitch';
+    teamChoice.hidden = !show;
+    bookingForm.elements.team_id.disabled = !show;
+    bookingForm.elements.team_id.required = show && bookingForm.dataset.userRole === 'trainer'
+      && Number(bookingForm.dataset.teamCount) > 0 && ['training', 'match'].includes(eventType)
+      && (!editing || Boolean((editingRequest || editingBooking)?.team_name));
+    const title = bookingForm.elements.combined_title;
+    title.required = !show || !bookingForm.elements.team_id.value;
+    validateRequiredNonWhitespace(title);
+    bookingForm.querySelector('#booking-title-label').textContent = 'Hinweis';
+  }
+  const opponentChoice = bookingForm?.querySelector('[data-booking-opponent]');
+  if (opponentChoice) {
+    const show = resourceMode === 'pitch' && eventType === 'match';
+    const opponent = bookingForm.elements.opponent;
+    opponentChoice.hidden = !show;
+    opponent.disabled = !show || Boolean(editingBooking?.is_trainer_change && editingBooking.original_event_type !== 'match');
+    opponent.required = false;
+  }
   const eventTypeChoice = document.querySelector('#booking-event-type-choice');
   if (eventTypeChoice) eventTypeChoice.hidden = resourceMode !== 'pitch';
   document.querySelectorAll('[data-event-type-field]').forEach((element) => {
@@ -1269,8 +1301,7 @@ function updateBookingFields() {
     submit.textContent = saved ? 'Gespeichert' : 'Speichern';
     submit.disabled = saved;
     bookingForm.querySelector('[data-booking-close]').textContent = saved ? 'Schließen' : 'Abbrechen';
-    bookingForm.elements.combined_title.maxLength =
-      editing && ['training', 'match'].includes(eventType) ? 303 : 180;
+    bookingForm.elements.combined_title.maxLength = 180;
   }
   updateRecurrenceFields();
 }
@@ -1357,10 +1388,10 @@ async function submitBooking(event) {
   const resourceType = eventType === 'bus' ? 'bus' : bookingForm.elements.resource_mode.value;
   const isRequestEdit = Boolean(editingRequest);
   const editing = Boolean(editingBooking) || isRequestEdit;
-  const trainerTeamRequest = bookingForm.dataset.userRole === 'trainer'
-    && Boolean((bookingForm.dataset.userTeam || '').trim())
-    && ['training', 'match'].includes(eventType);
-  syncCombinedTitle(bookingForm, (editing || trainerTeamRequest) && ['training', 'match'].includes(eventType));
+  if (resourceType === 'pitch' || (editingBooking?.is_trainer_change && editingBooking.original_resource_mode === 'pitch')) {
+    syncBookingText(bookingForm);
+  }
+  else syncVehicleTitle(bookingForm);
   const selectedResource = resourceType === 'bus'
     ? bookingForm.querySelector('[data-resource-choice][data-resource-kind="bus"][aria-pressed="true"]')
     : bookingForm.querySelector('.pitch-row');
@@ -1405,6 +1436,10 @@ async function submitBooking(event) {
       formData.set('original_title', editingBooking.title || '');
       formData.set('original_team_name', editingBooking.team_name || '');
       formData.set('original_private_notes', editingBooking.private_notes || '');
+      if (resourceType === 'pitch' || editingBooking.original_resource_mode === 'pitch') {
+        formData.set('structured_text', '1');
+        formData.set('original_opponent', editingBooking.opponent || '');
+      }
     }
     const response = await fetch(`/?api=${api}`, {
       method: 'POST', body: formData, headers: { Accept: 'application/json' },
@@ -1474,12 +1509,13 @@ async function submitBooking(event) {
 }
 
 async function saveResourceOrder(group, previousRows) {
-  const status = document.querySelector('#resource-order-status');
+  const isTeamOrder = group.dataset.resourceOrderGroup === 'teams';
+  const status = document.querySelector(isTeamOrder ? '#team-order-status' : '#resource-order-status');
   const formData = new FormData();
   formData.append('_csrf', group.dataset.csrfToken || app.csrfToken || '');
-  formData.append('category', group.dataset.resourceOrderGroup || '');
+  if (!isTeamOrder) formData.append('category', group.dataset.resourceOrderGroup || '');
   group.querySelectorAll('[data-resource-row]').forEach((row) => {
-    formData.append('resource_ids[]', row.dataset.resourceId);
+    formData.append(isTeamOrder ? 'team_ids[]' : 'resource_ids[]', row.dataset.resourceId);
   });
 
   group.setAttribute('aria-busy', 'true');
@@ -1488,10 +1524,12 @@ async function saveResourceOrder(group, previousRows) {
     status.textContent = 'Reihenfolge wird gespeichert …';
   }
   try {
-    const response = await fetch('/?api=resource-reorder', { method: 'POST', body: formData });
+    const response = await fetch(`/?api=${isTeamOrder ? 'team-reorder' : 'resource-reorder'}`, { method: 'POST', body: formData });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Die Reihenfolge konnte nicht gespeichert werden.');
-    if (status) status.textContent = 'Reihenfolge gespeichert. Sie wird auch im Kalender verwendet.';
+    if (status) status.textContent = isTeamOrder
+      ? 'Reihenfolge gespeichert.'
+      : 'Reihenfolge gespeichert. Sie wird auch im Kalender verwendet.';
   } catch (error) {
     previousRows.forEach((row) => group.append(row));
     if (status) {
@@ -1907,6 +1945,56 @@ function initControls() {
       resourceEditDialog.showModal();
     });
   });
+  const teamCreateDialog = document.querySelector('#team-create-dialog');
+  const teamCreatePickerRoot = teamCreateDialog?.querySelector('[data-team-user-picker]');
+  if (teamCreatePickerRoot) initTeamUserPicker(teamCreatePickerRoot);
+  document.querySelector('[data-team-create]')?.addEventListener('click', () => {
+    teamCreateDialog?.showModal();
+    teamCreateDialog?.querySelector('[name="name"]')?.focus();
+  });
+  if (teamCreateDialog?.hasAttribute('data-open-on-load')) {
+    teamCreateDialog.showModal();
+  }
+  const teamEditDialog = document.querySelector('#team-edit-dialog');
+  const teamEditForm = document.querySelector('#team-edit-form');
+  const teamEditPickerRoot = teamEditForm?.querySelector('[data-team-user-picker]');
+  const teamEditPicker = teamEditPickerRoot ? initTeamUserPicker(teamEditPickerRoot) : null;
+  const editTeamButtons = [...document.querySelectorAll('[data-team-edit]')];
+  const openTeamEditor = (button, restore = null) => {
+    const idField = teamEditForm?.querySelector('[name="id"]');
+    const nameField = teamEditForm?.querySelector('[name="name"]');
+    const activeField = teamEditForm?.querySelector('[name="is_active"]');
+    if (!teamEditDialog || !idField || !nameField || !activeField) return;
+    idField.value = button.dataset.teamId;
+    nameField.value = restore ? restore.name : button.dataset.teamName;
+    activeField.checked = restore ? restore.is_active : button.dataset.teamActive === '1';
+    const userIds = (restore ? restore.user_ids : JSON.parse(button.dataset.teamUserIds || '[]')).map(String);
+    teamEditForm.querySelectorAll('[name="user_ids[]"]').forEach((input) => {
+      input.checked = userIds.includes(input.value);
+    });
+    teamEditPicker?.resetFilter();
+    teamEditDialog.showModal();
+    nameField.focus();
+  };
+  editTeamButtons.forEach((button) => {
+    button.addEventListener('click', () => openTeamEditor(button));
+  });
+  if (teamEditDialog?.dataset?.restore) {
+    const restore = JSON.parse(teamEditDialog.dataset.restore);
+    const button = editTeamButtons.find((item) => item.dataset.teamId === String(restore.id));
+    if (button) openTeamEditor(button, restore);
+  }
+  const teamDeleteDialog = document.querySelector('#team-delete-dialog');
+  document.querySelectorAll('[data-team-delete]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const idField = teamDeleteDialog?.querySelector('[name="id"]');
+      const nameField = teamDeleteDialog?.querySelector('#team-delete-name');
+      if (!teamDeleteDialog || !idField || !nameField) return;
+      idField.value = button.dataset.teamId;
+      nameField.textContent = button.dataset.teamName;
+      teamDeleteDialog.showModal();
+    });
+  });
   const deleteUserDialog = document.querySelector('#delete-user-dialog');
   document.querySelectorAll('[data-delete-user]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1924,7 +2012,6 @@ function initControls() {
     button.addEventListener('click', () => {
       const idField = userEditForm?.querySelector('[name="id"]');
       const nameField = userEditForm?.querySelector('[name="name"]');
-      const teamNameField = userEditForm?.querySelector('[name="team_name"]');
       const emailField = userEditForm?.querySelector('[name="email"]');
       const usernameField = userEditForm?.querySelector('#user-edit-username');
       const roleField = userEditForm?.querySelector('[name="role"]');
@@ -1934,12 +2021,15 @@ function initControls() {
       const selfRoleHint = userEditForm?.querySelector('#user-edit-self-role-hint');
       const selfStatusHint = userEditForm?.querySelector('#user-edit-self-status-hint');
       const passwordStatusHint = userEditForm?.querySelector('#user-edit-password-status-hint');
-      if (!userEditDialog || !idField || !nameField || !teamNameField
+      if (!userEditDialog || !idField || !nameField
         || !emailField || !usernameField || !roleField || !statusField || !lockedRole || !lockedStatus) return;
 
       idField.value = button.dataset.userId;
       nameField.value = button.dataset.userName;
-      teamNameField.value = button.dataset.userTeamName || '';
+      const teamIds = JSON.parse(button.dataset.userTeamIds || '[]').map(String);
+      userEditForm.querySelectorAll('[name="team_ids[]"]').forEach((input) => {
+        input.checked = teamIds.includes(input.value);
+      });
       emailField.value = button.dataset.userEmail;
       usernameField.value = button.dataset.userUsername;
       roleField.value = button.dataset.userRole;
@@ -2052,6 +2142,10 @@ function initControls() {
       bookingError();
       bookingForm.elements.event_type.querySelectorAll('option[data-archived]').forEach((option) => option.remove());
       bookingForm.reset();
+      prepareBookingTeam(bookingForm);
+      if (bookingForm.dataset.userRole === 'trainer' && Number(bookingForm.dataset.teamCount) === 1) {
+        bookingForm.elements.team_id.selectedIndex = 1;
+      }
       bookingForm.dataset.saved = '';
       bookingForm.elements.occurrence_id.value = '';
       bookingForm.elements.title.value = '';
@@ -2088,13 +2182,13 @@ function initControls() {
       bookingForm.reset();
       bookingForm.dataset.saved = '';
       ensureBookingTypeOption(data.event_type, bookingTypeInfo(data.event_type)?.name);
-      for (const name of ['occurrence_id', 'event_type', 'resource_mode', 'title', 'team_name',
+      for (const name of ['occurrence_id', 'event_type', 'resource_mode', 'title', 'team_name', 'opponent',
         'private_notes']) {
         bookingForm.elements[name].value = data[name] ?? '';
       }
       bookingForm.elements.game_start_time.value = String(data.game_start_time || '').slice(0, 5);
-      const combined = [data.team_name, data.title].filter(Boolean).join(' – ');
-      setCombinedTitle(bookingForm, combined);
+      prepareBookingTeam(bookingForm, data.team_name || '');
+      setCombinedTitle(bookingForm, data.title || '');
       bookingForm.elements.frequency.value = data.recurrence_rule?.frequency || 'none';
       bookingForm.elements.interval.value = data.recurrence_rule?.interval || 1;
       bookingForm.elements.limit_type.value = data.recurrence_rule?.limit_type || 'until';
@@ -2151,6 +2245,7 @@ function initControls() {
     }
     updateBookingFields();
   });
+  bookingForm?.elements.team_id?.addEventListener('change', updateBookingFields);
   document.addEventListener('click', (event) => {
     if (bookingMenu?.open && !bookingMenu.contains(event.target)) bookingMenu.open = false;
   });
@@ -2298,7 +2393,10 @@ function initControls() {
       if (selectedEvent.occurrence_id !== occurrenceId) return;
       const proposal = trainerChange && data.pending_change?.kind === 'change'
         && data.pending_change.scope === scope ? data.pending_change.payload : null;
-      editingBooking = { ...data, is_trainer_change: trainerChange };
+      editingBooking = {
+        ...data, original_event_type: data.event_type, original_resource_mode: data.resource_mode,
+        is_trainer_change: trainerChange,
+      };
       if (proposal) {
         editingBooking.event_type = proposal.event_type;
         editingBooking.resource_mode = proposal.resource_mode;
@@ -2310,14 +2408,14 @@ function initControls() {
       bookingForm.reset();
       bookingForm.dataset.saved = '';
       ensureBookingTypeOption(editingBooking.event_type, bookingTypeInfo(editingBooking.event_type)?.name || selectedEvent.event_type_name);
-      for (const name of ['occurrence_id', 'event_type', 'resource_mode', 'title', 'team_name',
+      for (const name of ['occurrence_id', 'event_type', 'resource_mode', 'title', 'team_name', 'opponent',
         'private_notes']) {
         bookingForm.elements[name].value = editingBooking[name] ?? '';
       }
       bookingForm.elements.game_start_time.value =
         String(proposal?.game_start_time ?? editingBooking.game_start_time ?? '').slice(0, 5);
-      const combined = [data.team_name, data.title].filter(Boolean).join(' – ');
-      setCombinedTitle(bookingForm, combined);
+      prepareBookingTeam(bookingForm, data.team_name || '');
+      setCombinedTitle(bookingForm, data.title || '');
       bookingDates.setRange(proposal?.starts_at || berlinDateTimeInput(data.start),
         proposal?.ends_at || berlinDateTimeInput(data.end));
       const rule = editingBooking.recurrence_rule;

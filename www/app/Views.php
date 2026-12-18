@@ -36,12 +36,14 @@ final class Views
                     . '<section aria-labelledby="settings-users"><h2 id="settings-users">Benutzer</h2>'
                     . ($user['role'] === 'admin' ? '<a href="/?page=users">Benutzerverwaltung</a>' : '')
                     . '<a href="/?page=registrations">Registrierungen</a></section>'
-                    . ($user['role'] === 'admin' ? '<section aria-labelledby="settings-resources"><h2 id="settings-resources">Ressourcen</h2>'
-                    . '<a href="/?page=resources&amp;category=pitch">Plätze</a>'
+                    . '<section aria-labelledby="settings-resources"><h2 id="settings-resources">Ressourcen</h2>'
+                    . ($user['role'] === 'admin' ? '<a href="/?page=resources&amp;category=pitch">Plätze</a>'
                     . '<a href="/?page=resources&amp;category=bus">Fahrzeuge</a>'
                     . '<a href="/?page=resources&amp;category=cabin">Kabinen</a>'
-                    . '<a href="/?page=booking-types">Buchungsarten</a>'
-                    . '</section>' : '')
+                    : '')
+                    . '<a href="/?page=teams">Mannschaften</a>'
+                    . ($user['role'] === 'admin' ? '<a href="/?page=booking-types">Buchungsarten</a>' : '')
+                    . '</section>'
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
                     . '<button type="button" data-delete-period-open>Zeitraum löschen</button>'
@@ -100,7 +102,8 @@ final class Views
     }
 
     public static function spielplusImport(
-        string $csrf, array $rows, array $mapping, array $resources, ?array $selection = null, ?string $filename = null
+        string $csrf, array $rows, array $mapping, array $resources, ?array $selection = null, ?string $filename = null,
+        array $teams = []
     ): string
     {
         $escape = static fn(string $value): string => Security::escape($value);
@@ -130,9 +133,9 @@ final class Views
         }
         if ($mapping !== []) {
             $html .= '<h3 class="h5">Platzzuordnung nach Mannschaft</h3>'
-                . '<p>Wähle mindestens einen Platz je Mannschaft. Änderungen werden sofort und sitzungsübergreifend gespeichert.</p>'
+                . '<p>Wähle optional eine Mannschaft und mindestens einen Platz je SpielPlus-Mannschaft. Änderungen werden sofort und sitzungsübergreifend gespeichert.</p>'
                 . '<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Mannschaftsart</th>'
-                . '<th>Mannschaft (SpielPlus)</th><th>Interner Name</th><th>Zugeordnete Plätze</th><th>Warm-up</th><th>Spieldauer</th><th>Spiele auswählen</th><th>Aktion</th></tr></thead><tbody>';
+                . '<th>Mannschaft (SpielPlus)</th><th>Zugeordnete Mannschaft</th><th>Zugeordnete Plätze</th><th>Warm-up</th><th>Spieldauer</th><th>Spiele auswählen</th><th>Aktion</th></tr></thead><tbody>';
             foreach ($mapping as $key => $team) {
                 $selected = $team['ids'];
                 $names = [];
@@ -143,7 +146,8 @@ final class Views
                 }
                 $html .= '<tr data-spielplus-mapping="' . $escape($key) . '"><td>' . $escape($team['age'])
                     . '</td><td>' . $escape($team['team']) . '</td><td data-spielplus-internal-label>'
-                    . $escape($team['internal_name']) . '</td><td' . ($names === [] ? ' class="spielplus-missing"' : '')
+                    . $escape($team['team_id'] === '' ? 'Keine Zuordnung' : ($team['team_valid'] ? $team['internal_name'] : 'Mannschaft nicht verfügbar'))
+                    . '</td><td' . ($names === [] ? ' class="spielplus-missing"' : '')
                     . ' data-spielplus-pitch-cell><ul class="list-unstyled mb-0" data-spielplus-pitch-list>';
                 if ($names === []) {
                     $html .= '<li>Noch nicht zugeordnet</li>';
@@ -161,9 +165,22 @@ final class Views
                     . 'Bearbeiten</button><dialog aria-labelledby="' . $escape($key) . '_title" data-spielplus-dialog>'
                     . '<div class="dialog-header"><h2 class="h5 mb-0" id="' . $escape($key) . '_title">Mannschaft bearbeiten</h2></div>'
                     . '<div class="dialog-body"><p>' . $escape($team['age']) . ' – ' . $escape($team['team']) . '</p>'
-                    . '<div class="mb-3"><label class="form-label" for="' . $escape($key) . '_internal">Interner Name der Heimmannschaft</label>'
-                    . '<input class="form-control" id="' . $escape($key) . '_internal" type="text" maxlength="180" required data-spielplus-internal value="'
-                    . $escape($team['internal_name']) . '"></div><fieldset><legend class="fs-6">Plätze auswählen</legend>';
+                    . '<div class="mb-3"><label class="form-label" for="' . $escape($key) . '_internal">Mannschaft</label>'
+                    . '<select class="form-select" id="' . $escape($key) . '_internal" data-spielplus-internal>'
+                    . '<option value="">Keine Zuordnung</option>';
+                if ($team['team_id'] !== '' && !$team['team_valid']) {
+                    $html .= '<option value="' . $escape($team['team_id']) . '" selected disabled>Mannschaft nicht verfügbar – bitte neu auswählen</option>';
+                }
+                foreach ($teams as $availableTeam) {
+                    $id = (string) $availableTeam['id'];
+                    $html .= '<option value="' . $escape($id) . '"' . ($id === $team['team_id'] ? ' selected' : '')
+                        . '>' . $escape((string) $availableTeam['name']) . '</option>';
+                }
+                $html .= '</select>';
+                if ($team['team_id'] === '' && $team['legacy_name'] !== $team['team']) {
+                    $html .= '<p class="form-text">Bisheriger Importname: ' . $escape($team['legacy_name']) . '</p>';
+                }
+                $html .= '</div><fieldset><legend class="fs-6">Plätze auswählen</legend>';
                 foreach ($resources as $resource) {
                     if ($resource['type'] !== 'pitch') {
                         continue;
@@ -211,8 +228,8 @@ final class Views
             $changed = $row['status'] === 'Geändert';
             $eligible = $row['status'] === 'Importieren' || $changed;
             $key = SpielplusImport::teamKey($row['Heimmannschaft'], $row['Mannschaftsart']);
-            $titleTruncated = !isset($row['booking_preview'])
-                && mb_strlen(($mapping[$key]['internal_name'] ?? $row['Heimmannschaft']) . ' / ' . $row['Gastmannschaft']) > 180;
+            $pitchOnly = isset($row['changes']['Plätze']) && count($row['changes']) === 1;
+            $titleTruncated = !$pitchOnly && SpielplusImport::titleTruncated($row, $mapping[$key] ?? null);
             $names = [];
             foreach ($mapping[$key]['ids'] ?? [] as $id) {
                 if (isset($pitchNames[$id])) {
@@ -250,8 +267,8 @@ final class Views
                     . ($filterCategory !== null ? ' data-spielplus-category="' . $filterCategory . '"' : '') . ' hidden><td colspan="11">'
                     . '<div class="spielplus-preview-card' . ($changed ? ' spielplus-preview-card-changed' : '') . '"><div class="spielplus-preview-header">'
                     . '<p class="event-dialog-category">Spiel</p><h3 class="h5 mb-0 booking-title" data-spielplus-title>'
-                    . $escape($booking['title']) . '</h3></div><div class="spielplus-preview-body">'
-                    . '<p class="form-text mt-0" data-spielplus-truncated' . ($titleTruncated ? '' : ' hidden') . '>Der Buchungstitel wurde auf 180 Zeichen gekürzt.</p>'
+                    . $escape(SpielplusImport::displayTitle($booking)) . '</h3></div><div class="spielplus-preview-body">'
+                    . '<p class="form-text mt-0" data-spielplus-truncated' . ($titleTruncated ? '' : ' hidden') . '>Der Mannschaftsname oder Gegner wurde gekürzt.</p>'
                     . ($eligible ? '' : '<p class="mb-2">Wird nicht importiert.</p>')
                     . '<dl class="spielplus-preview-details mb-0">'
                     . '<dt>Beginn</dt><dd data-spielplus-start>' . $escape((new \DateTimeImmutable($booking['starts_at']))->format('d.m.Y H:i')) . '</dd>'
@@ -551,9 +568,21 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $allowCabins = in_array($user['role'] ?? '', ['admin', 'manager'], true);
         $isTrainer = ($user['role'] ?? '') === 'trainer';
         $dialogTitle = $isTrainer ? 'Platzbelegung anfragen' : 'Platzbelegung anlegen';
+        $assignedTeams = array_values(array_filter(
+            ($isTrainer ? ($user['assigned_teams'] ?? []) : ($user['teams'] ?? [])),
+            static fn(array $team): bool => (bool) $team['is_active']
+        ));
+        $profileTeams = array_values(array_filter(
+            $user['assigned_teams'] ?? [],
+            static fn(array $team): bool => (bool) $team['is_active']
+        ));
+        $teamOptions = '<option value="">Keine Mannschaft</option>';
+        foreach ($assignedTeams as $team) {
+            $teamOptions .= '<option value="' . (int) $team['id'] . '">' . Security::escape((string) $team['name']) . '</option>';
+        }
 
         return '<dialog id="booking-dialog" aria-labelledby="booking-dialog-title">
-<form id="booking-form" method="post" data-allow-cabins="' . ($allowCabins ? 'true' : 'false') . '" data-user-role="' . Security::escape($user['role'] ?? '') . '" data-user-team="' . Security::escape((string) ($user['team_name'] ?? '')) . '">
+<form id="booking-form" method="post" data-allow-cabins="' . ($allowCabins ? 'true' : 'false') . '" data-user-role="' . Security::escape($user['role'] ?? '') . '" data-team-count="' . count($assignedTeams) . '" data-user-team="' . Security::escape(count($profileTeams) === 1 ? (string) $profileTeams[0]['name'] : '') . '">
   <div class="dialog-header"><h2 id="booking-dialog-title" class="h5 mb-0">' . $dialogTitle . '</h2><button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>
   <div class="dialog-body">
     <div class="alert alert-danger mb-0" data-booking-error role="alert" aria-live="assertive" hidden></div>
@@ -563,7 +592,9 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
     <div class="row g-3">
       <input type="hidden" id="resource-mode" name="resource_mode" value="pitch">
       <div class="col-md-4" id="booking-event-type-choice"><label class="form-label" for="event-type-select">Kategorie</label><select class="form-select" id="event-type-select" name="event_type">' . $eventTypes . '<option value="bus" hidden>Fahrzeug</option></select></div>
-      <div class="col-12"><label class="form-label" id="booking-title-label" for="event-title">Mannschaft / Hinweis</label><textarea class="form-control" id="event-title" name="combined_title" maxlength="180" rows="1" placeholder="Mannschaft bzw. Mannschaft / Gegner" required data-required-non-whitespace data-initial-value=""></textarea><input type="hidden" name="title"><input type="hidden" name="team_name"></div>
+      <div class="col-md-4" data-booking-team hidden><label class="form-label" for="booking-team">Mannschaft</label><select class="form-select" id="booking-team" name="team_id" disabled>' . $teamOptions . '</select></div>
+      <div class="col-md-4" data-booking-opponent hidden><label class="form-label" for="booking-opponent">Gegner (optional)</label><input class="form-control" id="booking-opponent" name="opponent" maxlength="120" disabled></div>
+      <div class="col-12"><label class="form-label" id="booking-title-label" for="event-title">Hinweis</label><textarea class="form-control" id="event-title" name="combined_title" maxlength="180" rows="1" required data-required-non-whitespace data-initial-value=""></textarea><input type="hidden" name="title"><input type="hidden" name="team_name"></div>
       <div class="col-12">' . self::bookingDateTimeFields('booking') . '</div>
       <div class="col-md-4" data-event-type-field="match" hidden>
         <label class="form-label" for="game-start-time">Anstoß</label>
@@ -752,7 +783,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 <p class="mt-3 mb-0"><a href="/anleitung/">Online-Bedienungsanleitung</a></p></section>';
     }
 
-    public static function register(string $csrf, array $input = [], array $suggestions = []): string
+    public static function register(string $csrf, array $input = [], array $suggestions = [], array $teams = []): string
     {
         $suggestionsHtml = '';
         if ($suggestions !== []) {
@@ -770,7 +801,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 <form method="post" action="/?action=register">
   <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
   <div class="mb-3"><label class="form-label" for="register-name">Name</label><input class="form-control" id="register-name" name="name" value="' . Security::escape($input['name'] ?? '') . '" maxlength="241" required></div>
-  <div class="mb-3"><label class="form-label" for="register-team-name">Mannschaft (optional)</label><input class="form-control" id="register-team-name" name="team_name" type="text" value="' . Security::escape($input['team_name'] ?? '') . '" maxlength="120"></div>
+  ' . self::teamChoices($teams, $input['team_ids'] ?? [], 'register-team') . '
   <div class="mb-3"><label class="form-label" for="register-email">E-Mail</label><input class="form-control" id="register-email" name="email" type="email" value="' . Security::escape($input['email'] ?? '') . '" maxlength="254" required></div>
   <div class="mb-3"><label class="form-label" for="register-username">Benutzername</label><input class="form-control" id="register-username" name="username" value="' . Security::escape($input['username'] ?? '') . '" minlength="3" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,79}" autocomplete="username" required><div class="form-text">3–80 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich oder Unterstrich.</div>' . $suggestionsHtml . '</div>
   <button class="btn btn-success w-100" type="submit">Registrieren</button>
@@ -866,7 +897,6 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             }
             $details = [
                 $request['resource_names'],
-                $request['team_name'],
                 $request['cabins'] ? 'Kabine: ' . $request['cabins'] : '',
             ];
             $date = Recurrence::fromDatabase($request['starts_at'])
@@ -881,7 +911,12 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 array_map('intval', explode(',', (string) ($request['occurrence_ids'] ?? ''))),
                 static fn(int $id): bool => $id > 0
             )));
-            $entryDetails = '<strong class="booking-title">' . Security::escape($request['title']) . '</strong>'
+            $heading = implode(' / ', array_filter([
+                $request['team_name'] ?? '',
+                ($request['event_type'] ?? '') === 'match' ? ($request['opponent'] ?? '') : '',
+            ], static fn($value): bool => $value !== null && $value !== ''));
+            $requestTitle = implode("\n", array_filter([$heading, $request['title']], static fn($value): bool => $value !== ''));
+            $entryDetails = '<strong class="booking-title">' . Security::escape($requestTitle) . '</strong>'
                 . ' <span class="request-status ' . $statusClass . '">' . Security::escape($status) . '</span>'
                 . '<span class="request-details">' . Security::escape($date . '–' . $end) . ' · ' . Security::escape(implode(' · ', array_filter($details))) . '</span>';
             $jumpButton = in_array($request['assignment_status'], ['pending', 'confirmed'], true)
@@ -960,8 +995,12 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . ' data-start="' . Security::escape($requestedStart->format(DATE_ATOM)) . '">'
                 . '<strong>' . Security::escape($kind) . '</strong>'
                 . ' <span class="request-status ' . $changeStatusClass . '">' . Security::escape($status) . '</span>'
-                . '<span class="booking-title">' . Security::escape(implode(' – ', array_filter([
-                    $change['team_name'] ?? '', $change['title'] ?? 'Termin nicht mehr vorhanden',
+                . '<span class="booking-title">' . Security::escape(implode("\n", array_filter([
+                    implode(' / ', array_filter([
+                        $change['team_name'] ?? '',
+                        ($change['original_event_type'] ?? '') === 'match' ? ($change['opponent'] ?? '') : '',
+                    ])),
+                    $change['title'] ?? 'Termin nicht mehr vorhanden',
                 ]))) . '</span>'
                 . '<span class="request-details">Bisher: ' . Security::escape($date) . ' · '
                 . Security::escape($change['original_type_name']) . ' · '
@@ -1094,7 +1133,140 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 ' . ($embedded ? '' : '<p class="mt-3 mb-0"><a class="btn btn-outline-secondary" href="/">Belegungsplan</a></p>') . '</aside>';
     }
 
-    public static function users(array $users, string $csrf, int $actorId, string $error = '', string $form = ''): string
+    private static function teamChoices(array $teams, array $selected, string $prefix): string
+    {
+        $selected = array_map('intval', $selected);
+        $html = '<fieldset class="mb-3"><legend class="form-label fs-6">Mannschaften (optional)</legend>';
+        foreach ($teams as $team) {
+            $id = (int) $team['id'];
+            $html .= '<div class="form-check"><input class="form-check-input" type="checkbox" name="team_ids[]" value="'
+                . $id . '" id="' . $prefix . '-' . $id . '"'
+                . (in_array($id, $selected, true) ? ' checked' : '') . '><label class="form-check-label" for="'
+                . $prefix . '-' . $id . '">' . Security::escape((string) $team['name'])
+                . (!(bool) $team['is_active'] ? ' (inaktiv)' : '') . '</label></div>';
+        }
+        return $html . ($teams === [] ? '<p class="form-text">Es sind keine Mannschaften vorhanden.</p>' : '') . '</fieldset>';
+    }
+
+    private static function teamUserChoices(array $users, string $prefix, array $selected = []): string
+    {
+        $selected = array_map('intval', $selected);
+        $html = '<fieldset class="mb-3" data-team-user-picker><legend class="form-label fs-6">Zugeordnete Personen</legend>'
+            . '<div data-team-user-controls hidden><label class="form-label" for="' . $prefix . '-search">Person suchen</label>'
+            . '<input class="form-control mb-2" id="' . $prefix . '-search" type="search" autocomplete="off" '
+            . 'placeholder="Name oder Benutzername" data-team-user-search>'
+            . '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">'
+            . '<div class="form-check"><input class="form-check-input" id="' . $prefix . '-selected" type="checkbox" data-team-user-selected-only>'
+            . '<label class="form-check-label" for="' . $prefix . '-selected">Nur Zugeordnete</label></div>'
+            . '<span class="small text-secondary" data-team-user-count aria-live="polite"></span></div></div>'
+            . '<div class="team-user-list" data-team-user-list>';
+        foreach ($users as $user) {
+            $id = (int) $user['id'];
+            $html .= '<label class="team-user-entry" for="' . $prefix . '-' . $id . '" data-team-user-entry data-search-text="'
+                . Security::escape((string) $user['name'] . ' ' . (string) $user['username']) . '">'
+                . '<input class="form-check-input" type="checkbox" name="user_ids[]" value="'
+                . $id . '" id="' . $prefix . '-' . $id . '"' . (in_array($id, $selected, true) ? ' checked' : '')
+                . '><span>' . Security::escape((string) $user['name']) . ' ('
+                . Security::escape((string) $user['username']) . ')</span></label>';
+        }
+        return $html . ($users === [] ? '<p class="form-text">Es sind keine Personen vorhanden.</p>' : '')
+            . '<p class="form-text" data-team-user-empty hidden>Keine passenden Personen gefunden.</p></div></fieldset>';
+    }
+
+    public static function teams(
+        array $teams, array $users, array $assignments, string $csrf,
+        string $form = '', array $input = [], string $error = ''
+    ): string
+    {
+        $header = '<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">'
+            . '<h1 class="h3 mb-0">Mannschaften</h1>'
+            . '<button type="button" class="btn btn-success" data-team-create aria-label="Mannschaft anlegen" '
+            . 'title="Mannschaft anlegen"><span aria-hidden="true">+</span></button></div>';
+        $createInput = ($input['id'] ?? '') === '' ? $input : [];
+        $editInput = ($input['id'] ?? '') !== '' ? $input : [];
+
+        $selected = [];
+        $names = [];
+        foreach ($assignments as $assignment) {
+            $teamId = (int) $assignment['team_id'];
+            $selected[$teamId][] = (int) $assignment['id'];
+            $names[$teamId][] = (string) $assignment['name'];
+        }
+        $rows = '';
+        foreach ($teams as $team) {
+            $id = (int) $team['id'];
+            $name = Security::escape((string) $team['name']);
+            $active = (bool) $team['is_active'];
+            $personNames = $names[$id] ?? [];
+            $displayNames = implode(', ', array_slice($personNames, 0, 3));
+            if (count($personNames) > 3) {
+                $displayNames .= ' und ' . (count($personNames) - 3) . ' weitere';
+            }
+            $rows .= '<tr data-resource-row data-resource-id="' . $id . '"><td class="resource-name-cell" data-label="Name"><span>'
+                . '<button type="button" class="resource-drag-handle" data-resource-drag-handle draggable="true" '
+                . 'aria-label="Mannschaft verschieben: ' . $name . '" '
+                . 'title="Ziehen oder mit den Pfeiltasten verschieben">↕</button> ' . $name
+                . '</span></td><td data-label="Zugeordnete Personen">'
+                . Security::escape($displayNames ?: '—') . '</td><td data-label="Status">'
+                . ($active ? 'Aktiv' : 'Deaktiviert') . '</td><td class="resource-actions-cell" data-label="Aktionen">'
+                . '<div class="d-flex flex-wrap gap-2"><form method="post" action="/?action=team-active">'
+                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="id" value="' . $id
+                . '"><input type="hidden" name="active" value="' . ($active ? '0' : '1') . '"><button class="btn btn-sm '
+                . ($active ? 'btn-outline-danger' : 'btn-success') . '" type="submit">'
+                . ($active ? 'Deaktivieren' : 'Aktivieren') . '</button></form>'
+                . '<button type="button" class="btn btn-sm btn-outline-secondary" data-team-edit data-team-id="' . $id
+                . '" data-team-name="' . $name . '" data-team-active="' . ($active ? '1' : '0')
+                . '" data-team-user-ids="' . Security::escape(json_encode($selected[$id] ?? [], JSON_THROW_ON_ERROR)) . '">Bearbeiten</button>'
+                . '<button type="button" class="btn btn-sm btn-outline-danger" data-team-delete data-team-id="' . $id
+                . '" data-team-name="' . $name . '">Löschen</button></div></td></tr>';
+        }
+        if ($rows === '') {
+            $rows = '<tr><td colspan="4" class="text-center text-secondary py-4">Es sind noch keine Mannschaften angelegt.</td></tr>';
+        }
+        return $header . '<p id="team-order-status" class="small text-secondary" role="status" aria-live="polite">'
+            . 'Ziehe eine Mannschaft am Griff, um die Reihenfolge zu ändern. Mit den Pfeiltasten am Griff kannst du sie ebenfalls verschieben.'
+            . '</p><section class="panel-card p-3" data-resource-order-area><div class="table-responsive">'
+            . '<table class="table align-middle mb-0 resource-management-table"><thead><tr><th scope="col">Name</th>'
+            . '<th scope="col">Zugeordnete Personen</th><th scope="col">Status</th><th scope="col">Aktionen</th>'
+            . '</tr></thead><tbody data-resource-order-group="teams" data-csrf-token="' . Security::escape($csrf)
+            . '">' . $rows . '</tbody></table></div></section>'
+            . '<dialog id="team-create-dialog" aria-labelledby="team-create-title"' . ($form === 'create' ? ' data-open-on-load' : '') . '>'
+            . '<form method="post" action="/?action=team-save"><div class="dialog-header">'
+            . '<h2 id="team-create-title" class="h5 mb-0">Mannschaft anlegen</h2>'
+            . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
+            . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . ($createInput !== [] ? self::inlineError($error) : '')
+            . '<label class="form-label" for="team-create-name">Name</label><input class="form-control mb-3" '
+            . 'id="team-create-name" name="name" maxlength="120" required value="' . Security::escape((string) ($createInput['name'] ?? '')) . '">'
+            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="team-create-active" name="is_active" value="1"'
+            . (($createInput['is_active'] ?? true) ? ' checked' : '') . '><label class="form-check-label" for="team-create-active">Aktiv</label></div>'
+            . self::teamUserChoices($users, 'team-create-user', $createInput['user_ids'] ?? [])
+            . '</div><div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
+            . '<button type="submit" class="btn btn-success">Anlegen</button></div></form></dialog>'
+            . '<dialog id="team-edit-dialog" aria-labelledby="team-edit-title"'
+            . ($editInput !== [] ? ' data-restore="' . Security::escape(json_encode($editInput, JSON_THROW_ON_ERROR)) . '"' : '')
+            . '><form method="post" action="/?action=team-save" id="team-edit-form">'
+            . '<div class="dialog-header"><h2 id="team-edit-title" class="h5 mb-0">Mannschaft bearbeiten</h2>'
+            . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
+            . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="id">'
+            . ($editInput !== [] ? self::inlineError($error) : '')
+            . '<label class="form-label" for="team-edit-name">Name</label><input class="form-control mb-3" id="team-edit-name" name="name" maxlength="120" required>'
+            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="team-edit-active" name="is_active" value="1">'
+            . '<label class="form-check-label" for="team-edit-active">Aktiv</label></div>'
+            . self::teamUserChoices($users, 'team-edit-user')
+            . '</div><div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
+            . '<button type="submit" class="btn btn-success">Speichern</button></div></form></dialog>'
+            . '<dialog id="team-delete-dialog" aria-labelledby="team-delete-title"><form method="post" action="/?action=team-delete">'
+            . '<div class="dialog-header"><h2 id="team-delete-title" class="h5 mb-0">Mannschaft löschen</h2>'
+            . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
+            . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="id">'
+            . '<p>Möchtest du die Mannschaft <strong id="team-delete-name"></strong> dauerhaft löschen?</p>'
+            . '<p class="mb-0">Die Zuordnungen werden entfernt. Bestehende Buchungen bleiben erhalten.</p></div>'
+            . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
+            . '<button type="submit" class="btn btn-danger">Löschen</button></div></form></dialog>';
+    }
+
+    public static function users(array $users, string $csrf, int $actorId, string $error = '', string $form = '', array $teams = []): string
     {
         $rows = '';
         foreach ($users as $user) {
@@ -1122,7 +1294,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '<td class="user-actions-cell"><div class="user-row-actions d-flex flex-wrap gap-2 align-items-start">'
                 . '<button class="btn btn-sm btn-outline-secondary text-nowrap" type="button" aria-label="Benutzer ändern" title="Benutzer ändern" data-edit-user'
                 . ' data-user-id="' . $id . '" data-user-name="' . Security::escape($fullName)
-                . '" data-user-team-name="' . Security::escape((string) ($user['team_name'] ?? ''))
+                . '" data-user-team-ids="' . Security::escape(json_encode($user['team_ids'] ?? [], JSON_THROW_ON_ERROR))
                 . '" data-user-email="' . Security::escape((string) ($user['email'] ?? ''))
                 . '" data-user-username="' . Security::escape((string) $user['username'])
                 . '" data-user-role="' . Security::escape((string) $user['role'])
@@ -1151,10 +1323,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '</div></details></div>' . self::inlineError($error);
 
         if ($form === 'invite') {
-            return $header . self::inviteUserForm($csrf);
+            return $header . self::inviteUserForm($csrf, $teams);
         }
         if ($form === 'create') {
-            return $header . self::createUserForm($csrf);
+            return $header . self::createUserForm($csrf, $teams);
         }
 
         return $header . '<section class="panel-card p-3">'
@@ -1173,7 +1345,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<th scope="col" class="user-mobile-cell"><span>Rolle</span><span>Status</span></th>'
             . '<th class="user-actions-heading">Aktionen</th></tr></thead><tbody>'
             . $empty . '</tbody></table></div></section>'
-            . self::userEditDialog($csrf)
+            . self::userEditDialog($csrf, $teams)
             . self::passwordDialog($csrf, false)
             . '<dialog id="delete-user-dialog" aria-labelledby="delete-user-title">'
             . '<form method="post" action="/?action=user-delete">'
@@ -1207,7 +1379,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<button class="btn btn-success" type="submit">Speichern</button></div></form></dialog>';
     }
 
-    private static function userEditDialog(string $csrf): string
+    private static function userEditDialog(string $csrf, array $teams): string
     {
         return '<dialog id="user-edit-dialog" aria-labelledby="user-edit-title">'
             . '<form method="post" action="/?action=user-update" id="user-edit-form">'
@@ -1220,8 +1392,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="form-text mb-3">Der Benutzername kann nicht geändert werden.</div>'
             . '<label class="form-label" for="user-edit-name">Name</label>'
             . '<input class="form-control mb-2" id="user-edit-name" name="name" maxlength="241" required>'
-            . '<label class="form-label" for="user-edit-team-name">Mannschaft (optional)</label>'
-            . '<input class="form-control mb-2" id="user-edit-team-name" name="team_name" type="text" maxlength="120">'
+            . self::teamChoices($teams, [], 'user-edit-team')
             . '<label class="form-label" for="user-edit-email">E-Mail</label>'
             . '<input class="form-control mb-2" id="user-edit-email" name="email" type="email" maxlength="254">'
             . '<label class="form-label" for="user-edit-role">Rolle</label>'
@@ -1258,9 +1429,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="mb-3"><label class="form-label" for="profile-name">Name</label>'
             . '<input class="form-control" id="profile-name" name="name" maxlength="241" required value="'
             . Security::escape((string) $user['name']) . '"></div>'
-            . '<div class="mb-3"><label class="form-label" for="profile-team-name">Mannschaft (optional)</label>'
-            . '<input class="form-control" id="profile-team-name" name="team_name" type="text" maxlength="120" value="'
-            . Security::escape((string) ($user['team_name'] ?? '')) . '"></div>'
+            . self::teamChoices($user['teams'] ?? [], array_column($user['assigned_teams'] ?? [], 'id'), 'profile-team')
             . '<div class="mb-3"><label class="form-label" for="profile-email">E-Mail</label>'
             . '<input class="form-control" id="profile-email" name="email" type="email" maxlength="254" value="'
             . Security::escape((string) ($user['email'] ?? '')) . '"></div>'
@@ -1270,7 +1439,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '</div></form></dialog>';
     }
 
-    private static function inviteUserForm(string $csrf): string
+    private static function inviteUserForm(string $csrf, array $teams): string
     {
         return '<a class="btn btn-outline-secondary mb-3" href="/?page=users">Zurück</a>'
             . '<section class="panel-card mx-auto p-4" style="max-width:640px">'
@@ -1280,8 +1449,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<div class="mb-3"><label class="form-label" for="invite-user-name">Name</label>'
             . '<input class="form-control" id="invite-user-name" name="name" maxlength="241" required></div>'
-            . '<div class="mb-3"><label class="form-label" for="invite-user-team-name">Mannschaft (optional)</label>'
-            . '<input class="form-control" id="invite-user-team-name" name="team_name" type="text" maxlength="120"></div>'
+            . self::teamChoices($teams, [], 'invite-user-team')
             . '<div class="mb-3"><label class="form-label" for="invite-user-email">E-Mail</label>'
             . '<input class="form-control" id="invite-user-email" name="email" type="email" maxlength="254" required></div>'
             . '<div class="mb-3"><label class="form-label" for="invite-user-username">Benutzername</label>'
@@ -1295,7 +1463,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<button class="btn btn-success" type="submit">Einladen</button></form></section>';
     }
 
-    private static function createUserForm(string $csrf): string
+    private static function createUserForm(string $csrf, array $teams): string
     {
         return '<a class="btn btn-outline-secondary mb-3" href="/?page=users">Zurück</a>'
             . '<section class="panel-card mx-auto p-4" style="max-width:640px">'
@@ -1305,8 +1473,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<div class="mb-3"><label class="form-label" for="create-user-name">Name</label>'
             . '<input class="form-control" id="create-user-name" name="name" maxlength="241" required></div>'
-            . '<div class="mb-3"><label class="form-label" for="create-user-team-name">Mannschaft (optional)</label>'
-            . '<input class="form-control" id="create-user-team-name" name="team_name" type="text" maxlength="120"></div>'
+            . self::teamChoices($teams, [], 'create-user-team')
             . '<div class="mb-3"><label class="form-label" for="create-user-username">Benutzername</label>'
             . '<input class="form-control" id="create-user-username" name="username" minlength="3" maxlength="80" '
             . 'pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}" autocomplete="username" required>'

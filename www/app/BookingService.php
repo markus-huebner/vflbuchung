@@ -24,6 +24,7 @@ final class BookingService
 
     public function create(array $data, array $actor, ?array &$timings = null): array
     {
+        $data = $this->applyTeamSelection($data, $actor);
         $phaseStart = hrtime(true);
         [
             'resource_mode' => $resourceMode, 'resource_ids' => $resourceIds, 'pitch_rows' => $pitchRows,
@@ -75,11 +76,11 @@ final class BookingService
 
             $insertOccurrence = $this->pdo->prepare(
                 'INSERT INTO booking_occurrences
-                    (group_id, occurrence_no, event_type, title, team_name,
+                    (group_id, occurrence_no, event_type, title, team_name, opponent,
                      game_start_time, private_notes,
                      starts_at, ends_at, status)
                  VALUES
-                    (:group_id, :occurrence_no, :event_type, :title, :team_name,
+                    (:group_id, :occurrence_no, :event_type, :title, :team_name, :opponent,
                      :game_start_time, :private_notes,
                      :starts_at, :ends_at, :status)'
             );
@@ -151,6 +152,54 @@ final class BookingService
         ];
     }
 
+    private function applyTeamSelection(array $data, array $actor, ?array $target = null): array
+    {
+        if (($data['event_type'] ?? '') === 'bus') {
+            return $data;
+        }
+        $teamService = new TeamService($this->pdo);
+        $teams = $actor['role'] === 'trainer'
+            ? array_values(array_filter(
+                $teamService->forUser((int) $actor['id']),
+                static fn(array $team): bool => (bool) $team['is_active']
+            ))
+            : $teamService->all();
+        $required = $actor['role'] === 'trainer' && $teams !== []
+            && in_array($data['event_type'] ?? '', ['training', 'match'], true)
+            && ($target === null || !empty($target['team_name']));
+        if (!array_key_exists('team_id', $data)) {
+            if ($target !== null || !$required) {
+                return $data;
+            }
+            if (count($teams) === 1) {
+                $data['team_name'] = $teams[0]['name'];
+                return $data;
+            }
+            throw new RuntimeException('Bitte wähle eine deiner aktiven Mannschaften aus.');
+        }
+        if ($data['team_id'] === 'existing' && $target !== null && !empty($target['team_name'])) {
+            $data['team_name'] = $target['team_name'];
+            return $data;
+        }
+        if ($data['team_id'] === '') {
+            if ($required) {
+                throw new RuntimeException('Bitte wähle eine deiner aktiven Mannschaften aus.');
+            }
+            $data['team_name'] = null;
+            return $data;
+        }
+        $selectedId = filter_var($data['team_id'], FILTER_VALIDATE_INT);
+        foreach ($teams as $team) {
+            if ((int) $team['id'] === $selectedId) {
+                $data['team_name'] = $team['name'];
+                return $data;
+            }
+        }
+        throw new RuntimeException($required
+            ? 'Bitte wähle eine deiner aktiven Mannschaften aus.'
+            : 'Bitte wähle eine gültige aktive Mannschaft aus.');
+    }
+
     public function events(
         string $startValue,
         string $endValue,
@@ -183,7 +232,7 @@ final class BookingService
         if ($resourceType === 'cabin') {
             $sql = "SELECT a.id AS assignment_id, o.id AS occurrence_id, g.id AS group_id,
                            r.id AS resource_id, r.name AS resource_name, rc.code AS resource_type,
-                           o.event_type, o.title, o.team_name, o.game_start_time,
+                           o.event_type, o.title, o.team_name, o.opponent, o.game_start_time,
                            o.starts_at, o.ends_at{$detailFields}{$privateFields},
                            NULL AS parent_resource_name, NULL AS cabin_id, 0 AS is_attached_cabin,
                            NULL AS cabins, NULL AS cabin_label
@@ -197,7 +246,7 @@ final class BookingService
                     UNION ALL
                     SELECT a.id AS assignment_id, o.id AS occurrence_id, g.id AS group_id,
                            c.id AS resource_id, c.name AS resource_name, cc.code AS resource_type,
-                           o.event_type, o.title, o.team_name, o.game_start_time,
+                           o.event_type, o.title, o.team_name, o.opponent, o.game_start_time,
                            o.starts_at, o.ends_at{$detailFields}{$privateFields},
                            NULL AS parent_resource_name, c.id AS cabin_id, 1 AS is_attached_cabin,
                            c.name AS cabins, bca.label AS cabin_label
@@ -231,7 +280,7 @@ final class BookingService
             $statement = $this->pdo->prepare(
                 "SELECT a.id AS assignment_id, o.id AS occurrence_id, g.id AS group_id,
                         r.id AS resource_id, r.name AS resource_name, rc.code AS resource_type,
-                        o.event_type, o.title, o.team_name, o.game_start_time,
+                        o.event_type, o.title, o.team_name, o.opponent, o.game_start_time,
                         o.starts_at, o.ends_at{$detailFields}{$privateFields},
                         NULL AS parent_resource_name, NULL AS cabin_id, 0 AS is_attached_cabin,
                         (SELECT GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ')
@@ -335,7 +384,7 @@ final class BookingService
     ): array {
         $requests = $this->pdo->query(
             "SELECT cr.id, cr.occurrence_id, cr.payload, cr.snapshot,
-                    o.title, o.team_name
+                    o.title, o.team_name, o.opponent
              FROM booking_change_requests cr
              JOIN booking_occurrences o ON o.id = cr.occurrence_id
              WHERE cr.kind = 'change' AND cr.status = 'pending'"
@@ -471,6 +520,8 @@ final class BookingService
                         'event_type_text_color' => $type['text_hex'] ?? BookingTypeService::palette()['violet-light']['text_hex'],
                         'title' => $request['title'],
                         'team_name' => $request['team_name'],
+                        'opponent' => $request['opponent'],
+                        'display_title' => self::publicTitle($request),
                         'game_start_time' => $payload['game_start_time'] ?? null,
                         'private_notes' => null,
                         'start' => $proposalStart->format(DATE_ATOM),
@@ -547,6 +598,7 @@ final class BookingService
                     CASE WHEN SUM(a.status = 'pending') > 0 THEN 'pending' ELSE MIN(o.status) END AS assignment_status,
                     MIN(o.status) AS occurrence_status,
                     MIN(o.event_type) AS event_type, MIN(o.title) AS title, MIN(o.team_name) AS team_name,
+                    MIN(o.opponent) AS opponent,
                     MIN(o.private_notes) AS private_notes,
                     MIN(o.starts_at) AS starts_at, MAX(o.ends_at) AS ends_at,
                     MIN(o.rejection_reason) AS rejection_reason,
@@ -1256,6 +1308,7 @@ final class BookingService
             'resources' => array_merge($assigned, $assignedCabins),
             'title' => $row['title'],
             'team_name' => $row['team_name'],
+            'opponent' => $row['opponent'],
             'game_start_time' => $row['game_start_time'],
             'private_notes' => $row['private_notes'],
             'start' => Recurrence::fromDatabase($row['starts_at'])->setTimezone($zone)->format(DATE_ATOM),
@@ -1348,6 +1401,7 @@ final class BookingService
             'resources' => $assigned,
             'title' => $row['title'],
             'team_name' => $row['team_name'],
+            'opponent' => $row['opponent'],
             'game_start_time' => $row['game_start_time'],
             'private_notes' => $row['private_notes'],
             'start' => Recurrence::fromDatabase($row['starts_at'])->setTimezone($zone)->format(DATE_ATOM),
@@ -1405,6 +1459,7 @@ final class BookingService
                 throw new RuntimeException('Die Texte wurden inzwischen geändert. Bitte öffne die Buchung erneut.');
             }
 
+            $structured = ($data['structured_text'] ?? '') === '1';
             $combined = trim($data['combined_title']);
             $originalCombined = implode(' – ', array_filter(
                 [$target['team_name'], $target['title']],
@@ -1412,7 +1467,15 @@ final class BookingService
             ));
             $teamName = null;
             $title = $combined;
-            if ($combined === $originalCombined) {
+            if ($structured) {
+                $data = $this->applyTeamSelection($data, $actor, $target);
+                if (!is_string($data['title'] ?? null)
+                    || (isset($data['team_name']) && !is_string($data['team_name']))) {
+                    throw new RuntimeException('Die Textangaben sind ungültig.');
+                }
+                $teamName = $data['team_name'] ?? null;
+                $title = $data['title'];
+            } elseif ($combined === $originalCombined) {
                 $teamName = $target['team_name'];
                 $title = $target['title'];
             } elseif (in_array($target['event_type'], ['training', 'match'], true)
@@ -1423,9 +1486,27 @@ final class BookingService
                     $title = $combined;
                 }
             }
-            $titleChanged = $combined !== trim($originalCombined);
-            $title = $this->requiredTitle($title);
             $teamName = $this->optionalText($teamName, 120);
+            $title = $this->requiredTitle($title, $teamName !== null);
+            $titleChanged = $structured
+                ? $teamName !== $target['team_name'] || $title !== $target['title']
+                : $combined !== trim($originalCombined);
+            $opponentChanged = false;
+            $opponent = null;
+            if ($structured && $target['event_type'] === 'match' && array_key_exists('opponent', $data)) {
+                if (!is_string($data['opponent']) || !is_string($data['original_opponent'] ?? null)) {
+                    throw new RuntimeException('Die Textangaben sind ungültig.');
+                }
+                if (str_replace(["\r\n", "\r"], "\n", (string) $target['opponent'])
+                    !== str_replace(["\r\n", "\r"], "\n", $data['original_opponent'])) {
+                    throw new RuntimeException('Die Texte wurden inzwischen geändert. Bitte öffne die Buchung erneut.');
+                }
+                $opponent = $this->optionalText($data['opponent'], 120);
+                if ($opponent !== null && preg_match('/[^\s\p{Z}]/u', $opponent) !== 1) {
+                    $opponent = null;
+                }
+                $opponentChanged = $opponent !== $target['opponent'];
+            }
             $notes = $this->optionalText($data['private_notes'], 4000);
             $notesChanged = $notes !== $this->optionalText(
                 str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes']), 4000
@@ -1456,6 +1537,10 @@ final class BookingService
             if ($titleChanged) {
                 $fields[] = 'title = :title, team_name = :team_name';
                 $values += ['title' => $title, 'team_name' => $teamName];
+            }
+            if ($opponentChanged) {
+                $fields[] = 'opponent = :opponent';
+                $values['opponent'] = $opponent;
             }
             if ($notesChanged) {
                 $fields[] = 'private_notes = :private_notes';
@@ -1635,6 +1720,7 @@ final class BookingService
             || (int) $target['requested_by'] !== (int) $actor['id']) {
             throw new RuntimeException('Die bestätigte Buchung wurde nicht gefunden.');
         }
+        $data = $this->applyTeamSelection($data, $actor, $target);
         $input = $cancel ? null : $this->validateBookingInput($data, $actor, (string) $target['event_type']);
         $this->pdo->beginTransaction();
         try {
@@ -1648,6 +1734,7 @@ final class BookingService
                 throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
             }
             if (!$cancel) {
+                $data = $this->applyTeamSelection($data, $actor, $target);
                 $input = $this->validateBookingInput($data, $actor, (string) $target['event_type']);
             }
             $snapshot = $this->changeSnapshot($target, $scope, true);
@@ -1685,7 +1772,8 @@ final class BookingService
                     [$target['team_name'], $target['title']],
                     static fn($value): bool => $value !== null && $value !== ''
                 ));
-                if (trim((string) ($data['combined_title'] ?? '')) !== $currentCombined
+                if (($data['structured_text'] ?? '') === '1'
+                    || trim((string) ($data['combined_title'] ?? '')) !== $currentCombined
                     || str_replace(["\r\n", "\r"], "\n", (string) ($data['private_notes'] ?? ''))
                         !== str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes'])
                     || $this->ownCabinLabels($data) !== []) {
@@ -1779,7 +1867,7 @@ final class BookingService
         if (!$staff && ($actor['role'] ?? '') !== 'trainer') {
             throw new RuntimeException('Für die Anfragen fehlen die Rechte.');
         }
-        $sql = "SELECT cr.*, u.name AS requester_name, o.title, o.team_name
+        $sql = "SELECT cr.*, u.name AS requester_name, o.event_type AS original_event_type, o.title, o.team_name, o.opponent
                 FROM booking_change_requests cr LEFT JOIN users u ON u.id = cr.requester_id
                 LEFT JOIN booking_occurrences o ON o.id = cr.occurrence_id
                 WHERE cr.kind = 'change' AND " . ($staff ? '1 = 1' : 'cr.requester_id = :user_id')
@@ -1930,6 +2018,7 @@ final class BookingService
                     $payload = json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR);
                     $payload['title'] = $target['title'];
                     $payload['team_name'] = $target['team_name'];
+                    $payload['opponent'] = $target['opponent'];
                     $payload['private_notes'] = $target['private_notes'];
                     $this->editOccurrenceData((int) $target['id'], $payload, $actor, false, false, true);
                 }
@@ -2122,6 +2211,10 @@ final class BookingService
             throw new RuntimeException('Der bestätigte Termin wurde nicht gefunden.');
         }
 
+        if (!array_key_exists('opponent', $data)) {
+            $data['opponent'] = $target['opponent'];
+        }
+        $data = $this->applyTeamSelection($data, $actor, $target);
         $input = $this->validateBookingInput($data, $actor, (string) $target['event_type']);
         if ($requestEdit && !$approve && $input['cabin_rows'] !== []) {
             throw new RuntimeException('Buchungsanfragen können keine Kabinen belegen.');
@@ -2149,6 +2242,12 @@ final class BookingService
                     && (int) $target['requested_by'] !== (int) $actor['id'])) {
                 throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte öffne sie erneut.');
             }
+            $data = $this->applyTeamSelection($data, $actor, $target);
+            $input['details']['team_name'] = ($data['event_type'] ?? '') === 'bus'
+                ? null : $this->optionalText($data['team_name'] ?? null, 120);
+            $input['details']['title'] = $this->requiredTitle(
+                $data['title'] ?? null, $input['details']['team_name'] !== null
+            );
             $selected = $this->occurrencesForScope(
                 $groupId,
                 $occurrenceId,
@@ -2197,8 +2296,8 @@ final class BookingService
                 );
                 $clone = $this->pdo->prepare(
                     "INSERT INTO booking_occurrences
-                        (group_id, occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, status, is_spielplus_import)
-                     SELECT group_id, :occurrence_no, event_type, title, team_name, game_start_time, private_notes, starts_at, ends_at, 'pending', is_spielplus_import
+                        (group_id, occurrence_no, event_type, title, team_name, opponent, game_start_time, private_notes, starts_at, ends_at, status, is_spielplus_import)
+                     SELECT group_id, :occurrence_no, event_type, title, team_name, opponent, game_start_time, private_notes, starts_at, ends_at, 'pending', is_spielplus_import
                      FROM booking_occurrences WHERE id = :id"
                 );
                 $move = $this->pdo->prepare(
@@ -2254,15 +2353,15 @@ final class BookingService
             $update = $this->pdo->prepare(
                 'UPDATE booking_occurrences
                  SET starts_at = :starts_at, ends_at = :ends_at,
-                     event_type = :event_type, title = :title, team_name = :team_name,
+                     event_type = :event_type, title = :title, team_name = :team_name, opponent = :opponent,
                      game_start_time = :game_start_time, private_notes = :private_notes
                  WHERE id = :id'
             );
             $insert = $this->pdo->prepare(
                 "INSERT INTO booking_occurrences
-                    (group_id, occurrence_no, event_type, title, team_name,
+                    (group_id, occurrence_no, event_type, title, team_name, opponent,
                      game_start_time, private_notes, starts_at, ends_at, status, is_spielplus_import)
-                 VALUES (:group_id, :occurrence_no, :event_type, :title, :team_name,
+                 VALUES (:group_id, :occurrence_no, :event_type, :title, :team_name, :opponent,
                         :game_start_time, :private_notes, :starts_at, :ends_at, :status, :is_spielplus_import)"
             );
             $maximum = $this->pdo->prepare(
@@ -2280,6 +2379,7 @@ final class BookingService
                     $text = isset($selected[$index]) ? $existingText[$selected[$index]] : $target;
                     $values['title'] = $text['title'];
                     $values['team_name'] = $text['team_name'];
+                    $values['opponent'] = $text['opponent'];
                     $values['private_notes'] = $text['private_notes'];
                 }
                 if (isset($selected[$index])) {
@@ -2479,7 +2579,17 @@ final class BookingService
         DateTimeImmutable $end
     ): array
     {
-        $title = $this->requiredTitle($data['title'] ?? null);
+        foreach (['title', 'team_name', 'opponent'] as $field) {
+            if (isset($data[$field]) && !is_string($data[$field])) {
+                throw new RuntimeException('Die Textangaben sind ungültig.');
+            }
+        }
+        $teamName = $eventType !== 'bus' ? $this->optionalText($data['team_name'] ?? null, 120) : null;
+        $title = $this->requiredTitle($data['title'] ?? null, $teamName !== null);
+        $opponent = $eventType === 'match' ? $this->optionalText($data['opponent'] ?? null, 120) : null;
+        if ($opponent !== null && preg_match('/[^\s\p{Z}]/u', $opponent) !== 1) {
+            $opponent = null;
+        }
         $gameStartTime = null;
         if ($eventType === 'match') {
             $gameStartTime = (string) ($data['game_start_time'] ?? '');
@@ -2500,10 +2610,9 @@ final class BookingService
         return [
             'event_type' => $eventType,
             'title' => $title,
+            'opponent' => $opponent,
             'game_start_time' => $gameStartTime,
-            'team_name' => in_array($eventType, ['training', 'match'], true)
-                ? $this->optionalText($data['team_name'] ?? null, 120)
-                : null,
+            'team_name' => $teamName,
             'private_notes' => $this->optionalText($data['private_notes'] ?? null, 4000),
         ];
     }
@@ -2895,7 +3004,7 @@ final class BookingService
     private function occurrenceDetails(int $occurrenceId, bool $forUpdate = false): ?array
     {
         $statement = $this->pdo->prepare(
-            'SELECT o.id, o.group_id, o.occurrence_no, o.event_type, o.title, o.team_name, o.game_start_time,
+            'SELECT o.id, o.group_id, o.occurrence_no, o.event_type, o.title, o.team_name, o.opponent, o.game_start_time,
                     o.private_notes, o.starts_at, o.ends_at,
                     o.status, o.rejection_reason, o.created_at, o.updated_at, o.is_spielplus_import,
                     g.recurrence_rule, g.requested_by,
@@ -3016,7 +3125,7 @@ final class BookingService
     private function requestNotificationDetails(int $occurrenceId): ?array
     {
         $statement = $this->pdo->prepare(
-            "SELECT o.id, o.event_type, o.title, o.team_name, o.private_notes, o.starts_at, o.ends_at,
+            "SELECT o.id, o.event_type, o.title, o.team_name, o.opponent, o.private_notes, o.starts_at, o.ends_at,
                     COALESCE(bt.name, CASE WHEN o.event_type = 'bus' THEN 'Fahrzeugbuchung' ELSE 'Buchung' END) AS type_name,
                     g.recurrence_rule,
                     requester.name AS requester_name,
@@ -3034,7 +3143,7 @@ final class BookingService
              LEFT JOIN booking_resource_assignments a ON a.occurrence_id = o.id
              LEFT JOIN resources r ON r.id = a.resource_id
              WHERE o.id = :id
-             GROUP BY o.id, o.event_type, o.title, o.team_name, o.private_notes,
+             GROUP BY o.id, o.event_type, o.title, o.team_name, o.opponent, o.private_notes,
                       o.starts_at, o.ends_at, bt.name, g.recurrence_rule, requester.id, requester.name,
                       requester.email, requester.status"
         );
@@ -3063,6 +3172,7 @@ final class BookingService
             ['Ressource', trim((string) ($details['resource_names'] ?? '')) ?: 'Keine Ressource angegeben'],
             ['Kabinen', trim((string) ($details['cabin_names'] ?? ''))],
             ['Mannschaft', trim((string) ($details['team_name'] ?? ''))],
+            ['Gegner', trim((string) ($details['opponent'] ?? ''))],
             ['Interne Notiz', $includeNotes ? trim((string) ($details['private_notes'] ?? '')) : ''],
             ['Betroffene Termine', (int) ($details['affected_count'] ?? 1) > 1 ? (string) $details['affected_count'] : ''],
         ];
@@ -3099,7 +3209,7 @@ final class BookingService
         }
 
         return [
-            'title' => self::publicTitle($details),
+            'title' => self::publicTitle($details) ?: (string) ($details['team_name'] ?? $details['type_name']),
             'type_name' => (string) $details['type_name'],
             'html_rows' => $htmlRows,
             'text' => implode("\n", $textLines),
@@ -3325,14 +3435,17 @@ final class BookingService
         )->execute(array_merge($assignmentIds, $assignmentIds));
     }
 
-    private function requiredTitle(mixed $value): string
+    private function requiredTitle(mixed $value, bool $optional = false): string
     {
         $title = trim((string) ($value ?? ''));
         if ($title === '' || preg_match('/[^\s\p{Z}]/u', $title) !== 1) {
+            if ($optional) {
+                return '';
+            }
             throw new RuntimeException('Bitte gib eine Mannschaft oder einen Hinweis an.');
         }
         if (mb_strlen($title) > 180) {
-            throw new RuntimeException('Mannschaft / Hinweis darf höchstens 180 Zeichen lang sein.');
+            throw new RuntimeException('Hinweis darf höchstens 180 Zeichen lang sein.');
         }
 
         return $title;
@@ -3353,6 +3466,9 @@ final class BookingService
 
     private static function publicTitle(array $row): string
     {
-        return trim((string) ($row['title'] ?? ''));
+        return implode(' – ', array_filter([
+            trim((string) ($row['opponent'] ?? '')),
+            trim((string) ($row['title'] ?? '')),
+        ], static fn(string $value): bool => $value !== ''));
     }
 }

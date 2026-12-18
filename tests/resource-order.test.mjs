@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
 const ordering = source.slice(source.indexOf('async function saveResourceOrder('), source.indexOf('function selectRequestRow('));
 
-function fixture({ fail = false } = {}) {
+function fixture({ fail = false, firstGroup = 'pitch' } = {}) {
   const requests = [];
   const status = {};
   const makeClasses = () => {
@@ -53,7 +53,7 @@ function fixture({ fail = false } = {}) {
     });
     return { area, group };
   };
-  const first = createGroup('pitch', ['1', '2', '3']);
+  const first = createGroup(firstGroup, ['1', '2', '3']);
   const second = createGroup('bus', ['4', '5']);
   class FormData {
     values = [];
@@ -140,4 +140,16 @@ test('keyboard ordering and the busy guard still work', async () => {
   assert.equal(start(group, 0).defaultPrevented, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(requests.length, 1);
+});
+
+test('team keyboard ordering saves through the team endpoint', async () => {
+  const { first: { group }, requests, ids } = fixture({ firstGroup: 'teams' });
+  group.rows[1].handle.emit('keydown', { key: 'ArrowUp' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ids(group), ['2', '1', '3']);
+  assert.equal(requests[0].url, '/?api=team-reorder');
+  assert.deepEqual(
+    requests[0].values.filter(([key]) => key === 'team_ids[]').map(([, value]) => value),
+    ['2', '1', '3'],
+  );
 });

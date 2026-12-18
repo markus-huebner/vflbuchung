@@ -20,7 +20,8 @@ final class UserService
         string $username,
         string $name,
         string $role,
-        string $teamName = ''
+        string $teamName = '',
+        ?array $teamIds = null
     ): void
     {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
@@ -50,6 +51,18 @@ final class UserService
                 'role' => $role,
                 'token_hash' => Security::tokenHash($token),
             ]);
+
+            $userId = (int) $this->pdo->lastInsertId();
+            if ($teamIds !== null) {
+                (new TeamService($this->pdo))->setUserTeams($userId, $teamIds);
+            } elseif ($teamName !== null) {
+                $team = $this->pdo->prepare('SELECT id FROM teams WHERE name = ?');
+                $team->execute([$teamName]);
+                $teamId = $team->fetchColumn();
+                if ($teamId !== false) {
+                    (new TeamService($this->pdo))->setUserTeams($userId, [(int) $teamId]);
+                }
+            }
 
             $this->sendInvitation($email, $username, $name, $token, false);
             if ($ownsTransaction) {
@@ -96,7 +109,7 @@ final class UserService
         );
     }
 
-    public function register(string $email, string $username, string $name, string $teamName = ''): array
+    public function register(string $email, string $username, string $name, string $teamName = '', ?array $teamIds = null): array
     {
         $email = AuthService::normalizeEmail($email);
         $username = AuthService::normalizeUsername($username);
@@ -107,6 +120,7 @@ final class UserService
         if ($existing->fetchColumn() !== false) {
             throw new RuntimeException('Diese E-Mail-Adresse oder dieser Benutzername ist bereits vergeben.');
         }
+        $this->pdo->beginTransaction();
         try {
             $statement = $this->pdo->prepare(
                 'INSERT INTO registration_requests (email, username, name, team_name, requested_role)
@@ -115,9 +129,21 @@ final class UserService
             $statement->execute([
                 'email' => $email, 'username' => $username, 'name' => $name, 'team_name' => $teamName,
             ]);
+            if ($teamIds !== null) {
+                (new TeamService($this->pdo))->setRegistrationTeams((int) $this->pdo->lastInsertId(), $teamIds);
+            }
+            $this->pdo->commit();
         } catch (\PDOException $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
             if ($exception->getCode() === '23000') {
                 throw new RuntimeException('Für diese E-Mail-Adresse oder diesen Benutzernamen liegt bereits eine Registrierung vor.', 0, $exception);
+            }
+            throw $exception;
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
             }
             throw $exception;
         }
@@ -183,8 +209,12 @@ final class UserService
     public function registrations(): array
     {
         return $this->pdo->query(
-            'SELECT id, email, username, name, requested_role, created_at
-             FROM registration_requests ORDER BY created_at, id'
+            "SELECT r.id, r.email, r.username, r.name, r.requested_role, r.created_at,
+                    GROUP_CONCAT(t.name ORDER BY t.sort_order, t.id SEPARATOR ', ') AS team_name
+             FROM registration_requests r
+             LEFT JOIN registration_request_teams rt ON rt.request_id = r.id
+             LEFT JOIN teams t ON t.id = rt.team_id
+             GROUP BY r.id ORDER BY r.created_at, r.id"
         )->fetchAll();
     }
 
@@ -237,12 +267,16 @@ final class UserService
             if ($request === false) {
                 throw new RuntimeException('Die Registrierung wurde bereits bearbeitet oder nicht gefunden.');
             }
+            $teamStatement = $this->pdo->prepare('SELECT team_id FROM registration_request_teams WHERE request_id = ?');
+            $teamStatement->execute([$id]);
+            $teamIds = $teamStatement->fetchAll(PDO::FETCH_COLUMN);
             $this->invite(
                 $request['email'],
                 $request['username'],
                 $request['name'],
                 $role,
-                (string) ($request['team_name'] ?? '')
+                (string) ($request['team_name'] ?? ''),
+                $teamIds
             );
             $this->pdo->prepare('DELETE FROM registration_requests WHERE id = :id')->execute(['id' => $id]);
             $this->pdo->commit();
@@ -294,7 +328,8 @@ final class UserService
         string $role,
         string $password,
         string $passwordConfirmation,
-        string $teamName = ''
+        string $teamName = '',
+        ?array $teamIds = null
     ): void {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
             throw new RuntimeException('Diese Rolle kann nicht angelegt werden.');
@@ -308,6 +343,7 @@ final class UserService
             throw new RuntimeException('Die Passwörter stimmen nicht überein.');
         }
 
+        $this->pdo->beginTransaction();
         try {
             $statement = $this->pdo->prepare(
                 "INSERT INTO users (email, username, name, team_name, password_hash, role, status)
@@ -320,9 +356,21 @@ final class UserService
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
                 'role' => $role,
             ]);
+            if ($teamIds !== null) {
+                (new TeamService($this->pdo))->setUserTeams((int) $this->pdo->lastInsertId(), $teamIds);
+            }
+            $this->pdo->commit();
         } catch (\PDOException $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
             if ($exception->getCode() === '23000') {
                 throw new RuntimeException('Dieser Benutzername ist bereits vergeben.', 0, $exception);
+            }
+            throw $exception;
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
             }
             throw $exception;
         }
@@ -447,10 +495,24 @@ final class UserService
 
     public function all(): array
     {
-        return $this->pdo->query(
+        $users = $this->pdo->query(
             'SELECT id, email, username, name, team_name, role, status, created_at, password_hash IS NOT NULL AS has_password
              FROM users WHERE is_initial_admin = 0 ORDER BY name, id'
         )->fetchAll();
+        $assignments = (new TeamService($this->pdo))->assignments();
+        $byUser = [];
+        foreach ($assignments as $assignment) {
+            $byUser[(int) $assignment['id']][] = (int) $assignment['team_id'];
+        }
+        $teams = [];
+        foreach ((new TeamService($this->pdo))->all(true) as $team) {
+            $teams[(int) $team['id']] = $team['name'];
+        }
+        foreach ($users as &$user) {
+            $user['team_ids'] = $byUser[(int) $user['id']] ?? [];
+            $user['team_name'] = implode(', ', array_map(static fn(int $id): string => $teams[$id], $user['team_ids']));
+        }
+        return $users;
     }
 
     public function updateDetails(
@@ -460,7 +522,8 @@ final class UserService
         string $role,
         string $status,
         int $actorId,
-        string $teamName = ''
+        string $teamName = '',
+        ?array $teamIds = null
     ): void {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
             throw new RuntimeException('Rolle ungültig.');
@@ -551,6 +614,9 @@ final class UserService
                 $statement->execute($parameters);
             }
 
+            if ($teamIds !== null) {
+                (new TeamService($this->pdo))->setUserTeams($id, $teamIds);
+            }
             $this->pdo->commit();
         } catch (\PDOException $exception) {
             if ($this->pdo->inTransaction()) {
@@ -568,12 +634,13 @@ final class UserService
         }
     }
 
-    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = ''): void
+    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = '', ?array $teamIds = null): void
     {
         $email = AuthService::normalizeOptionalEmail($email);
         $name = AuthService::validateName($name);
         $teamName = AuthService::validateOptionalTeamName($teamName);
 
+        $this->pdo->beginTransaction();
         try {
             $statement = $this->pdo->prepare(
                 "UPDATE users
@@ -586,9 +653,21 @@ final class UserService
                 'team_name' => $teamName,
                 'id' => $userId,
             ]);
+            if ($teamIds !== null) {
+                (new TeamService($this->pdo))->setUserTeams($userId, $teamIds);
+            }
+            $this->pdo->commit();
         } catch (\PDOException $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
             if ($exception->getCode() === '23000') {
                 throw new RuntimeException('Diese E-Mail-Adresse ist bereits vergeben.', 0, $exception);
+            }
+            throw $exception;
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
             }
             throw $exception;
         }

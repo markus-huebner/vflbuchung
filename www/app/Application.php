@@ -12,6 +12,7 @@ final class Application
     private AuthService $auth;
     private UserService $users;
     private ResourceService $resources;
+    private TeamService $teams;
     private BookingTypeService $bookingTypes;
     private BookingService $bookings;
     private DatabaseSetup $databaseSetup;
@@ -27,6 +28,7 @@ final class Application
         $this->auth = new AuthService($pdo);
         $this->users = new UserService($pdo, $mailer, $config);
         $this->resources = new ResourceService($pdo);
+        $this->teams = new TeamService($pdo);
         $this->bookingTypes = new BookingTypeService($pdo);
         $this->bookings = new BookingService($pdo, $mailer, $config, $this->bookingTypes);
         $this->csrf = Security::csrfToken();
@@ -205,6 +207,8 @@ final class Application
                     ? $this->resourceReturnUrl() . '&form=create'
                     : $this->resourceReturnUrl(),
                 'resource-active', 'resource-delete' => $this->resourceReturnUrl(),
+                'team-save' => trim((string) ($_POST['id'] ?? '')) === '' ? '/?page=teams&form=create' : '/?page=teams',
+                'team-active', 'team-delete' => '/?page=teams',
                 'booking-type-save', 'booking-type-status', 'booking-type-remove' => '/?page=booking-types',
                 'spielplus-preview', 'spielplus-import' => '/?page=spielplus',
                 'booking-approve', 'booking-reject', 'booking-delete', 'booking-change-delete', 'request-edit' => '/?page=dashboard',
@@ -285,7 +289,7 @@ final class Application
             $importer = new SpielplusImport($this->pdo, $this->bookings);
             $before = $importer->classify($rows);
             $previews = $importer->saveMapping(
-                $before, $key, $ids, $_POST['warmup'] ?? null, $_POST['duration'] ?? null, $_POST['internal_name'] ?? null
+                $before, $key, $ids, $_POST['warmup'] ?? null, $_POST['duration'] ?? null, $_POST['team_id'] ?? null
             );
             $after = $importer->classify($rows);
             $refresh = false;
@@ -371,6 +375,18 @@ final class Application
                 throw new RuntimeException('Die Ressourcenreihenfolge ist ungültig.');
             }
             $this->resources->reorder((string) ($_POST['category'] ?? ''), $resourceIds);
+            echo json_encode(['success' => true], JSON_THROW_ON_ERROR);
+            return;
+        }
+
+        if ($api === 'team-reorder' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            Security::verifyCsrf($_POST['_csrf'] ?? null);
+            $this->requireRole(['admin', 'manager']);
+            $teamIds = $_POST['team_ids'] ?? null;
+            if (!is_array($teamIds)) {
+                throw new RuntimeException('Die Mannschaftsreihenfolge ist ungültig.');
+            }
+            $this->teams->reorder($teamIds);
             echo json_encode(['success' => true], JSON_THROW_ON_ERROR);
             return;
         }
@@ -544,15 +560,17 @@ final class Application
                     throw new RuntimeException('Bitte melde dich vor der Registrierung ab.');
                 }
                 $input = [];
-                foreach (['email', 'username', 'name', 'team_name'] as $field) {
+                foreach (['email', 'username', 'name'] as $field) {
                     $input[$field] = is_string($_POST[$field] ?? null) ? $_POST[$field] : '';
                 }
+                $input['team_ids'] = $this->postedIds('team_ids');
                 try {
                     $mailErrors = $this->users->register(
                         $input['email'],
                         $input['username'],
                         $input['name'],
-                        $input['team_name']
+                        '',
+                        $input['team_ids']
                     );
                 } catch (Throwable $exception) {
                     $_SESSION['_registration_input'] = $input;
@@ -673,7 +691,8 @@ final class Application
                     (string) ($_POST['username'] ?? ''),
                     (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['role'] ?? ''),
-                    (string) ($_POST['team_name'] ?? '')
+                    '',
+                    $this->postedIds('team_ids')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Einladung wurde versendet.'];
                 $this->redirect('/?page=users');
@@ -686,7 +705,8 @@ final class Application
                     (string) ($_POST['role'] ?? ''),
                     (string) ($_POST['password'] ?? ''),
                     (string) ($_POST['password_confirm'] ?? ''),
-                    (string) ($_POST['team_name'] ?? '')
+                    '',
+                    $this->postedIds('team_ids')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Der Benutzer ohne E-Mail-Adresse wurde angelegt.'];
                 $this->redirect('/?page=users');
@@ -697,7 +717,8 @@ final class Application
                     (int) $actor['id'],
                     (string) ($_POST['email'] ?? ''),
                     (string) ($_POST['name'] ?? ''),
-                    (string) ($_POST['team_name'] ?? '')
+                    '',
+                    $this->postedIds('team_ids')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Daten wurden gespeichert.'];
                 $this->redirect('/');
@@ -733,7 +754,8 @@ final class Application
                     (string) ($_POST['role'] ?? ''),
                     (string) ($_POST['status'] ?? ''),
                     (int) $actor['id'],
-                    (string) ($_POST['team_name'] ?? '')
+                    '',
+                    $this->postedIds('team_ids')
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Benutzerdaten wurden gespeichert.'];
                 $this->redirect('/?page=users');
@@ -774,6 +796,48 @@ final class Application
                     'message' => $resourceId === '' ? 'Die Ressource wurde angelegt.' : 'Die Ressource wurde geändert.',
                 ];
                 $this->redirect($this->resourceReturnUrl());
+
+            case 'team-save':
+                $this->requireRole(['admin', 'manager']);
+                $teamId = trim((string) ($_POST['id'] ?? ''));
+                $teamInput = [
+                    'id' => $teamId,
+                    'name' => is_string($_POST['name'] ?? null) ? $_POST['name'] : '',
+                    'is_active' => ($_POST['is_active'] ?? '') === '1',
+                    'user_ids' => is_array($_POST['user_ids'] ?? null)
+                        ? array_values(array_filter($_POST['user_ids'], static fn($id): bool => is_string($id) && ctype_digit($id)))
+                        : [],
+                ];
+                try {
+                    $this->teams->save(
+                        $teamId === '' ? null : $this->positiveId($teamId),
+                        $teamInput['name'],
+                        $teamInput['is_active'],
+                        $this->postedIds('user_ids')
+                    );
+                } catch (Throwable $exception) {
+                    $_SESSION['_team_input'] = $teamInput;
+                    throw $exception;
+                }
+                unset($_SESSION['_team_input']);
+                $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Mannschaft wurde gespeichert.'];
+                $this->redirect('/?page=teams');
+
+            case 'team-delete':
+                $this->requireRole(['admin', 'manager']);
+                $this->teams->delete($this->positiveId($_POST['id'] ?? null));
+                $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Mannschaft wurde gelöscht.'];
+                $this->redirect('/?page=teams');
+
+            case 'team-active':
+                $this->requireRole(['admin', 'manager']);
+                $active = $_POST['active'] ?? null;
+                if (!is_string($active) || !in_array($active, ['0', '1'], true)) {
+                    throw new RuntimeException('Der Mannschaftsstatus ist ungültig.');
+                }
+                $this->teams->setActive($this->positiveId($_POST['id'] ?? null), $active === '1');
+                $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Der Mannschaftsstatus wurde geändert.'];
+                $this->redirect('/?page=teams');
 
             case 'booking-type-save':
                 $this->requireRole(['admin']);
@@ -1092,7 +1156,7 @@ final class Application
                 $input = $_SESSION['_registration_input'] ?? [];
                 unset($_SESSION['_registration_input']);
                 $suggestions = $this->users->registrationUsernameSuggestions((string) ($input['username'] ?? ''));
-                $content = Views::register($this->csrf, $input, $suggestions);
+                $content = Views::register($this->csrf, $input, $suggestions, $this->teams->all());
                 break;
 
             case 'registrations':
@@ -1129,7 +1193,8 @@ final class Application
                     $this->csrf,
                     (int) $user['id'],
                     '',
-                    (string) ($_GET['form'] ?? '')
+                    (string) ($_GET['form'] ?? ''),
+                    $this->teams->all(true)
                 );
                 break;
 
@@ -1155,7 +1220,7 @@ final class Application
                 unset($team);
                 $content = Views::spielplusImport(
                     $this->csrf, $rows, $mapping, $this->resources->all(), $_SESSION['_spielplus_selection'] ?? null,
-                    $_SESSION['_spielplus_filename'] ?? null
+                    $_SESSION['_spielplus_filename'] ?? null, $this->teams->all()
                 );
                 break;
 
@@ -1166,6 +1231,7 @@ final class Application
                     http_response_code(404);
                     $content = '<section class="panel-card p-4"><h1 class="h3">Seite nicht gefunden</h1></section>';
                     break;
+
                 }
                 $content = Views::resources(
                     $this->resources->all(true),
@@ -1174,6 +1240,22 @@ final class Application
                     '',
                     (string) ($_GET['form'] ?? ''),
                     $category
+                );
+                break;
+
+            case 'teams':
+                $this->requireRole(['admin', 'manager']);
+                $teamInput = $_SESSION['_team_input'] ?? [];
+                unset($_SESSION['_team_input']);
+                $content = Views::teams(
+                    $this->teams->all(true),
+                    $this->teams->users(),
+                    $this->teams->assignments(),
+                    $this->csrf,
+                    (string) ($_GET['form'] ?? ''),
+                    is_array($teamInput) ? $teamInput : [],
+                    is_array($teamInput) && $teamInput !== [] && is_array($flash) && ($flash['type'] ?? '') === 'danger'
+                        ? (string) ($flash['message'] ?? '') : ''
                 );
                 break;
 
@@ -1265,6 +1347,15 @@ final class Application
         return $user;
     }
 
+    private function postedIds(string $key): array
+    {
+        $ids = $_POST[$key] ?? [];
+        if (!is_array($ids)) {
+            throw new RuntimeException('Die Zuordnung ist ungültig.');
+        }
+        return $ids;
+    }
+
     private function positiveId(mixed $value): int
     {
         $id = filter_var($value, FILTER_VALIDATE_INT);
@@ -1331,6 +1422,7 @@ final class Application
             'dashboard' => 'Belegungsplan',
             'users' => 'Benutzerverwaltung',
             'resources' => 'Ressourcen',
+            'teams' => 'Mannschaften',
             'booking-types' => 'Buchungsarten',
             'spielplus' => 'SpielPlus-Import',
             default => 'Belegungsplan',

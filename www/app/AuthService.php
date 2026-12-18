@@ -36,6 +36,9 @@ final class AuthService
             return null;
         }
 
+        $teams = new TeamService($this->pdo);
+        $user['teams'] = $teams->all(true);
+        $user['assigned_teams'] = $teams->forUser((int) $user['id']);
         return $user;
     }
 
@@ -270,6 +273,11 @@ final class AuthService
                 'team_name' => $teamName,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             ]);
+            if ($teamName !== null) {
+                $userId = (int) $this->pdo->lastInsertId();
+                $this->pdo->prepare('INSERT INTO teams (name) VALUES (?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)')->execute([$teamName]);
+                (new TeamService($this->pdo))->setUserTeams($userId, [(int) $this->pdo->lastInsertId()]);
+            }
             $this->pdo->prepare(
                 "UPDATE app_settings SET setting_value = '1' WHERE setting_key = 'initial_admin_created'"
             )->execute();

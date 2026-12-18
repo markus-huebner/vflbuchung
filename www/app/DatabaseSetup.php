@@ -13,7 +13,10 @@ final class DatabaseSetup
 
     private const TABLES = [
         'users',
+        'teams',
+        'user_teams',
         'registration_requests',
+        'registration_request_teams',
         'registration_access_tokens',
         'password_resets',
         'booking_access_tokens',
@@ -42,7 +45,10 @@ final class DatabaseSetup
         'booking_access_tokens',
         'password_resets',
         'registration_access_tokens',
+        'registration_request_teams',
         'registration_requests',
+        'user_teams',
+        'teams',
         'resources',
         'resource_categories',
         'login_attempts',
@@ -106,6 +112,7 @@ final class DatabaseSetup
             ['resources', 'is_booking_pitch', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['resources', 'is_standard_cabin', 'TINYINT(1) NOT NULL DEFAULT 1'],
             ['booking_occurrences', 'game_start_time', 'TIME NULL'],
+            ['booking_occurrences', 'opponent', 'VARCHAR(120) NULL'],
             ['booking_occurrences', 'is_spielplus_import', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['booking_cabin_assignments', 'label', 'VARCHAR(500) NULL'],
         ] as [$table, $column, $definition]) {
@@ -133,6 +140,7 @@ final class DatabaseSetup
                 email VARCHAR(254) NOT NULL,
                 username VARCHAR(80) NOT NULL,
                 name VARCHAR(241) NOT NULL,
+                team_name VARCHAR(120) NULL,
                 requested_role ENUM('manager', 'trainer') NOT NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (id),
@@ -142,6 +150,7 @@ final class DatabaseSetup
         );
 
         $this->migrateNames();
+        $this->migrateTeams();
 
         if ($this->hasTable('booking_occurrences')) {
             $this->pdo->exec(
@@ -281,6 +290,77 @@ final class DatabaseSetup
                 $this->pdo->exec("ALTER TABLE `$table` MODIFY COLUMN first_name VARCHAR(241) NOT NULL");
                 $this->pdo->exec("UPDATE `$table` SET first_name = TRIM(CONCAT(first_name, ' ', last_name)), last_name = '' WHERE last_name <> ''");
                 $this->pdo->exec("ALTER TABLE `$table` CHANGE COLUMN first_name name VARCHAR(241) NOT NULL, DROP COLUMN last_name");
+            }
+        } finally {
+            $release = $this->pdo->prepare('SELECT RELEASE_LOCK(?)');
+            $release->execute([$lockName]);
+        }
+    }
+
+    private function migrateTeams(): void
+    {
+        $teamsExisted = $this->hasTable('teams');
+        $hasSortOrder = $teamsExisted && $this->hasColumn('teams', 'sort_order');
+        $this->pdo->exec(
+            'CREATE TABLE IF NOT EXISTS teams (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                name VARCHAR(120) NOT NULL,
+                sort_order INT NOT NULL DEFAULT 0,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                PRIMARY KEY (id), UNIQUE KEY uq_teams_name (name)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
+        );
+        if ($teamsExisted && !$hasSortOrder) {
+            $this->pdo->exec('ALTER TABLE teams ADD COLUMN sort_order INT NOT NULL DEFAULT 0');
+            $this->pdo->exec('SET @team_sort_order := -1');
+            $this->pdo->exec(
+                'UPDATE teams SET sort_order = (@team_sort_order := @team_sort_order + 1) ORDER BY name, id'
+            );
+        }
+        $this->pdo->exec(
+            'CREATE TABLE IF NOT EXISTS user_teams (
+                user_id BIGINT UNSIGNED NOT NULL, team_id BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (user_id, team_id),
+                CONSTRAINT fk_user_teams_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                CONSTRAINT fk_user_teams_team FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
+        );
+        $this->pdo->exec(
+            'CREATE TABLE IF NOT EXISTS registration_request_teams (
+                request_id BIGINT UNSIGNED NOT NULL, team_id BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (request_id, team_id),
+                CONSTRAINT fk_registration_teams_request FOREIGN KEY (request_id) REFERENCES registration_requests (id) ON DELETE CASCADE,
+                CONSTRAINT fk_registration_teams_team FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
+        );
+        if (!$this->hasTable('app_settings')) {
+            return;
+        }
+        $lockName = 'vflbuchung_teams_' . substr(hash('sha256', (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn()), 0, 40);
+        $lock = $this->pdo->prepare('SELECT GET_LOCK(?, 30)');
+        $lock->execute([$lockName]);
+        if ((int) $lock->fetchColumn() !== 1) {
+            throw new RuntimeException('Die Umstellung der Mannschaften konnte nicht gesperrt werden.');
+        }
+        try {
+            $done = $this->pdo->query("SELECT 1 FROM app_settings WHERE setting_key = 'teams_migrated'")->fetchColumn();
+            if ($done === false) {
+                $this->pdo->beginTransaction();
+                try {
+                    $this->pdo->exec("INSERT IGNORE INTO teams (name) SELECT DISTINCT TRIM(team_name) FROM users WHERE TRIM(COALESCE(team_name, '')) <> ''");
+                    $this->pdo->exec("INSERT IGNORE INTO teams (name) SELECT DISTINCT TRIM(team_name) FROM registration_requests WHERE TRIM(COALESCE(team_name, '')) <> ''");
+                $this->pdo->exec('SET @team_sort_order := -1');
+                $this->pdo->exec(
+                    'UPDATE teams SET sort_order = (@team_sort_order := @team_sort_order + 1) ORDER BY name, id'
+                );
+                    $this->pdo->exec("INSERT IGNORE INTO user_teams (user_id, team_id) SELECT u.id, t.id FROM users u JOIN teams t ON t.name = TRIM(u.team_name) WHERE TRIM(COALESCE(u.team_name, '')) <> ''");
+                    $this->pdo->exec("INSERT IGNORE INTO registration_request_teams (request_id, team_id) SELECT r.id, t.id FROM registration_requests r JOIN teams t ON t.name = TRIM(r.team_name) WHERE TRIM(COALESCE(r.team_name, '')) <> ''");
+                    $this->pdo->exec("INSERT INTO app_settings (setting_key, setting_value) VALUES ('teams_migrated', '1')");
+                    $this->pdo->commit();
+                } catch (\Throwable $exception) {
+                    $this->pdo->rollBack();
+                    throw $exception;
+                }
             }
         } finally {
             $release = $this->pdo->prepare('SELECT RELEASE_LOCK(?)');

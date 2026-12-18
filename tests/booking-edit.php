@@ -512,10 +512,10 @@ check(
 );
 
 fails(fn() => createBooking('2031-04-02', [
-    'event_type' => 'match', 'game_start_time' => '09:45',
+    'event_type' => 'match', 'opponent' => 'Gegner', 'game_start_time' => '09:45',
 ]), 'innerhalb des gebuchten Zeitraums');
 fails(fn() => createBooking('2031-04-02', [
-    'event_type' => 'match', 'game_start_time' => '11:30',
+    'event_type' => 'match', 'opponent' => 'Gegner', 'game_start_time' => '11:30',
 ]), 'innerhalb des gebuchten Zeitraums');
 
 $multiDayRequest = createBooking('2031-11-04', [
@@ -584,7 +584,7 @@ check(
     )) === 2,
     'Expose the saved game start time for every assigned calendar resource.'
 );
-fails(fn() => createBooking('2031-04-02', ['event_type' => 'match']), 'gültigen Anstoß');
+fails(fn() => createBooking('2031-04-02', ['event_type' => 'match', 'opponent' => 'Gegner']), 'gültigen Anstoß');
 check($details['resource_ids'] === [$resources['pitch'][1], $resources['pitch'][2]], 'Replace the selected pitches.');
 check($details['cabin_ids'] === [$resources['cabin'][1]] && $details['private_notes'] === 'Updated note', 'Persist cabins and notes.');
 $events = $service->events('2031-04-01', '2031-04-02', 'pitch', true);

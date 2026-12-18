@@ -241,12 +241,9 @@ final class CabinCalendarPdf
             $usedHeight = 0;
             foreach ($bookings as $booking) {
                 $event = $booking['event'];
-                $title = trim(implode(' – ', array_filter([
-                    trim((string) ($event['team_name'] ?? '')),
-                    trim((string) ($event['title'] ?? $event['display_title'] ?? '')),
-                ], static fn(string $value): bool => $value !== '')));
+                $title = self::bookingTitle($event);
                 $time = $booking['start']->format('H:i') . ' - ' . $booking['end']->format('H:i') . ' UHR';
-                $titleLines = self::wrapText(mb_strtoupper($title, 'UTF-8'), $width, $size);
+                $titleLines = self::wrapBookingTitle(mb_strtoupper($title, 'UTF-8'), $width, $size);
                 $label = trim((string) ($event['cabin_label'] ?? ''));
                 $labelLines = $label === '' ? []
                     : self::wrapText(mb_strtoupper($label, 'UTF-8'), $width, $size);
@@ -358,12 +355,7 @@ final class CabinCalendarPdf
                 . ' - ' . self::formatDate($end) . ' ' . $end->format('H:i');
 
         $event = $booking['event'];
-        $title = (string) ($event['title'] ?? '');
-        if ($title === '') {
-            $title = (string) ($event['display_title'] ?? '');
-        }
-        $team = trim((string) ($event['team_name'] ?? ''));
-        $title = $team === '' ? $title : ($title === '' ? $team : $team . ' – ' . $title);
+        $title = self::bookingTitle($event);
         $label = trim((string) ($event['cabin_label'] ?? ''));
         if ($label !== '') {
             $title = $title === '' ? $label : $title . ' - ' . $label;
@@ -377,6 +369,25 @@ final class CabinCalendarPdf
             : '';
 
         return [$cabin, $period, $title, $type];
+    }
+
+    private static function bookingTitle(array $event): string
+    {
+        $heading = implode(' / ', array_filter([
+            trim((string) ($event['team_name'] ?? '')),
+            ($event['event_type'] ?? '') === 'match' ? trim((string) ($event['opponent'] ?? '')) : '',
+        ], static fn(string $value): bool => $value !== ''));
+        $note = trim((string) ($event['title'] ?? $event['display_title'] ?? ''));
+        return implode("\n", array_filter([$heading, $note], static fn(string $value): bool => $value !== ''));
+    }
+
+    private static function wrapBookingTitle(string $title, int $width, int $size): array
+    {
+        $lines = [];
+        foreach (explode("\n", $title) as $line) {
+            array_push($lines, ...self::wrapText($line, $width, $size));
+        }
+        return $lines;
     }
 
     private static function formatDate(DateTimeImmutable $date): string
@@ -477,11 +488,9 @@ final class CabinCalendarPdf
         $columnWidths[] = $contentWidth - $columnWidths[0] - $columnWidths[1];
         $lines = [];
         foreach ($values as $index => $value) {
-            $lines[] = self::wrapText(
-                (string) $value,
-                $columnWidths[$index] - 24,
-                self::BODY_FONT_SIZE
-            );
+            $lines[] = $index === 2
+                ? self::wrapBookingTitle((string) $value, $columnWidths[$index] - 24, self::BODY_FONT_SIZE)
+                : self::wrapText((string) $value, $columnWidths[$index] - 24, self::BODY_FONT_SIZE);
         }
         $lineCount = max(array_map('count', $lines));
 

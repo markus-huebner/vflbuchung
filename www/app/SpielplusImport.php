@@ -149,7 +149,7 @@ final class SpielplusImport
         $occurrences = [];
         foreach (array_chunk(array_values(array_unique(array_column($imported, 'occurrence_id'))), 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-            $query = $this->pdo->prepare("SELECT o.id, o.group_id, o.title, o.starts_at, o.ends_at, o.game_start_time, a.resource_id, r.name
+            $query = $this->pdo->prepare("SELECT o.id, o.group_id, o.title, o.team_name, o.opponent, o.starts_at, o.ends_at, o.game_start_time, a.resource_id, r.name
                 FROM booking_occurrences o
                 LEFT JOIN booking_resource_assignments a ON a.occurrence_id = o.id AND a.status = 'confirmed'
                 LEFT JOIN resources r ON r.id = a.resource_id
@@ -183,23 +183,33 @@ final class SpielplusImport
                 $original = $item['source_data'] === null ? null : json_decode($item['source_data'], true, 512, JSON_THROW_ON_ERROR);
                 $changes = $original === null ? [] : self::changes($row, $original);
                 $team = $teams[self::teamKey($row['Heimmannschaft'], $row['Mannschaftsart'])] ?? null;
+                $proposed = null;
                 if ($team !== null && $team['configured']) {
                     $current = $occurrences[(string) $item['occurrence_id']]['booking'];
                     $zone = new DateTimeZone('Europe/Berlin');
                     $row['booking_before'] = [
                         'title' => $current['title'],
+                        'team_name' => $current['team_name'],
+                        'opponent' => $current['opponent'],
                         'starts_at' => Recurrence::fromDatabase($current['starts_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
                         'ends_at' => Recurrence::fromDatabase($current['ends_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
                         'game_start_time' => substr((string) $current['game_start_time'], 0, 5),
                     ];
                     $expected = self::bookingData($original ?? $row, $team);
                     $proposed = self::bookingData($row, $team);
+                    if ($expected !== null) {
+                        $expected = self::preserveNote($expected, $current, $original, $team);
+                    }
+                    if ($proposed !== null) {
+                        $proposed = self::preserveNote($proposed, $current, $original, $team);
+                    }
                     if ($expected !== null && $proposed !== null) {
-                        foreach (['title' => 'Buchungstitel', 'starts_at' => 'Belegungsbeginn', 'ends_at' => 'Belegungsende',
+                        foreach (['title' => 'Hinweis', 'team_name' => 'Mannschaft', 'opponent' => 'Gegner',
+                            'starts_at' => 'Belegungsbeginn', 'ends_at' => 'Belegungsende',
                             'game_start_time' => 'Anstoß (Buchung)'] as $field => $label) {
-                            if ($row['booking_before'][$field] !== $expected[$field]) {
-                                $old = $row['booking_before'][$field];
-                                $new = $proposed[$field];
+                            if (($row['booking_before'][$field] ?? '') !== ($expected[$field] ?? '')) {
+                                $old = $row['booking_before'][$field] ?? '';
+                                $new = $proposed[$field] ?? '';
                                 if (in_array($field, ['starts_at', 'ends_at'], true)) {
                                     $old = (new DateTimeImmutable($old))->format('d.m.Y H:i');
                                     $new = (new DateTimeImmutable($new))->format('d.m.Y H:i');
@@ -226,6 +236,9 @@ final class SpielplusImport
                 }
                 $row['status'] = $changes === [] ? 'Bereits importiert' : 'Geändert';
                 $row['changes'] = $changes;
+                if ($changes !== [] && !isset($row['booking_preview']) && $proposed !== null) {
+                    $row['booking_preview'] = $proposed;
+                }
                 $seen[$key] = true;
             } else {
                 $seen[$key] = true;
@@ -259,20 +272,62 @@ final class SpielplusImport
         }
         $home = $timing['internal_name'] ?? $row['Heimmannschaft'];
         $away = $row['Gastmannschaft'];
-        $available = 177;
-        if (mb_strlen($home) + mb_strlen($away) > $available) {
-            $homeLimit = min(mb_strlen($home), max((int) ceil($available / 2), $available - mb_strlen($away)));
-            $home = mb_substr($home, 0, $homeLimit);
-            $away = mb_substr($away, 0, $available - mb_strlen($home));
+        if (!empty($timing['team_id']) && !empty($timing['team_valid'])) {
+            $title = '';
+            $teamName = $home;
+            $opponent = trim(mb_substr($away, 0, 120));
+        } else {
+            $available = 177;
+            if (mb_strlen($home) + mb_strlen($away) > $available) {
+                $homeLimit = min(mb_strlen($home), max((int) ceil($available / 2), $available - mb_strlen($away)));
+                $home = mb_substr($home, 0, $homeLimit);
+                $away = mb_substr($away, 0, $available - mb_strlen($home));
+            }
+            $title = trim($home . ' / ' . $away);
+            $teamName = null;
+            $opponent = null;
         }
         return [
             'event_type' => 'match',
             'resource_mode' => 'pitch',
-            'title' => trim($home . ' / ' . $away),
+            'title' => $title,
+            'team_name' => $teamName,
+            'opponent' => $opponent,
             'game_start_time' => $kickoff->format('H:i'),
             'starts_at' => $kickoff->modify('-' . $warmup . ' minutes')->format('Y-m-d\TH:i'),
             'ends_at' => $kickoff->modify('+' . $duration . ' minutes')->format('Y-m-d\TH:i'),
         ];
+    }
+
+    public static function displayTitle(array $booking): string
+    {
+        $teams = implode(' / ', array_filter([$booking['team_name'] ?? null, $booking['opponent'] ?? null],
+            static fn($value): bool => $value !== null && $value !== ''));
+        return implode("\n", array_filter([$teams, $booking['title'] ?? null],
+            static fn($value): bool => $value !== null && $value !== ''));
+    }
+
+    public static function titleTruncated(array $row, ?array $team): bool
+    {
+        return !empty($team['team_id']) && !empty($team['team_valid'])
+            ? mb_strlen($row['Gastmannschaft']) > 120
+            : mb_strlen(($team['internal_name'] ?? $row['Heimmannschaft']) . ' / ' . $row['Gastmannschaft']) > 180;
+    }
+
+    private static function preserveNote(array $booking, array $current, ?array $original, array $team): array
+    {
+        if (empty($booking['team_name']) || empty($current['title'])) {
+            return $booking;
+        }
+        $legacy = $original === null ? null : self::bookingData($original, [
+            'internal_name' => $team['legacy_name'],
+            'warmup' => $team['warmup'],
+            'duration' => $team['duration'],
+        ]);
+        if (!empty($current['team_name']) || $legacy === null || $current['title'] !== $legacy['title']) {
+            $booking['title'] = $current['title'];
+        }
+        return $booking;
     }
 
     public function mappings(array $rows): array
@@ -286,9 +341,14 @@ final class SpielplusImport
                     'internal_name' => mb_substr($row['Heimmannschaft'], 0, 180)];
             }
         }
+        $availableTeams = [];
+        foreach ((new TeamService($this->pdo))->all(true) as $availableTeam) {
+            $availableTeams[(string) $availableTeam['id']] = $availableTeam;
+        }
         $query = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE LEFT(setting_key, ?) = ? ORDER BY setting_key');
         $exists = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?');
         foreach ($teams as $key => &$team) {
+            $timing = [];
             $exists->execute([$key]);
             $stored = $exists->fetchColumn();
             if ($stored !== false && $stored !== '') {
@@ -301,11 +361,22 @@ final class SpielplusImport
                 if (isset($timing['internal_name'])) {
                     $team['internal_name'] = self::internalName($timing['internal_name']);
                 }
+                $team['team_id'] = isset($timing['team_id']) ? (string) $timing['team_id'] : '';
             }
             $exists->execute(['sp_name_' . substr($key, strlen('sp_pair_'))]);
             $name = $exists->fetchColumn();
             if ($name !== false) {
                 $team['internal_name'] = self::internalName($name);
+            }
+            $team['legacy_name'] = $team['internal_name'];
+            $team['has_team_setting'] = array_key_exists('team_id', $timing);
+            $team['team_id'] = $team['team_id'] ?? '';
+            $selectedTeam = $availableTeams[$team['team_id']] ?? null;
+            $team['team_valid'] = $selectedTeam !== null && (bool) $selectedTeam['is_active'];
+            if ($selectedTeam !== null) {
+                $team['internal_name'] = (string) $selectedTeam['name'];
+            } elseif (isset($timing['team_id']) && $team['team_id'] === '') {
+                $team['internal_name'] = mb_substr($team['team'], 0, 180);
             }
             $prefix = ($stored !== false
                 ? $key
@@ -354,20 +425,23 @@ final class SpielplusImport
         return trim($value);
     }
 
-    private function storeMapping(string $key, array $ids, int $warmup, int $duration, string $internalName): void
+    private function storeMapping(string $key, array $ids, int $warmup, int $duration, ?string $teamId): void
     {
         $save = $this->pdo->prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
         $prefix = $key . '_';
         $this->pdo->prepare('DELETE FROM app_settings WHERE LEFT(setting_key, ?) = ?')->execute([strlen($prefix), $prefix]);
-        $save->execute([$key, json_encode(['warmup' => $warmup, 'duration' => $duration], JSON_THROW_ON_ERROR)]);
-        $save->execute(['sp_name_' . substr($key, strlen('sp_pair_')), self::internalName($internalName)]);
+        $settings = ['warmup' => $warmup, 'duration' => $duration];
+        if ($teamId !== null) {
+            $settings['team_id'] = $teamId;
+        }
+        $save->execute([$key, json_encode($settings, JSON_THROW_ON_ERROR)]);
         foreach ($ids as $id) {
             $save->execute([$prefix . $id, $id]);
         }
     }
 
-    public function saveMapping(array $rows, string $key, array $ids, mixed $warmup, mixed $duration, mixed $internalName): array
+    public function saveMapping(array $rows, string $key, array $ids, mixed $warmup, mixed $duration, mixed $teamId): array
     {
         if (!isset($this->mappings($rows)[$key])) {
             throw new RuntimeException('Die Mannschaft ist nicht in der aktuellen Vorschau enthalten.');
@@ -375,10 +449,10 @@ final class SpielplusImport
         $this->validatePitches($ids, false);
         $warmup = self::minutes($warmup, 0, 'Warm-up-Dauer');
         $duration = self::minutes($duration, 1, 'Spieldauer');
-        $internalName = self::internalName($internalName);
+        $this->validateTeam($teamId);
         $this->pdo->beginTransaction();
         try {
-            $this->storeMapping($key, $ids, $warmup, $duration, $internalName);
+            $this->storeMapping($key, $ids, $warmup, $duration, $teamId);
             $this->pdo->commit();
         } catch (Throwable $exception) {
             if ($this->pdo->inTransaction()) {
@@ -386,19 +460,37 @@ final class SpielplusImport
             }
             throw $exception;
         }
+        $team = $this->mappings($rows)[$key];
+        $rows = $this->classify($rows);
         $previews = [];
         foreach ($rows as $index => $row) {
             if (in_array($row['status'], ['Importieren', 'Geändert'], true) && self::teamKey($row['Heimmannschaft'], $row['Mannschaftsart']) === $key) {
-                $booking = $row['booking_preview'] ?? self::bookingData($row, ['warmup' => $warmup, 'duration' => $duration, 'internal_name' => $internalName]);
+                $booking = $row['booking_preview'] ?? self::bookingData($row, $team);
                 $previews[$index] = [
                     'start' => (new DateTimeImmutable($booking['starts_at']))->format('d.m.Y H:i'),
                     'end' => (new DateTimeImmutable($booking['ends_at']))->format('d.m.Y H:i'),
-                    'title' => $booking['title'],
-                    'truncated' => !isset($row['booking_preview']) && mb_strlen($internalName . ' / ' . $row['Gastmannschaft']) > 180,
+                    'title' => self::displayTitle($booking),
+                    'truncated' => !isset($row['changes']['Plätze']) || count($row['changes']) !== 1
+                        ? self::titleTruncated($row, $team) : false,
                 ];
             }
         }
         return $previews;
+    }
+
+    private function validateTeam(mixed $teamId): void
+    {
+        if ($teamId === '') {
+            return;
+        }
+        if (!is_string($teamId) || !ctype_digit($teamId) || (int) $teamId < 1 || (string) (int) $teamId !== $teamId) {
+            throw new RuntimeException('Bitte wähle eine gültige aktive Mannschaft aus.');
+        }
+        $statement = $this->pdo->prepare('SELECT 1 FROM teams WHERE id = ? AND is_active = 1');
+        $statement->execute([$teamId]);
+        if ($statement->fetchColumn() === false) {
+            throw new RuntimeException('Bitte wähle eine gültige aktive Mannschaft aus.');
+        }
     }
 
     public function import(array $rows, array $mapping, array $actor, array $selection): int
@@ -431,6 +523,7 @@ final class SpielplusImport
         }
         $teams = $this->mappings($selectedRows);
         foreach ($teams as $key => &$team) {
+            $this->validateTeam($team['team_id']);
             $ids = $mapping[$key] ?? [];
             if (!is_array($ids)) {
                 throw new RuntimeException('Die Platzauswahl ist ungültig.');
@@ -455,7 +548,8 @@ final class SpielplusImport
         $this->pdo->beginTransaction();
         try {
             foreach ($teams as $key => $team) {
-                $this->storeMapping($key, $team['ids'], $team['warmup'], $team['duration'], $team['internal_name']);
+                $this->storeMapping($key, $team['ids'], $team['warmup'], $team['duration'],
+                    $team['has_team_setting'] ? $team['team_id'] : null);
             }
             $count = 0;
             $markImport = $this->pdo->prepare('UPDATE booking_occurrences SET is_spielplus_import = 1 WHERE id = ?');
@@ -487,7 +581,7 @@ final class SpielplusImport
                     $original = $existing === false || $existing['source_data'] === null ? null
                         : json_decode($existing['source_data'], true, 512, JSON_THROW_ON_ERROR);
                     $sourceChanges = $row['changes'];
-                    unset($sourceChanges['Plätze'], $sourceChanges['Buchungstitel'], $sourceChanges['Belegungsbeginn'],
+                    unset($sourceChanges['Plätze'], $sourceChanges['Hinweis'], $sourceChanges['Mannschaft'], $sourceChanges['Gegner'], $sourceChanges['Belegungsbeginn'],
                         $sourceChanges['Belegungsende'], $sourceChanges['Anstoß (Buchung)']);
                     if (($original === null && $sourceChanges !== []) || ($original !== null && self::changes($row, $original) !== $sourceChanges)) {
                         throw new RuntimeException('Das Spiel wurde inzwischen geändert. Bitte prüfe die aktualisierte Vorschau.');
@@ -502,6 +596,8 @@ final class SpielplusImport
                     }
                     $currentPreview = [
                         'title' => $details['title'],
+                        'team_name' => $details['team_name'],
+                        'opponent' => $details['opponent'],
                         'starts_at' => (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i'),
                         'ends_at' => (new DateTimeImmutable($details['end']))->format('Y-m-d\TH:i'),
                         'game_start_time' => substr((string) $details['game_start_time'], 0, 5),
@@ -509,16 +605,23 @@ final class SpielplusImport
                     if (isset($row['booking_before']) && $currentPreview !== $row['booking_before']) {
                         throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte prüfe die aktualisierte Vorschau.');
                     }
-                    if ($sourceChanges === [] && !isset($row['changes']['Buchungstitel']) && !isset($row['changes']['Belegungsbeginn'])
+                    if ($sourceChanges === [] && !isset($row['changes']['Hinweis']) && !isset($row['changes']['Mannschaft'])
+                        && !isset($row['changes']['Gegner']) && !isset($row['changes']['Belegungsbeginn'])
                         && !isset($row['changes']['Belegungsende']) && !isset($row['changes']['Anstoß (Buchung)'])) {
                         $booking['title'] = $details['title'];
+                        $booking['team_name'] = $details['team_name'];
+                        $booking['opponent'] = $details['opponent'];
                         $booking['game_start_time'] = substr((string) $details['game_start_time'], 0, 5);
                         $booking['starts_at'] = (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i');
                         $booking['ends_at'] = (new DateTimeImmutable($details['end']))->format('Y-m-d\TH:i');
                         $booking['event_type'] = $details['event_type'];
+                    } else {
+                        if ($team['team_id'] === '' && !empty($details['team_name']) && !empty($details['title'])) {
+                            throw new RuntimeException('Der vorhandene Hinweis kann ohne Mannschaftszuordnung nicht übernommen werden. Bitte prüfe den Termin.');
+                        }
+                        $booking = self::preserveNote($booking, $details, $original, $team);
                     }
                     $booking['private_notes'] = $details['private_notes'];
-                    $booking['team_name'] = $details['team_name'];
                     $booking['cabin_rows'] = array_map(static fn(array $cabin): array => [
                         'id' => (string) $cabin['id'], 'name' => '', 'label' => $cabin['label'] ?? '',
                     ], $details['cabins_detail']);
@@ -528,6 +631,9 @@ final class SpielplusImport
                     }
                     $count++;
                     continue;
+                }
+                if ($team['team_id'] !== '') {
+                    $booking['team_id'] = $team['team_id'];
                 }
                 $result = $this->bookings->create($booking, $actor);
                 $markImport->execute([$result['occurrence_id']]);

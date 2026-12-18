@@ -10,7 +10,7 @@ Diese Anleitung beschreibt die Registrierung aus deiner Sicht als neue Benutzeri
 
 ## 2. Registrierung einreichen
 
-Trage deinen Namen, deine E-Mail-Adresse und einen Benutzernamen ein. Optional kannst du auch deine Mannschaft angeben. Klicke anschließend auf **Registrieren**. Der Benutzername muss mit einem Buchstaben oder einer Zahl beginnen und 3 bis 80 Zeichen lang sein; erlaubt sind Buchstaben, Zahlen, Punkt, Bindestrich und Unterstrich. Ein Passwort und die Rolle werden hier noch nicht festgelegt.
+Trage deinen Namen, deine E-Mail-Adresse und einen Benutzernamen ein. Optional kannst du eine oder mehrere Mannschaften aus der Liste auswählen. Klicke anschließend auf **Registrieren**. Der Benutzername muss mit einem Buchstaben oder einer Zahl beginnen und 3 bis 80 Zeichen lang sein; erlaubt sind Buchstaben, Zahlen, Punkt, Bindestrich und Unterstrich. Ein Passwort und die Rolle werden hier noch nicht festgelegt.
 
 ![Registrierungsformular mit optionaler Mannschaft und fiktiven Angaben](bilder/registrierung-formular.png)
 

@@ -18,6 +18,23 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uq_users_invite_token (invite_token_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS teams (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(120) NOT NULL,
+    sort_order INT NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_teams_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS user_teams (
+    user_id BIGINT UNSIGNED NOT NULL,
+    team_id BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (user_id, team_id),
+    CONSTRAINT fk_user_teams_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_user_teams_team FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS registration_requests (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     email VARCHAR(254) NOT NULL,
@@ -29,6 +46,14 @@ CREATE TABLE IF NOT EXISTS registration_requests (
     PRIMARY KEY (id),
     UNIQUE KEY uq_registration_email (email),
     UNIQUE KEY uq_registration_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS registration_request_teams (
+    request_id BIGINT UNSIGNED NOT NULL,
+    team_id BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (request_id, team_id),
+    CONSTRAINT fk_registration_teams_request FOREIGN KEY (request_id) REFERENCES registration_requests (id) ON DELETE CASCADE,
+    CONSTRAINT fk_registration_teams_team FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS password_resets (
@@ -159,6 +184,7 @@ CREATE TABLE IF NOT EXISTS booking_occurrences (
     event_type VARCHAR(40) NOT NULL,
     title VARCHAR(180) NOT NULL,
     team_name VARCHAR(120) NULL,
+    opponent VARCHAR(120) NULL,
     game_start_time TIME NULL,
     is_spielplus_import TINYINT(1) NOT NULL DEFAULT 0,
     private_notes TEXT NULL,

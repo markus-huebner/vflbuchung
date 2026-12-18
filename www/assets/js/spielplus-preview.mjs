@@ -108,7 +108,8 @@ export function initSpielplusPreview(root) {
       mapping.querySelector('[data-spielplus-warmup-label]').textContent = savedWarmup;
       mapping.querySelector('[data-spielplus-duration-label]').textContent = savedDuration;
       mapping.querySelector('[data-spielplus-duration-cell]').classList.toggle('spielplus-missing', savedDuration === '');
-      mapping.querySelector('[data-spielplus-internal-label]').textContent = savedName;
+      mapping.querySelector('[data-spielplus-internal-label]').textContent =
+        internalName.selectedOptions[0]?.textContent ?? 'Keine Zuordnung';
       updateSelection();
     };
 
@@ -134,7 +135,7 @@ export function initSpielplusPreview(root) {
       data.append('team_key', key);
       data.append('warmup', warmup.value);
       data.append('duration', duration.value);
-      data.append('internal_name', internalName.value);
+      data.append('team_id', internalName.value);
       inputs.filter(input => input.checked).forEach(input => data.append('resource_ids[]', input.value));
       games.filter(game => game.checked).forEach(game => data.append('selected_games[]', game.value));
       error.hidden = true;
