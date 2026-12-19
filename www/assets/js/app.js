@@ -19,6 +19,7 @@ import { calendarCabins, calendarPitches, sortCabins } from './cabin-resources.m
 import { initUserSearch } from './user-search.mjs';
 import { initTeamUserPicker } from './team-user-picker.mjs';
 import { initPasswordDialogs } from './password-dialogs.mjs';
+import { initProfileTeamPicker } from './profile-team-picker.mjs';
 import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
 import { initSpielplusPreview } from './spielplus-preview.mjs';
 
@@ -1879,6 +1880,7 @@ function initControls() {
   initUserMenu();
   initUserSearch();
   initPasswordDialogs();
+  initProfileTeamPicker(document.querySelector('[data-profile-team-picker]'));
   initBookingTypeColorPickers();
   initBookingTypeEditor();
   initCalendarActionsMenu();

@@ -10,7 +10,7 @@ Im Ansichtsmenü wechselst du unter **Belegung** zwischen Plätzen, Kabinen und 
 
 Die Anfrageübersicht zeigt standardmäßig deine offenen Anfragen. **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Anfragen ein. Längere Listen sind in Seiten mit jeweils zehn Einträgen aufgeteilt; Termine, die mehr als drei Monate zurückliegen, werden nicht angezeigt. Ziehe den Trenner neben dem Kalender, um die Breite der Übersicht zu ändern. Die gewählte Breite bleibt im aktuellen Browserfenster erhalten.
 
-Dein Benutzermenü neben dem Namen enthält **Mein Profil**, **Passwort ändern** und **Abmelden**. Über **Mein Profil** kannst du Namen, Mannschaften und E-Mail-Adresse in einem Dialog ändern; den Benutzernamen kannst du dort nur ansehen. Wähle eine oder mehrere Mannschaften aus der Liste. Über **Passwort ändern** legst du in einem Dialog mit deinem aktuellen Passwort ein neues Passwort fest. **Abmelden** beendet deine Sitzung.
+Dein Benutzermenü neben dem Namen enthält **Mein Profil**, **Passwort ändern** und **Abmelden**. Über **Mein Profil** kannst du Namen, Mannschaften und E-Mail-Adresse in einem Dialog ändern; den Benutzernamen kannst du dort nur ansehen. Wähle Mannschaften einzeln aus, ergänze weitere über **Mannschaft hinzufügen** und entferne sie über den Papierkorb. Jede angezeigte Zeile muss eine Mannschaft enthalten; entferne nicht benötigte Zeilen. Über **Passwort ändern** legst du in einem Dialog mit deinem aktuellen Passwort ein neues Passwort fest. **Abmelden** beendet deine Sitzung.
 
 ## Platzanfrage stellen
 

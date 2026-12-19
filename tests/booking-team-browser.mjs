@@ -8,8 +8,10 @@ import { once } from 'node:events';
 
 const php = `
 require '/var/www/app/www/vendor/autoload.php';
-$teams = [['id' => 1, 'name' => 'U19', 'is_active' => 1], ['id' => 2, 'name' => 'U15', 'is_active' => 1]];
+$teams = [['id' => 1, 'name' => 'U19', 'is_active' => 1], ['id' => 2, 'name' => 'U15', 'is_active' => 1],
+    ['id' => 3, 'name' => 'U13', 'is_active' => 0]];
 echo App\\Views::calendar(['role' => 'manager', 'teams' => $teams, 'assigned_teams' => []], 'csrf', []);
+echo App\\Views::profile(['name' => 'Trainer', 'teams' => $teams, 'assigned_teams' => [$teams[0], $teams[2]]], 'csrf');
 `;
 const html = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r', php], { encoding: 'utf8' });
 const css = readFileSync('www/assets/build/app.css', 'utf8');
@@ -149,6 +151,71 @@ try {
     assert.equal(result.sameRow, width >= 768);
     assert.equal(result.fits, true);
     assert.deepEqual(result.saved, { team: '2', opponent: '', title: 'Neuer Hinweis' });
+    const profileResult = await evaluate(`(async () => {
+      const dialog = document.querySelector('#own-profile-dialog');
+      const form = dialog.querySelector('form');
+      const rows = dialog.querySelector('[data-profile-team-rows]');
+      const picker = dialog.querySelector('[data-profile-team-controls]');
+      const values = () => new FormData(form).getAll('team_ids[]');
+      const change = (select, value) => {
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      dialog.showModal();
+      const initial = values();
+      const emailBeforeTeams = Boolean(form.querySelector('#profile-email').compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const initialRows = [...rows.querySelectorAll('select')].map(select => ({
+        value: select.value, text: select.selectedOptions[0].textContent,
+      }));
+      const firstRow = rows.firstElementChild;
+      const selectRect = firstRow.querySelector('select').getBoundingClientRect();
+      const removeRect = firstRow.querySelector('button').getBoundingClientRect();
+      firstRow.querySelector('button').click();
+      const afterRemove = values();
+      picker.querySelector('[data-profile-team-add]').click();
+      const added = rows.lastElementChild.querySelector('select');
+      const blankInvalid = !form.checkValidity();
+      change(added, '2');
+      const selectedValid = form.checkValidity();
+      const afterAdd = values();
+      change(added, '3');
+      const duplicate = {
+        value: added.value,
+        message: picker.querySelector('[data-profile-team-error]').textContent,
+        hidden: picker.querySelector('[data-profile-team-error]').hidden,
+        values: values(),
+      };
+      const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+      dialog.close();
+      await closed;
+      dialog.showModal();
+      const restored = values();
+      const restoredRows = [...rows.querySelectorAll('select')].map(select => select.value);
+      rows.querySelectorAll('button').forEach(button => button.click());
+      const empty = values();
+      picker.querySelector('[data-profile-team-add]').click();
+      const blank = values();
+      const emptyRowInvalid = !form.checkValidity();
+      return { initial, initialRows, afterRemove, afterAdd, duplicate, restored, restoredRows, empty, blank,
+        emailBeforeTeams, blankInvalid, selectedValid, emptyRowInvalid,
+        sameRow: selectRect.top === removeRect.top && selectRect.right <= removeRect.left,
+        fits: dialog.getBoundingClientRect().right <= innerWidth };
+    })()`);
+    assert.deepEqual(profileResult.initial, ['1', '3']);
+    assert.deepEqual(profileResult.initialRows, [{ value: '1', text: 'U19' }, { value: '3', text: 'U13 (inaktiv)' }]);
+    assert.deepEqual(profileResult.afterRemove, ['3']);
+    assert.deepEqual(profileResult.afterAdd, ['2', '3']);
+    assert.deepEqual(profileResult.duplicate, { value: '2', message: 'Diese Mannschaft ist bereits ausgewählt.', hidden: false, values: ['2', '3'] });
+    assert.deepEqual(profileResult.restored, ['1', '3']);
+    assert.deepEqual(profileResult.restoredRows, ['1', '3']);
+    assert.deepEqual(profileResult.empty, []);
+    assert.deepEqual(profileResult.blank, []);
+    assert.equal(profileResult.emailBeforeTeams, true);
+    assert.equal(profileResult.blankInvalid, true);
+    assert.equal(profileResult.selectedValid, true);
+    assert.equal(profileResult.emptyRowInvalid, true);
+    assert.equal(profileResult.sameRow, true);
+    assert.equal(profileResult.fits, true);
     await send('Target.closeTarget', { targetId });
   }
   console.log('Booking team browser checks passed.');
