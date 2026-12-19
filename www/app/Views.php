@@ -46,7 +46,7 @@ final class Views
                     . '</section>'
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
-                    . '<button type="button" data-delete-period-open>Zeitraum löschen</button>'
+                    . '<button type="button" data-delete-period-open>Termine löschen</button>'
                     . '</section>'
                     . '</div></details>';
             }
@@ -166,7 +166,7 @@ final class Views
                     . '<div class="dialog-header"><h2 class="h5 mb-0" id="' . $escape($key) . '_title">Mannschaft bearbeiten</h2></div>'
                     . '<div class="dialog-body"><p>' . $escape($team['age']) . ' – ' . $escape($team['team']) . '</p>'
                     . '<div class="mb-3"><label class="form-label" for="' . $escape($key) . '_internal">Mannschaft</label>'
-                    . '<select class="form-select" id="' . $escape($key) . '_internal" data-spielplus-internal>'
+                    . '<div class="input-group gap-2"><select class="form-select rounded" id="' . $escape($key) . '_internal" data-spielplus-internal>'
                     . '<option value="">Keine Zuordnung</option>';
                 if ($team['team_id'] !== '' && !$team['team_valid']) {
                     $html .= '<option value="' . $escape($team['team_id']) . '" selected disabled>Mannschaft nicht verfügbar – bitte neu auswählen</option>';
@@ -176,7 +176,15 @@ final class Views
                     $html .= '<option value="' . $escape($id) . '"' . ($id === $team['team_id'] ? ' selected' : '')
                         . '>' . $escape((string) $availableTeam['name']) . '</option>';
                 }
-                $html .= '</select>';
+                $html .= '</select><button class="btn btn-outline-success rounded" type="button" data-spielplus-create-team>'
+                    . 'Mannschaft anlegen</button></div>'
+                    . '<dialog aria-labelledby="' . $escape($key) . '_create_title" data-spielplus-create-dialog>'
+                    . '<div class="dialog-header"><h2 class="h5 mb-0" id="' . $escape($key) . '_create_title">Mannschaft anlegen</h2></div>'
+                    . '<div class="dialog-body"><label class="form-label" for="' . $escape($key) . '_new_team">Name</label>'
+                    . '<input class="form-control" id="' . $escape($key) . '_new_team" type="text" maxlength="120" data-spielplus-new-team-name>'
+                    . '<p class="text-danger mt-2 mb-0" role="alert" data-spielplus-create-error hidden></p></div>'
+                    . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-spielplus-create-cancel>Abbrechen</button>'
+                    . '<button type="button" class="btn btn-success" data-spielplus-create-save>Anlegen</button></div></dialog>';
                 if ($team['team_id'] === '' && $team['legacy_name'] !== $team['team']) {
                     $html .= '<p class="form-text">Bisheriger Importname: ' . $escape($team['legacy_name']) . '</p>';
                 }
@@ -193,12 +201,16 @@ final class Views
                         . (in_array($id, $selected, true) ? ' checked' : '') . '><label class="form-check-label" for="'
                         . $escape($inputId) . '">' . $escape((string) $resource['name']) . '</label></div>';
                 }
-                $html .= '</fieldset><div class="mt-3"><label class="form-label" for="' . $escape($key) . '_warmup">Warm-up vor Anstoß (Minuten)</label>'
-                    . '<input class="form-control" type="number" min="0" max="720" step="1" required id="' . $escape($key)
+                $html .= '</fieldset><div class="row g-2 mt-2"><div class="col-4 d-flex flex-column"><label class="form-label" for="'
+                    . $escape($key) . '_warmup">Warm-Up (Min.)</label>'
+                    . '<input class="form-control mt-auto" type="number" min="0" max="720" step="1" required id="' . $escape($key)
                     . '_warmup" data-spielplus-warmup value="' . (int) $team['warmup'] . '"></div>'
-                    . '<div class="mt-3"><label class="form-label" for="' . $escape($key) . '_duration">Spieldauer (Minuten)</label>'
-                    . '<input class="form-control" type="number" min="1" max="720" step="1" required id="' . $escape($key)
+                    . '<div class="col-4 d-flex flex-column"><label class="form-label" for="' . $escape($key) . '_duration">Spieldauer inkl. Pausen (Min.)</label>'
+                    . '<input class="form-control mt-auto" type="number" min="1" max="720" step="1" required id="' . $escape($key)
                     . '_duration" data-spielplus-duration value="' . ($team['duration'] === null ? '' : (string) (int) $team['duration']) . '"></div>'
+                    . '<div class="col-4 d-flex flex-column"><label class="form-label" for="' . $escape($key) . '_total">Gesamtdauer (Min.)</label>'
+                    . '<input class="form-control mt-auto" type="text" id="' . $escape($key) . '_total" data-spielplus-total readonly value="'
+                    . ($team['duration'] === null ? '' : (string) ((int) $team['warmup'] + (int) $team['duration'])) . '"></div></div>'
                     . '<p class="text-danger mt-2 mb-0" role="alert" data-spielplus-error hidden></p></div>'
                     . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-spielplus-cancel>Abbrechen</button>'
                     . '<button type="button" class="btn btn-primary" data-spielplus-save>Speichern</button></div></dialog></td></tr>';
@@ -215,7 +227,7 @@ final class Views
             . '<label class="form-check-label" for="spielplus-show-away">Nicht in Kaufering</label></div></fieldset>'
             . '<div class="table-responsive"><table class="table table-sm spielplus-hide-imported spielplus-hide-postponed spielplus-hide-away" data-spielplus-table><thead><tr>'
             . '<th><label><input class="form-check-input me-1" type="checkbox" data-spielplus-select-all> Alle</label></th>'
-            . '<th>Datum</th><th>Anstoß</th><th>Mannschaftsart</th><th>Heimmannschaft</th>'
+            . '<th>Datum</th><th>Anstoß</th><th>Heimmannschaft (SpielPlus)</th><th>Mannschaft</th>'
             . '<th>Gastmannschaft</th><th>Spielstätte</th><th>Ort</th><th>Spielkennung</th><th>Status</th><th>Belegung</th>'
             . '</tr></thead><tbody>';
         foreach ($rows as $index => $row) {
@@ -228,6 +240,9 @@ final class Views
             $changed = $row['status'] === 'Geändert';
             $eligible = $row['status'] === 'Importieren' || $changed;
             $key = SpielplusImport::teamKey($row['Heimmannschaft'], $row['Mannschaftsart']);
+            $team = $mapping[$key] ?? null;
+            $assignedTeam = $team === null || ($team['team_id'] ?? '') === ''
+                ? '–' : (!empty($team['team_valid']) ? $team['internal_name'] : 'Mannschaft nicht verfügbar');
             $pitchOnly = isset($row['changes']['Plätze']) && count($row['changes']) === 1;
             $titleTruncated = !$pitchOnly && SpielplusImport::titleTruncated($row, $mapping[$key] ?? null);
             $names = [];
@@ -251,11 +266,15 @@ final class Views
                 . $escape((string) $index) . '" aria-label="' . $escape($label) . '" data-spielplus-game="' . $escape($key) . '"'
                 . (!$eligible ? ' disabled' : ($checked ? ' checked' : ''))
                 . '></td>';
-            foreach (['Spieldatum', 'Uhrzeit', 'Mannschaftsart', 'Heimmannschaft', 'Gastmannschaft',
+            foreach (['Spieldatum', 'Uhrzeit', 'Heimmannschaft (SpielPlus)', 'Mannschaft', 'Gastmannschaft',
                 'Spielstätte', 'Ort', 'Spielkennung', 'status'] as $field) {
                 $value = $field === 'status' && $eligible
                     ? ($checked && $missingPitches ? 'Platzzuordnung fehlt' : '')
-                    : $row[$field];
+                    : match ($field) {
+                        'Heimmannschaft (SpielPlus)' => $row['Heimmannschaft'] . ' (' . $row['Mannschaftsart'] . ')',
+                        'Mannschaft' => $assignedTeam,
+                        default => $row[$field],
+                    };
                 $html .= '<td' . ($field === 'status' && $eligible ? ' data-spielplus-status' : '') . '>'
                     . $escape($value) . '</td>';
             }
@@ -264,7 +283,7 @@ final class Views
             if ($booking !== null) {
                 $html .= '<button class="btn btn-sm btn-outline-secondary" type="button" data-spielplus-toggle aria-expanded="false" aria-controls="spielplus-preview-' . $index . '">▾ Vorschau</button>'
                     . '</td></tr><tr id="spielplus-preview-' . $index . '" class="spielplus-booking-preview"'
-                    . ($filterCategory !== null ? ' data-spielplus-category="' . $filterCategory . '"' : '') . ' hidden><td colspan="11">'
+                    . ($filterCategory !== null ? ' data-spielplus-category="' . $filterCategory . '"' : '') . ' hidden><td colspan="12">'
                     . '<div class="spielplus-preview-card' . ($changed ? ' spielplus-preview-card-changed' : '') . '"><div class="spielplus-preview-header">'
                     . '<p class="event-dialog-category">Spiel</p><h3 class="h5 mb-0 booking-title" data-spielplus-title>'
                     . $escape(SpielplusImport::displayTitle($booking)) . '</h3></div><div class="spielplus-preview-body">'
@@ -518,12 +537,17 @@ final class Views
     <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
     <input type="hidden" name="confirmed" value="">
     <div data-delete-period-fields>
-      <p>Es werden Termine gelöscht, deren Beginn im Datumsbereich liegt. Beide Tage sind eingeschlossen. Serientermine außerhalb des Zeitraums bleiben erhalten.</p>
-      ' . ($isAdmin ? '<div class="form-check"><input class="form-check-input" id="delete-period-all-dates" name="all_dates" type="checkbox" value="1"><label class="form-check-label" for="delete-period-all-dates">Alle Termine in der Datenbank löschen (ohne Zeitraum)</label></div>' : '') . '
-      <div class="row g-3">
-        <div class="col-sm-6"><label class="form-label" for="delete-period-from">Von</label><input class="form-control" id="delete-period-from" name="from" type="date" required></div>
-        <div class="col-sm-6"><label class="form-label" for="delete-period-until">Bis</label><input class="form-control" id="delete-period-until" name="until" type="date" required></div>
-        <div class="col-12"><label class="form-label" for="delete-period-selection">Zu löschende Termine</label><select class="form-select" id="delete-period-selection" name="selection">' . $scopeOptions . '</select></div>
+      <div class="mb-3"><label class="form-label" for="delete-period-selection">Zu löschende Termine</label><select class="form-select" id="delete-period-selection" name="selection">' . $scopeOptions . '</select></div>
+      <fieldset class="mb-3"><legend class="fs-6">Umfang</legend>
+        <div class="form-check"><input class="form-check-input" id="delete-period-all-dates" name="all_dates" type="radio" value="1"><label class="form-check-label" for="delete-period-all-dates">Alle Termine dieser Art</label></div>
+        <div class="form-check"><input class="form-check-input" id="delete-period-date-range" name="all_dates" type="radio" value="0" checked><label class="form-check-label" for="delete-period-date-range">Nur im Zeitraum</label></div>
+      </fieldset>
+      <div data-delete-period-range>
+        <p>Maßgeblich ist der lokale Buchungsbeginn; beide Tage sind eingeschlossen. Serientermine außerhalb des Zeitraums bleiben erhalten.</p>
+        <div class="row g-3">
+          <div class="col-sm-6"><label class="form-label" for="delete-period-from">Von</label><input class="form-control" id="delete-period-from" name="from" type="date" required></div>
+          <div class="col-sm-6"><label class="form-label" for="delete-period-until">Bis</label><input class="form-control" id="delete-period-until" name="until" type="date" required></div>
+        </div>
       </div>
       <p class="form-text mt-2">Die Auswahl für SpielPlus erfasst nur Spiele, die seit Einführung dieser Auswahl importiert wurden. Frühere Importe können nicht automatisch erkannt werden.</p>
       <p class="text-danger mt-3 mb-0">Die Löschung ist dauerhaft. Es werden keine E-Mails versendet.</p>

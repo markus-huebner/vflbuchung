@@ -28,22 +28,21 @@ $create = static function (string $date, array $actor) use ($service, $pitch): a
         'frequency' => 'none',
     ], $actor);
 };
-$create('2020-01-01', $actors['admin']);
+$olderSpielplus = $create('2020-01-01', $actors['admin']);
 $create('2040-01-01', $actors['admin']);
 $create('2041-01-01', $actors['trainer']);
 $rejected = $create('2042-01-01', $actors['trainer']);
 $service->reject($service->pendingSeriesAssignmentIds($rejected['occurrence_id'], $actors['manager']), $actors['manager'], 'Test');
 $spielplus = $create('2043-01-01', $actors['admin']);
-$pdo->prepare('UPDATE booking_occurrences SET is_spielplus_import = 1 WHERE id = ?')
-    ->execute([$spielplus['occurrence_id']]);
+$pdo->prepare('UPDATE booking_occurrences SET is_spielplus_import = 1 WHERE id IN (?, ?)')
+    ->execute([$olderSpielplus['occurrence_id'], $spielplus['occurrence_id']]);
 
 foreach ([
     static fn() => $service->deleteInPeriod('', '', 'all', $actors['manager'], true),
     static fn() => $service->deleteInPeriod('2040-01-01', '2043-01-01', 'all', $actors['manager']),
     static fn() => $service->deleteInPeriod('2040-01-01', '2043-01-01', 'confirmed', $actors['manager']),
-    static fn() => $service->deleteInPeriod('2040-01-01', '2043-01-01', 'spielplus', $actors['manager'], true),
+    static fn() => $service->deleteInPeriod('', '', 'confirmed', $actors['manager'], true),
     static fn() => $service->deleteInPeriod('', '', 'all', $actors['admin']),
-    static fn() => $service->deleteInPeriod('', '', 'confirmed', $actors['admin'], true),
 ] as $attempt) {
     try {
         $attempt();
@@ -60,8 +59,13 @@ if ($managerResult['affected'] !== 1
     || (int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() !== 4) {
     throw new RuntimeException('Managers may delete only imported SpielPlus bookings within the selected period.');
 }
+$managerAllResult = $service->deleteInPeriod('', '', 'spielplus', $actors['manager'], true);
+if ($managerAllResult['affected'] !== 1
+    || (int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() !== 3) {
+    throw new RuntimeException('Managers may delete all imported SpielPlus bookings without deleting other booking types.');
+}
 $result = $service->deleteInPeriod('', '', 'all', $actors['admin'], true);
-if ($result['affected'] !== 4 || $result['deleted'] !== 4
+if ($result['affected'] !== 3 || $result['deleted'] !== 3
     || (int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() !== 0
     || (int) $pdo->query('SELECT COUNT(*) FROM booking_groups')->fetchColumn() !== 0
     || (int) $pdo->query('SELECT COUNT(*) FROM booking_resource_assignments')->fetchColumn() !== 0

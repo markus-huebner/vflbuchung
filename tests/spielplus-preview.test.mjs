@@ -21,19 +21,43 @@ test('dialog saves selections persistently, updates preview and discards cancell
       '[data-spielplus-error]': error,
       '[data-spielplus-warmup]': warmup,
       '[data-spielplus-duration]': duration,
+      '[data-spielplus-total]': total,
       '[data-spielplus-internal]': internalName,
+      '[data-spielplus-create-team]': createTeam,
+      '[data-spielplus-create-dialog]': createDialog,
     })[selector],
   });
   const save = element('save');
   const cancel = element('cancel');
   const edit = element('edit');
+  const createTeam = element('createTeam');
+  const createCancel = element('createCancel');
+  const createSave = element('createSave');
+  const createError = {};
+  const newTeamName = Object.assign(element('newTeamName'), {
+    value: '', setCustomValidity(message) { this.validationMessage = message; },
+    reportValidity() { return !this.validationMessage; },
+  });
+  const createDialog = Object.assign(element('createDialog'), {
+    showModal() { this.open = true; },
+    close() { this.open = false; callbacks['createDialog:close'](); },
+    querySelector: selector => ({
+      '[data-spielplus-new-team-name]': newTeamName,
+      '[data-spielplus-create-error]': createError,
+      '[data-spielplus-create-cancel]': createCancel,
+      '[data-spielplus-create-save]': createSave,
+    })[selector],
+  });
   const error = {};
-  const warmup = { value: '60', reportValidity: () => true };
-  const duration = { value: '90', reportValidity: () => true };
+  const warmup = Object.assign(element('warmup'), { value: '60', validity: { valid: true }, reportValidity: () => true });
+  const duration = Object.assign(element('duration'), { value: '90', validity: { valid: true }, reportValidity: () => true });
+  const total = {};
   const internalName = {
     value: '', reportValidity: () => true,
+    options: [], add(option) { this.options.push(option); },
     get selectedOptions() { return [{ textContent: this.value === '7' ? 'E1' : 'Keine Zuordnung' }]; },
   };
+  const otherInternalName = { options: [], add(option) { this.options.push(option); } };
   const internalLabel = {};
   const warmupLabel = {};
   const durationLabel = {};
@@ -91,6 +115,7 @@ test('dialog saves selections persistently, updates preview and discards cancell
       '[data-spielplus-game]': games,
       '[data-spielplus-team-select]': [],
       '[data-spielplus-mapping]': [mapping],
+      '[data-spielplus-internal]': [internalName, otherInternalName],
       '[data-spielplus-preview-pitches]': [preview, other],
       '[data-spielplus-preview-row]': [row],
       '[data-spielplus-toggle]': [toggle],
@@ -107,6 +132,21 @@ test('dialog saves selections persistently, updates preview and discards cancell
   };
   try {
     initSpielplusPreview(root);
+    assert.equal(total.value, '150');
+    warmup.value = '0';
+    callbacks['warmup:input']();
+    assert.equal(total.value, '90');
+    duration.value = '';
+    callbacks['duration:input']();
+    assert.equal(total.value, '');
+    duration.value = '721';
+    duration.validity.valid = false;
+    callbacks['duration:input']();
+    assert.equal(total.value, '');
+    duration.validity.valid = true;
+    duration.value = '90';
+    warmup.value = '60';
+    callbacks['warmup:input']();
     callbacks['toggle:click']();
     assert.equal(details.hidden, false);
     assert.equal(toggle['aria-expanded'], 'true');
@@ -127,9 +167,44 @@ test('dialog saves selections persistently, updates preview and discards cancell
     assert.equal(details.hidden, true);
     callbacks['edit:click']();
     assert.equal(dialog.open, true);
+    callbacks['createTeam:click']();
+    assert.equal(createDialog.open, true);
+    newTeamName.value = 'Abbruch';
+    callbacks['createCancel:click']();
+    assert.equal(createDialog.open, false);
+    assert.equal(newTeamName.value, '');
+    callbacks['createTeam:click']();
+    await callbacks['createSave:click']();
+    assert.equal(newTeamName.validationMessage, 'Bitte gib einen Mannschaftsnamen ein.');
+    newTeamName.value = '  Neue Mannschaft  ';
+    callbacks['newTeamName:input']();
+    globalThis.fetch = async (url, options) => {
+      submitted = options.body;
+      assert.equal(url, '/?api=spielplus-team-create');
+      return { ok: false, json: async () => ({ error: 'Name existiert bereits' }) };
+    };
+    await callbacks['createSave:click']();
+    assert.equal(createDialog.open, true);
+    assert.equal(createError.textContent, 'Name existiert bereits');
+    assert.equal(submitted.get('name'), 'Neue Mannschaft');
+    globalThis.fetch = async () => ({
+      ok: true, json: async () => ({ success: true, team: { id: 8, name: 'Neue Mannschaft' } }),
+    });
+    await callbacks['createSave:click']();
+    assert.equal(createDialog.open, false);
+    assert.equal(dialog.open, true);
+    assert.equal(internalName.value, '8');
+    assert.deepEqual(internalName.options, [{ value: '8', textContent: 'Neue Mannschaft' }]);
+    assert.deepEqual(otherInternalName.options, [{ value: '8', textContent: 'Neue Mannschaft' }]);
+    globalThis.fetch = async (url, options) => {
+      submitted = options.body;
+      return { ok: true, json: async () => ({ success: true, previews: { 0: { start: '17:30', end: '19:15', title: 'E1 / Gegner', truncated: true } } }) };
+    };
     inputs[0].checked = inputs[1].checked = true;
     warmup.value = '30';
     duration.value = '75';
+    callbacks['duration:input']();
+    assert.equal(total.value, '105');
     internalName.value = '7';
     await callbacks['save:click']();
     assert.deepEqual(submitted.getAll('resource_ids[]'), ['1', '2']);
@@ -151,9 +226,13 @@ test('dialog saves selections persistently, updates preview and discards cancell
     callbacks['edit:click']();
     inputs[0].checked = false;
     internalName.value = '';
+    warmup.value = '10';
+    callbacks['warmup:input']();
+    assert.equal(total.value, '85');
     callbacks['cancel:click']();
     assert.equal(inputs[0].checked, true);
     assert.equal(internalName.value, '7');
+    assert.equal(total.value, '105');
     callbacks['edit:click']();
     globalThis.fetch = async () => ({ ok: false, json: async () => ({ error: 'Fehler beim Speichern' }) });
     inputs[1].checked = false;

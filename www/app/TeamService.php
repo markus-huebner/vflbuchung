@@ -43,7 +43,7 @@ final class TeamService
         return $this->pdo->query('SELECT id, name, username FROM users ORDER BY name, id')->fetchAll();
     }
 
-    public function save(?int $id, string $name, bool $active, array $userIds): void
+    public function save(?int $id, string $name, bool $active, array $userIds): int
     {
         $name = AuthService::validateOptionalTeamName($name);
         if ($name === null) {
@@ -72,6 +72,7 @@ final class TeamService
                 $insert->execute([$userId, $id]);
             }
             $this->pdo->commit();
+            return $id;
         } catch (\PDOException $exception) {
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();

@@ -971,7 +971,7 @@ final class BookingService
     public function deleteInPeriod(string $from, string $until, string $selection, array $actor, bool $allDates = false): array
     {
         $role = $actor['role'] ?? '';
-        if ($role !== 'admin' && !($role === 'manager' && $selection === 'spielplus' && !$allDates)) {
+        if ($role !== 'admin' && !($role === 'manager' && $selection === 'spielplus')) {
             throw new RuntimeException('Für das Löschen fehlen die Rechte.');
         }
         if (!in_array($selection, ['all', 'confirmed', 'pending', 'spielplus'], true)) {
@@ -979,11 +979,7 @@ final class BookingService
         }
         $parameters = [];
         $range = '1 = 1';
-        if ($allDates) {
-            if ($selection !== 'all') {
-                throw new RuntimeException('Für die vollständige Löschung müssen alle Termine ausgewählt sein.');
-            }
-        } else {
+        if (!$allDates) {
             foreach ([$from, $until] as $date) {
                 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)
                     || Recurrence::parseLocalDateTime($date . 'T00:00')->format('Y-m-d') !== $date) {

@@ -9,12 +9,11 @@ export function initDeletePeriod(root = document) {
   let stage = 0;
   let summary = '';
   function updateScope() {
-    const allDates = form.elements.all_dates?.checked ?? false;
+    const allDates = form.elements.all_dates?.value === '1';
     for (const field of [form.elements.from, form.elements.until]) {
       field.disabled = allDates;
       field.required = !allDates;
     }
-    form.elements.selection.disabled = allDates;
     form.elements.until.setCustomValidity('');
   }
   function reset() {
@@ -38,7 +37,9 @@ export function initDeletePeriod(root = document) {
     dialog.close();
   });
   dialog.addEventListener('cancel', reset);
-  form.elements.all_dates?.addEventListener('change', updateScope);
+  for (const scope of form.querySelectorAll('[name="all_dates"]')) {
+    scope.addEventListener('change', updateScope);
+  }
   for (const field of [form.elements.from, form.elements.until]) {
     field.addEventListener('input', () => form.elements.until.setCustomValidity(''));
   }
@@ -49,17 +50,24 @@ export function initDeletePeriod(root = document) {
     }
     event.preventDefault();
     if (stage === 0) {
-      const allDates = form.elements.all_dates?.checked ?? false;
+      const allDates = form.elements.all_dates.value === '1';
       if (!allDates && form.elements.until.value < form.elements.from.value) {
         form.elements.until.setCustomValidity('Das Bis-Datum darf nicht vor dem Von-Datum liegen.');
       }
       if (!form.reportValidity()) return;
       const format = value => value.split('-').reverse().join('.');
-      summary = allDates ? 'alle Termine in der gesamten Datenbank'
-        : `${form.elements.selection.selectedOptions[0].textContent} vom ${format(form.elements.from.value)} bis ${format(form.elements.until.value)}`;
+      const selection = form.elements.selection;
+      const selectionLabel = selection.selectedOptions[0].textContent;
+      const entireDatabase = allDates && selection.value === 'all';
+      summary = allDates
+        ? (entireDatabase ? 'alle Termine in der gesamten Datenbank' : `alle Termine der Auswahl „${selectionLabel}“`)
+        : `${selectionLabel} vom ${format(form.elements.from.value)} bis ${format(form.elements.until.value)}`;
       fields.hidden = true;
       confirmation.hidden = false;
-      confirmation.textContent = `Erste Bestätigung: Möchtest du ${summary} löschen? ${allDates ? 'Es bleiben keine Termine erhalten.' : 'Termine außerhalb des Zeitraums bleiben erhalten.'}`;
+      confirmation.textContent = `Erste Bestätigung: Möchtest du ${summary} löschen? ${
+        entireDatabase ? 'Es bleiben keine Termine erhalten.'
+          : allDates ? 'Alle Termine dieser Art werden gelöscht.' : 'Termine außerhalb des Zeitraums bleiben erhalten.'
+      }`;
       submit.textContent = 'Ja, weiter zur letzten Bestätigung';
       stage = 1;
     } else {

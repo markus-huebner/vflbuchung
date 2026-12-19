@@ -85,7 +85,7 @@ check(str_contains($html, 'Vorschau: 7 Datensätze')
     && str_contains($html, 'Nicht in Kaufering')
     && str_contains($html, 'class="spielplus-skipped"')
     && str_contains($html, 'aria-expanded="false" aria-controls="spielplus-preview-0"')
-    && str_contains($html, '<tr id="spielplus-preview-0" class="spielplus-booking-preview" hidden><td colspan="11">')
+    && str_contains($html, '<tr id="spielplus-preview-0" class="spielplus-booking-preview" hidden><td colspan="12">')
     && str_contains($html, 'class="spielplus-preview-card"')
     && str_contains($html, '<p class="event-dialog-category">Spiel</p>')
     && !str_contains($html, '<dt>Status</dt>')
@@ -144,7 +144,9 @@ $savedHtml = Views::spielplusImport('csrf', $rows, $saved, [
     ['id' => $pitch, 'type' => 'pitch', 'name' => 'Testplatz'],
     ['id' => $pitch2, 'type' => 'pitch', 'name' => 'Zweiter Platz'],
 ], ['0']);
-check(str_contains($savedHtml, 'data-spielplus-start>03.10.2026 17:30</dd>')
+check(str_contains($savedHtml, '<th>Heimmannschaft (SpielPlus)</th><th>Mannschaft</th><th>Gastmannschaft</th>')
+    && str_contains($savedHtml, '<td>VfL Kaufering (E-Junioren)</td><td>E1 Kaufering</td><td>TSV Gegner</td>')
+    && str_contains($savedHtml, 'data-spielplus-start>03.10.2026 17:30</dd>')
     && str_contains($savedHtml, 'data-spielplus-end>03.10.2026 19:15</dd>')
     && str_contains($savedHtml, 'class="spielplus-selected"')
     && str_contains($savedHtml, 'class="spielplus-unselected"')

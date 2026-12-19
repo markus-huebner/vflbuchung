@@ -277,6 +277,24 @@ final class Application
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
 
+        if ($api === 'spielplus-team-create' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            Security::verifyCsrf($_POST['_csrf'] ?? null);
+            $this->requireRole(['admin', 'manager']);
+            $name = $_POST['name'] ?? null;
+            if (!is_string($name)) {
+                throw new RuntimeException('Bitte gib einen Mannschaftsnamen ein.');
+            }
+            $teamId = $this->teams->save(null, $name, true, []);
+            $statement = $this->pdo->prepare('SELECT id, name FROM teams WHERE id = ? AND is_active = 1');
+            $statement->execute([$teamId]);
+            $team = $statement->fetch();
+            if ($team === false) {
+                throw new RuntimeException('Die Mannschaft konnte nicht geladen werden.');
+            }
+            echo json_encode(['success' => true, 'team' => $team], JSON_THROW_ON_ERROR);
+            return;
+        }
+
         if ($api === 'spielplus-mapping' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             Security::verifyCsrf($_POST['_csrf'] ?? null);
             $this->requireRole(['admin', 'manager']);

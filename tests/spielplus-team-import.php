@@ -67,8 +67,15 @@ checkTeamImport($mapping[$key]['team_id'] === $e1 && $mapping[$key]['internal_na
     && $mapping[$key]['legacy_name'] === 'Bisheriger Name', 'The team ID and legacy name must persist independently.');
 $html = Views::spielplusImport('csrf', $rows, $mapping, [], null, null, (new App\TeamService($pdo))->all());
 checkTeamImport(str_contains($html, '<option value="' . $e1 . '" selected>E1</option>')
-    && str_contains($html, 'Keine Zuordnung') && !str_contains($html, '>Inaktiv</option>'),
-    'Only active teams must be selectable and the saved team must be selected.');
+    && str_contains($html, 'Keine Zuordnung') && !str_contains($html, '>Inaktiv</option>')
+    && str_contains($html, 'data-spielplus-new-team-name')
+    && str_contains($html, 'data-spielplus-create-dialog')
+    && str_contains($html, 'data-spielplus-create-team')
+    && str_contains($html, 'Warm-Up (Min.)')
+    && str_contains($html, 'Spieldauer inkl. Pausen (Min.)')
+    && str_contains($html, 'Gesamtdauer (Min.)')
+    && str_contains($html, 'data-spielplus-total readonly value="105"'),
+    'Only active teams must be selectable and the dialog must offer creating a team.');
 $importer->saveMapping($rows, $otherKey, [$pitch], '60', '120', '');
 $importer->import($rows, [$key => [$pitch], $otherKey => [$pitch]], $actor, ['0', '1']);
 $stored = $pdo->query("SELECT o.id, o.title, o.team_name, o.opponent FROM booking_occurrences o

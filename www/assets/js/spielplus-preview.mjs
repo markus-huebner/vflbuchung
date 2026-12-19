@@ -72,11 +72,26 @@ export function initSpielplusPreview(root) {
     const error = dialog.querySelector('[data-spielplus-error]');
     const warmup = dialog.querySelector('[data-spielplus-warmup]');
     const duration = dialog.querySelector('[data-spielplus-duration]');
+    const total = dialog.querySelector('[data-spielplus-total]');
     const internalName = dialog.querySelector('[data-spielplus-internal]');
+    const createTeam = dialog.querySelector('[data-spielplus-create-team]');
+    const createDialog = dialog.querySelector('[data-spielplus-create-dialog]');
+    const newTeamName = createDialog.querySelector('[data-spielplus-new-team-name]');
+    const createError = createDialog.querySelector('[data-spielplus-create-error]');
+    const createCancel = createDialog.querySelector('[data-spielplus-create-cancel]');
+    const createSave = createDialog.querySelector('[data-spielplus-create-save]');
     let saved = inputs.map(input => input.checked);
     let savedWarmup = warmup.value;
     let savedDuration = duration.value;
     let savedName = internalName.value;
+
+    const updateTotal = () => {
+      total.value = warmup.validity.valid && duration.validity.valid && warmup.value !== '' && duration.value !== ''
+        ? String(Number(warmup.value) + Number(duration.value)) : '';
+    };
+    warmup.addEventListener('input', updateTotal);
+    duration.addEventListener('input', updateTotal);
+    updateTotal();
 
     const update = previews => {
       const names = inputs.filter(input => input.checked).map(input => input.dataset.spielplusPitchName);
@@ -121,6 +136,7 @@ export function initSpielplusPreview(root) {
       inputs.forEach((input, index) => { input.checked = saved[index]; });
       warmup.value = savedWarmup;
       duration.value = savedDuration;
+      updateTotal();
       internalName.value = savedName;
       error.hidden = true;
     });
@@ -128,6 +144,57 @@ export function initSpielplusPreview(root) {
       if (save.disabled) event.preventDefault();
     });
     cancel.addEventListener('click', () => dialog.close());
+    createTeam.addEventListener('click', () => createDialog.showModal());
+    createDialog.addEventListener('close', () => {
+      newTeamName.value = '';
+      newTeamName.setCustomValidity('');
+      createError.hidden = true;
+    });
+    createDialog.addEventListener('cancel', event => {
+      if (createSave.disabled) event.preventDefault();
+    });
+    createCancel.addEventListener('click', () => createDialog.close());
+    newTeamName.addEventListener('input', () => newTeamName.setCustomValidity(''));
+    newTeamName.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (!createSave.disabled) createSave.click();
+      }
+    });
+    createSave.addEventListener('click', async () => {
+      const name = newTeamName.value.trim();
+      if (!name) {
+        newTeamName.setCustomValidity('Bitte gib einen Mannschaftsnamen ein.');
+        newTeamName.reportValidity();
+        return;
+      }
+      newTeamName.setCustomValidity('');
+      const data = new FormData();
+      data.append('_csrf', mapping.closest('form').querySelector('input[name="_csrf"]').value);
+      data.append('name', name);
+      createError.hidden = true;
+      createSave.disabled = true;
+      createCancel.disabled = true;
+      try {
+        const response = await fetch('/?api=spielplus-team-create', { method: 'POST', body: data });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || 'Die Mannschaft konnte nicht angelegt werden.');
+        for (const select of root.querySelectorAll('[data-spielplus-internal]')) {
+          const option = root.createElement('option');
+          option.value = String(result.team.id);
+          option.textContent = result.team.name;
+          select.add(option);
+        }
+        internalName.value = String(result.team.id);
+        createDialog.close();
+      } catch (exception) {
+        createError.textContent = exception instanceof Error ? exception.message : 'Die Mannschaft konnte nicht angelegt werden.';
+        createError.hidden = false;
+      } finally {
+        createSave.disabled = false;
+        createCancel.disabled = false;
+      }
+    });
     save.addEventListener('click', async () => {
       if (!internalName.reportValidity() || !warmup.reportValidity() || !duration.reportValidity()) return;
       const data = new FormData();

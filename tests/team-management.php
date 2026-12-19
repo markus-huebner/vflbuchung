@@ -29,7 +29,7 @@ if (count($first) !== 1 || $first[0]['name'] !== 'U19') {
     throw new RuntimeException('Existing team names must be migrated.');
 }
 $firstId = (int) $first[0]['id'];
-$service->save(null, 'U17', true, [$userId]);
+$createdId = $service->save(null, 'U17', true, [$userId]);
 $assigned = $service->forUser($userId);
 if (count($assigned) !== 2) {
     throw new RuntimeException('A user must be assignable from multiple teams.');
@@ -38,6 +38,9 @@ $secondId = (int) array_values(array_filter(
     $assigned,
     static fn(array $team): bool => $team['name'] === 'U17'
 ))[0]['id'];
+if ($createdId !== $secondId) {
+    throw new RuntimeException('Saving a team must return its ID after committing.');
+}
 $orderedIds = array_map('intval', array_column($service->all(true), 'id'));
 $orderedIds = array_merge(
     [$secondId],
