@@ -33,9 +33,11 @@ final class DatabaseSetup
         'booking_notification_digest_runs',
         'booking_overrides',
         'app_settings',
+        'schema_migrations',
     ];
 
     private const DROP_ORDER = [
+        'schema_migrations',
         'booking_overrides',
         'booking_notification_digest_runs',
         'booking_notifications',
@@ -77,13 +79,14 @@ final class DatabaseSetup
         );
         $applicationTables = array_values(array_filter(
             self::TABLES,
-            static fn(string $table): bool => isset($existing[$table])
+            static fn(string $table): bool => $table !== 'schema_migrations' && isset($existing[$table])
         ));
+        $tableCount = count(self::TABLES) - 1;
 
         return [
             'existing_table_count' => count($applicationTables),
-            'table_count' => count(self::TABLES),
-            'schema_complete' => count($applicationTables) === count(self::TABLES),
+            'table_count' => $tableCount,
+            'schema_complete' => count($applicationTables) === $tableCount,
         ];
     }
 
@@ -108,6 +111,75 @@ final class DatabaseSetup
             return;
         }
 
+        $this->pdo->exec(
+            'CREATE TABLE IF NOT EXISTS schema_migrations (
+                migration VARCHAR(255) NOT NULL,
+                applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (migration)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
+        );
+        $lockName = 'vflbuchung_schema_' . substr(hash('sha256', (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn()), 0, 40);
+        $lock = $this->pdo->prepare('SELECT GET_LOCK(?, 30)');
+        $lock->execute([$lockName]);
+        if ((int) $lock->fetchColumn() !== 1) {
+            throw new RuntimeException('Die Datenbankmigration konnte nicht gestartet werden.');
+        }
+
+        try {
+            $applied = array_fill_keys(
+                array_map('strval', $this->pdo->query('SELECT migration FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN)),
+                true
+            );
+            foreach ($this->migrationFiles() as $name => $path) {
+                if (isset($applied[$name])) {
+                    continue;
+                }
+                $migration = require $path;
+                if (!is_callable($migration)) {
+                    throw new RuntimeException('Die Datenbankmigration ist ungültig: ' . $name);
+                }
+                $migration($this);
+                $statement = $this->pdo->prepare('INSERT INTO schema_migrations (migration) VALUES (:migration)');
+                $statement->execute(['migration' => $name]);
+            }
+        } finally {
+            $release = $this->pdo->prepare('SELECT RELEASE_LOCK(?)');
+            $release->execute([$lockName]);
+        }
+    }
+
+    public function migrationStatus(): array
+    {
+        $available = array_keys($this->migrationFiles());
+        $applied = $this->hasTable('schema_migrations')
+            ? array_map('strval', $this->pdo->query('SELECT migration FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN))
+            : [];
+        $pending = array_values(array_diff($available, $applied));
+
+        return [
+            'applied_count' => count($applied),
+            'pending' => $pending,
+            'pending_count' => count($pending),
+        ];
+    }
+
+    private function migrationFiles(): array
+    {
+        $paths = glob($this->databaseDirectory . '/migrations/*.php');
+        if ($paths === false) {
+            throw new RuntimeException('Die Datenbankmigrationen konnten nicht gefunden werden.');
+        }
+        sort($paths, SORT_STRING);
+        $migrations = [];
+        foreach ($paths as $path) {
+            $migrations[basename($path)] = $path;
+        }
+
+        return $migrations;
+    }
+
+    public function applyLegacySchemaMigration(): void
+    {
         foreach ([
             ['users', 'is_initial_admin', 'TINYINT(1) NOT NULL DEFAULT 0'],
             ['users', 'booking_notifications_enabled', 'TINYINT(1) NOT NULL DEFAULT 1'],

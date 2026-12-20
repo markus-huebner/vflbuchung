@@ -24,7 +24,6 @@ final class Application
         private readonly \PDO $pdo
     ) {
         $this->databaseSetup = new DatabaseSetup($pdo);
-        $this->databaseSetup->migrate();
         $mailer = new Mailer($config);
         $this->auth = new AuthService($pdo);
         $this->users = new UserService($pdo, $mailer, $config);
@@ -218,6 +217,7 @@ final class Application
                 'team-save' => trim((string) ($_POST['id'] ?? '')) === '' ? '/?page=teams&form=create' : '/?page=teams',
                 'team-active', 'team-delete' => '/?page=teams',
                 'booking-type-save', 'booking-type-status', 'booking-type-remove' => '/?page=booking-types',
+                'database-migrate' => '/?page=database-migrations',
                 'spielplus-preview', 'spielplus-import' => '/?page=spielplus',
                 'booking-approve', 'booking-reject', 'booking-delete', 'booking-change-delete', 'request-edit' => '/?page=dashboard',
                 default => '/',
@@ -559,6 +559,23 @@ final class Application
         Security::verifyCsrf($_POST['_csrf'] ?? null);
 
         switch ($action) {
+            case 'database-migrate':
+                $this->requireRole(['admin']);
+                $pendingCount = $this->databaseSetup->migrationStatus()['pending_count'];
+                $this->databaseSetup->migrate();
+                $remainingCount = $this->databaseSetup->migrationStatus()['pending_count'];
+                if ($remainingCount !== 0) {
+                    throw new RuntimeException('Nicht alle Datenbankmigrationen konnten ausgeführt werden.');
+                }
+                $appliedCount = $pendingCount - $remainingCount;
+                $_SESSION['_flash'] = [
+                    'type' => 'info',
+                    'message' => $appliedCount === 0
+                        ? 'Das Datenbankschema ist aktuell.'
+                        : $appliedCount . ' ausstehende Datenbankmigration(en) wurden ausgeführt.',
+                ];
+                $this->redirect('/?page=database-migrations');
+
             case 'spielplus-preview':
                 $this->requireRole(['admin', 'manager']);
                 unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'], $_SESSION['_spielplus_selection'], $_SESSION['_spielplus_filename']);
@@ -1332,6 +1349,11 @@ final class Application
                 $content = Views::bookingTypes($this->bookingTypes->all(), $this->csrf);
                 break;
 
+            case 'database-migrations':
+                $this->requireRole(['admin']);
+                $content = Views::databaseMigrations($this->databaseSetup->migrationStatus(), $this->csrf);
+                break;
+
             default:
                 http_response_code(404);
                 $content = '<section class="panel-card p-4"><h1 class="h3">Seite nicht gefunden</h1></section>';
@@ -1492,6 +1514,7 @@ final class Application
             'resources' => 'Ressourcen',
             'teams' => 'Mannschaften',
             'booking-types' => 'Buchungsarten',
+            'database-migrations' => 'Datenbankmigrationen',
             'spielplus' => 'SpielPlus-Import',
             default => 'Belegungsplan',
         };

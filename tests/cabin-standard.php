@@ -18,7 +18,7 @@ $pdo->exec("INSERT INTO resources (category_id, name) SELECT id, 'Bestehender Pl
 $pdo->exec('ALTER TABLE resources DROP COLUMN is_standard_cabin');
 $pdo->exec('ALTER TABLE resources DROP COLUMN is_booking_pitch');
 $setup = new DatabaseSetup($pdo);
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
 $service = new ResourceService($pdo);
 
 function checkStandard(bool $condition, string $message): void
@@ -32,7 +32,7 @@ $existing = array_column($service->all(true), null, 'name')['Bestehend'];
 checkStandard((int) $existing['is_standard_cabin'] === 1, 'Existing cabins must become standard after migration.');
 checkStandard(in_array('Bestehender Platz', array_column($service->all(true), 'name'), true),
     'Existing pitches must remain configured resources after migration.');
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
 $service->save('cabin', 'Nicht Standard', null, false);
 $service->save('cabin', 'Standard');
 $cabins = array_column($service->all(true), null, 'name');

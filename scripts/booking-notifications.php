@@ -12,9 +12,10 @@ require dirname(__DIR__) . '/www/vendor/autoload.php';
 $config = Config::fromEnvironment();
 $pdo = Database::connect($config);
 $setup = new DatabaseSetup($pdo);
-$setup->migrate();
-if (!$setup->status()['schema_complete']) {
-    fwrite(STDOUT, "Benachrichtigungs-Scheduler wartet auf die abgeschlossene Einrichtung.\n");
+$schemaStatus = $setup->status();
+$migrationStatus = $setup->migrationStatus();
+if (!$schemaStatus['schema_complete'] || $migrationStatus['pending_count'] > 0) {
+    fwrite(STDOUT, "Benachrichtigungs-Scheduler wartet auf die abgeschlossene Einrichtung und Datenbankmigrationen.\n");
     exit(0);
 }
 

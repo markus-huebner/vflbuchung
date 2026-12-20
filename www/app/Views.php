@@ -44,6 +44,10 @@ final class Views
                     . '<a href="/?page=teams">Mannschaften</a>'
                     . ($user['role'] === 'admin' ? '<a href="/?page=booking-types">Buchungsarten</a>' : '')
                     . '</section>'
+                    . ($user['role'] === 'admin'
+                        ? '<section aria-labelledby="settings-system"><h2 id="settings-system">System</h2>'
+                            . '<a href="/?page=database-migrations">Datenbank</a></section>'
+                        : '')
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
                     . '<button type="button" data-delete-period-open>Termine löschen</button>'
@@ -1717,6 +1721,28 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         return '<div class="progress mb-4" role="progressbar" aria-label="Einrichtungsschritt" aria-valuenow="'
             . $step . '" aria-valuemin="1" aria-valuemax="3"><div class="progress-bar" style="width:' . $width . '">'
             . 'Schritt ' . $step . ' von 3: ' . $label . '</div></div>';
+    }
+
+    public static function databaseMigrations(array $status, string $csrf): string
+    {
+        $pending = is_array($status['pending'] ?? null) ? $status['pending'] : [];
+        $pendingList = $pending === []
+            ? '<p class="mb-0">Es sind keine ausstehenden Migrationen vorhanden.</p>'
+            : '<ul class="mb-3">' . implode('', array_map(
+                static fn(string $migration): string => '<li><code>' . Security::escape($migration) . '</code></li>',
+                $pending
+            )) . '</ul>';
+
+        return '<section class="panel-card p-4">'
+            . '<h1 class="h3">Datenbankmigrationen</h1>'
+            . '<p>Bereits ausgeführt: ' . (int) ($status['applied_count'] ?? 0)
+            . ' · Ausstehend: ' . count($pending) . '</p>'
+            . $pendingList
+            . '<p class="text-muted">Erstelle vor Schemaänderungen eine Datenbanksicherung. Die Migrationen verändern das Schema; einzelne Schritte können nicht automatisch zurückgerollt werden.</p>'
+            . '<form method="post" action="/?action=database-migrate">'
+            . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . '<button class="btn btn-success" type="submit">Migrationen ausführen</button>'
+            . '</form></section>';
     }
 
     public static function setup(

@@ -22,7 +22,7 @@ $setup->initialize(false);
 $pdo->exec("INSERT INTO users (username, name, team_name, role, status) VALUES ('trainer', 'Trainer', 'U19', 'trainer', 'active')");
 $userId = (int) $pdo->lastInsertId();
 $pdo->exec("DELETE FROM app_settings WHERE setting_key = 'teams_migrated'");
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
 $service = new TeamService($pdo);
 $first = $service->forUser($userId);
 if (count($first) !== 1 || $first[0]['name'] !== 'U19') {
@@ -51,7 +51,7 @@ if ((int) $service->all(true)[0]['id'] !== $secondId || (int) $service->forUser(
     throw new RuntimeException('Team ordering must be saved and used in team lists.');
 }
 $service->setUserTeams($userId, [$firstId]);
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
 if (count($service->forUser($userId)) !== 1) {
     throw new RuntimeException('Migration must not restore removed assignments.');
 }

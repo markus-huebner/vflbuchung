@@ -42,6 +42,27 @@ if ($scenario !== '') {
         (new SetupWizard($config, null, true))->run();
         throw new RuntimeException('The first database step did not redirect to mail configuration.');
     }
+    if ($scenario === '--database-migrate') {
+        $auth = new AuthService($pdo);
+        if (!$auth->authenticate('setup-admin', 'SetupTestPassword123!')) {
+            throw new RuntimeException('The migration scenario could not authenticate as the setup administrator.');
+        }
+        $_POST['_csrf'] = Security::csrfToken();
+        $_GET = ['action' => 'database-migrate'];
+        $application = new Application($config, $pdo);
+        $pendingBefore = $setup->migrationStatus()['pending_count'];
+        register_shutdown_function(static function () use ($setup, $pendingBefore): void {
+            echo json_encode([
+                'pending_before' => $pendingBefore,
+                'pending_after' => $setup->migrationStatus()['pending_count'],
+                'flash_type' => $_SESSION['_flash']['type'] ?? null,
+                'flash_message' => $_SESSION['_flash']['message'] ?? null,
+            ], JSON_THROW_ON_ERROR);
+            session_destroy();
+        });
+        (new ReflectionMethod(Application::class, 'handleAction'))->invoke($application, 'database-migrate');
+        throw new RuntimeException('The database migration action did not redirect.');
+    }
     if (!in_array($scenario, ['--create-admin', '--create-admin-without-email'], true)) {
         throw new RuntimeException('Unknown isolated setup test scenario.');
     }
@@ -84,7 +105,7 @@ $runScenario = static function (string $scenario): array {
     fclose($pipes[1]);
     fclose($pipes[2]);
     if (proc_close($process) !== 0) {
-        throw new RuntimeException('Isolated setup scenario failed: ' . $errors);
+        throw new RuntimeException('Isolated setup scenario failed: ' . $errors . $output);
     }
     return json_decode((string) $output, true, 512, JSON_THROW_ON_ERROR);
 };
@@ -138,6 +159,19 @@ $status = $setup->status();
 if (!$status['schema_complete']) {
     throw new RuntimeException('The setup did not create the complete application schema.');
 }
+$migrationStatus = $setup->migrationStatus();
+if ($migrationStatus['applied_count'] !== 1 || $migrationStatus['pending_count'] !== 0) {
+    throw new RuntimeException('A new installation must record its versioned schema migration.');
+}
+$migrationView = App\Views::databaseMigrations([
+    'applied_count' => 0,
+    'pending' => ['20261220_01_legacy_schema.php'],
+], 'csrf-test');
+if (!str_contains($migrationView, 'action=database-migrate')
+    || !str_contains($migrationView, '20261220_01_legacy_schema.php')
+    || !str_contains($migrationView, 'name="_csrf"')) {
+    throw new RuntimeException('The administrator migration page must show pending migrations and submit a CSRF token.');
+}
 $resourceRows = $pdo->query(
     "SELECT c.code, r.name, r.sort_order, r.is_active, r.is_standard_cabin
      FROM resources r JOIN resource_categories c ON c.id = r.category_id
@@ -186,8 +220,8 @@ $pdo->prepare("INSERT INTO users (username, first_name, last_name, role, status)
     VALUES ('legacy-name', ?, ?, 'trainer', 'active')")->execute([$legacyFirst, $legacyLast]);
 $pdo->exec("INSERT INTO registration_requests (username, email, first_name, last_name, requested_role)
     VALUES ('legacy-registration', 'legacy@example.test', 'Anna', 'Beispiel', 'trainer')");
-$setup->migrate();
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
+$setup->applyLegacySchemaMigration();
 $legacyUser = $pdo->query("SELECT name, is_initial_admin FROM users WHERE username = 'legacy-name'")->fetch();
 if ($legacyUser['name'] !== $legacyFirst . ' ' . $legacyLast || (int) $legacyUser['is_initial_admin'] !== 0
     || $pdo->query("SELECT name FROM registration_requests WHERE username = 'legacy-registration'")->fetchColumn() !== 'Anna Beispiel') {
@@ -202,13 +236,13 @@ $tournamentGroup = (int) $pdo->lastInsertId();
 $pdo->exec("INSERT INTO booking_occurrences (group_id, occurrence_no, event_type, title, starts_at, ends_at, status)
     VALUES ($tournamentGroup, 0, 'custom-turnier', 'Turnier A', '2041-01-03 10:00:00', '2041-01-03 11:00:00', 'confirmed'),
            ($tournamentGroup, 1, 'custom-turnier', 'Turnier B', '2041-01-04 10:00:00', '2041-01-04 11:00:00', 'pending')");
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
 if ((int) $pdo->query("SELECT COUNT(*) FROM booking_types WHERE code IN ('custom-turnier', 'turnier')")->fetchColumn() !== 2
     || (int) $pdo->query("SELECT COUNT(*) FROM booking_occurrences WHERE group_id = $tournamentGroup AND event_type = 'custom-turnier'")->fetchColumn() !== 2) {
     throw new RuntimeException('Schema migration must preserve both booking types and their bookings.');
 }
 $pdo->exec("DELETE FROM booking_types WHERE code = 'turnier'");
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
 $legacyType = $pdo->query(
     "SELECT code, name, color, sort_order, is_active, trainer_requestable FROM booking_types WHERE code = 'custom-turnier'"
 )->fetch();
@@ -275,6 +309,14 @@ $adminResult = $runScenario('--create-admin-without-email');
 if ($adminResult !== ['admin_count' => 1, 'logged_in' => true, 'booking_count' => 437, 'flash_type' => 'info']) {
     throw new RuntimeException('The setup must create the first administrator and import the explicitly selected examples.');
 }
+$pdo->exec('DELETE FROM schema_migrations');
+$migrationResult = $runScenario('--database-migrate');
+if ($migrationResult['pending_before'] !== 1
+    || $migrationResult['pending_after'] !== 0
+    || $migrationResult['flash_type'] !== 'info'
+    || !str_contains($migrationResult['flash_message'], 'ausstehende Datenbankmigration')) {
+    throw new RuntimeException('An administrator must be able to run pending migrations from the database page.');
+}
 if ((int) $pdo->query("SELECT is_initial_admin FROM users WHERE username = 'setup-admin'")->fetchColumn() !== 1
     || (int) $pdo->query("SELECT COUNT(*) FROM users WHERE username = 'setup-admin' AND is_initial_admin = 0")->fetchColumn() !== 0) {
     throw new RuntimeException('The first setup administrator must be marked for exclusion from user management.');
@@ -326,8 +368,8 @@ $pdo->exec('ALTER TABLE booking_occurrences
     ADD COLUMN driver_name VARCHAR(120) NULL');
 $pdo->exec("UPDATE booking_occurrences SET source_key = 'legacy-example', destination = 'Destination',
     purpose = 'Purpose', driver_name = 'Driver' WHERE id = $occurrenceId");
-$setup->migrate();
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
+$setup->applyLegacySchemaMigration();
 foreach (['source_key', 'destination', 'purpose', 'driver_name'] as $column) {
     if ($pdo->query("SHOW COLUMNS FROM booking_occurrences LIKE '$column'")->fetch() !== false) {
         throw new RuntimeException("Migration did not remove $column.");
@@ -347,6 +389,7 @@ if ($beforeMigration !== $afterMigration) {
 $pdo->exec("UPDATE booking_types SET name = 'Training angepasst', color = 'purple' WHERE code = 'training'");
 $pdo->exec("UPDATE booking_types SET name = 'Externe Belegung' WHERE code = 'external'");
 $pdo->exec('ALTER TABLE booking_types DROP COLUMN trainer_requestable');
+$pdo->exec('DELETE FROM schema_migrations');
 $setup->initialize(false);
 $migratedTraining = $pdo->query(
     "SELECT name, color, trainer_requestable FROM booking_types WHERE code = 'training'"

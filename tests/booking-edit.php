@@ -18,8 +18,8 @@ $pdo = Database::connect($config);
 $service = new BookingService($pdo, new Mailer($config), $config);
 $pdo->exec('DROP TABLE booking_change_requests');
 $setup = new App\DatabaseSetup($pdo);
-$setup->migrate();
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
+$setup->applyLegacySchemaMigration();
 if (!$setup->hasTable('booking_change_requests') || !$setup->status()['schema_complete']) {
     throw new RuntimeException('Existing installations must gain the change request table idempotently.');
 }

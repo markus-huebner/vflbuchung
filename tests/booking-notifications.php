@@ -70,7 +70,7 @@ foreach ([
     $legacyIds[] = (int) $pdo->lastInsertId();
     $pdo->prepare('UPDATE booking_notifications SET status = ? WHERE id = ?')->execute([$status, end($legacyIds)]);
 }
-$setup->migrate();
+$setup->applyLegacySchemaMigration();
 $legacyStatus = $pdo->prepare('SELECT status FROM booking_notifications WHERE id = ?');
 foreach ($legacyIds as $index => $legacyId) {
     $legacyStatus->execute([$legacyId]);
