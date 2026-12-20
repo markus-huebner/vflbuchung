@@ -3955,7 +3955,7 @@ final class BookingService
                 'message' => 'deine Buchungsanfrage wurde gelöscht.',
             ],
             'Buchung gelöscht' => [
-                'message' => 'deine bestätigte Buchung wurde gelöscht.',
+                'message' => 'deine Buchung wurde gelöscht.',
             ],
             'Ressource entfernt' => [
                 'message' => 'die angegebene Ressource wurde aus deiner Buchung entfernt.',
