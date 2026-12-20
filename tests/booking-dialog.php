@@ -368,7 +368,7 @@ $editButton = $xpath->query('//button[@data-request-edit]');
 check($editButton->length === 1, 'Offer request editing through a dialog trigger.');
 check($editButton->item(0)->textContent === 'Ändern', 'The request action must be labelled Ändern.');
 check($editButton->item(0)->getAttribute('data-occurrence-id') === '9', 'The request dialog must identify its occurrence.');
-$jumpButton = $xpath->query('//button[@data-dashboard-jump]');
+$jumpButton = $xpath->query('//button[@data-dashboard-jump][contains(@class, "request-calendar-jump")]');
 check(
     $jumpButton->length === 1
         && $jumpButton->item(0)->getAttribute('data-occurrence-id') === '9',
@@ -470,19 +470,21 @@ check(
     'Show a change request directly below its original booking request.'
 );
 check(
-    str_contains($document->textContent, '25.10.2026 14:15 - 16:30')
+    str_contains($document->textContent, '25.10.2026 14:15')
+        && str_contains($document->textContent, 'Gewünschtes Ende: 16:30')
         && !str_contains($document->textContent, '2026-10-25T14:15'),
-    'Display requested changes as one German date followed by start and end times.'
+    'Display the requested start and end without repeating the start.'
 );
 check(
-    $xpath->query('//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump]/span[contains(@class, "request-details") and contains(normalize-space(), "Gewünscht:")]')->length === 1,
-    'Display the requested change on its own line below the original details.'
+    $xpath->query('//article[contains(@class, "request-row-change")]/button[@data-request-summary]/span[@role="img" and @aria-label="Offen"]')->length === 1
+        && $xpath->query('//article[contains(@class, "request-row-change")]/div[contains(@class, "request-row-details")][not(@hidden)]//span[contains(@class, "request-details") and contains(normalize-space(), "Gewünschtes Ende:")]')->length === 1,
+    'Show the change request status and its requested end without expansion.'
 );
 check(
     $xpath->query('//article[contains(@class, "request-row-change")]//form[@action="/?action=booking-change-delete"][@data-confirm-action="delete"]//button[normalize-space()="Löschen"]')->length === 1,
     'Allow trainers to delete their own open change requests.'
 );
-$changeJump = $xpath->query('//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump][@data-change-proposal="true"]');
+$changeJump = $xpath->query('//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump][@data-change-proposal="true"][contains(@class, "request-calendar-jump")]');
 check(
     $changeJump->length === 1
         && $changeJump->item(0)->getAttribute('data-occurrence-id') === '10'
@@ -506,7 +508,7 @@ $approvedChangeDashboard = Views::dashboard(
 );
 $document->loadHTML('<?xml encoding="UTF-8">' . $approvedChangeDashboard, LIBXML_NOERROR | LIBXML_NOWARNING);
 $approvedChangeJump = (new DOMXPath($document))->query(
-    '//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump]'
+    '//article[contains(@class, "request-row-change")]//button[@data-dashboard-jump][contains(@class, "request-calendar-jump")]'
 );
 check(
     $approvedChangeJump->length === 1

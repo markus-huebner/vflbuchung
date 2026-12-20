@@ -133,10 +133,12 @@ let selectedEvent = null;
 let editingBooking = null;
 let editingRequest = null;
 let pendingConfirmationForm = null;
+let confirmationSequence = 0;
 let pendingScopeAction = null;
 let resourceHeadingObserver = null;
 let calendarDateHighlightTimer = null;
 let calendarResizeFrame = null;
+let calendarSelection = null;
 let recurrencePreview = null;
 
 function announce(message, kind = 'info') {
@@ -199,9 +201,9 @@ function rangeForView() {
   return { start, end };
 }
 
-async function loadCalendar() {
+async function loadCalendar(focusRequestId = null) {
   const { start, end } = rangeForView();
-  state.events = await fetchEvents(start, end, state.resourceType);
+  state.events = await fetchEvents(start, end, state.resourceType, focusRequestId);
   renderCalendar();
 }
 
@@ -215,13 +217,14 @@ async function navigateCalendar(direction) {
   }
 }
 
-async function fetchEvents(start, end, resourceType) {
+async function fetchEvents(start, end, resourceType, focusRequestId = null) {
   const params = new URLSearchParams({
     api: 'events',
     type: resourceType,
     start: start.toISOString(),
     end: end.toISOString(),
   });
+  if (focusRequestId) params.set('focus_request', focusRequestId);
   const response = await fetch(`/?${params.toString()}`, { headers: { Accept: 'application/json' } });
   if (!response.ok) throw new Error('Kalenderdaten konnten nicht geladen werden.');
   return response.json();
@@ -464,7 +467,11 @@ function eventCard(event, compact = false, visibleRange = null) {
   wrapper.dataset.occurrenceId = event.occurrence_id;
   wrapper.classList.toggle('booking-card-recurring', isRecurring(event));
   wrapper.classList.toggle('booking-pending', event.status === 'pending');
+  wrapper.classList.toggle('booking-rejected', event.status === 'rejected');
   wrapper.classList.toggle('booking-change-proposal', Boolean(event.is_change_proposal));
+  wrapper.classList.toggle('booking-card-highlight', calendarSelection !== null
+    && String(event.occurrence_id) === calendarSelection.occurrenceId
+    && Boolean(event.is_change_proposal) === calendarSelection.changeProposal);
   fillBookingCard(wrapper, event, visibleRange);
   wrapper.addEventListener('click', () => showEvent(event));
   return wrapper;
@@ -503,7 +510,9 @@ function fillBookingCard(wrapper, event, visibleRange = null) {
   const category = wrapper.querySelector('.booking-category');
   category.textContent = [
     kind === 'bus' && state.resourceType !== 'cabin' ? '' : typeLabel,
-    event.is_change_proposal ? 'Änderung angefragt' : event.status === 'pending' ? 'Anfrage' : '',
+    event.is_change_proposal ? 'Änderung angefragt'
+      : event.status === 'pending' ? 'Anfrage'
+        : event.status === 'rejected' ? 'Abgelehnt · keine Belegung' : '',
   ].filter(Boolean).join(' · ');
   category.hidden = !category.textContent;
   wrapper.querySelector('strong').textContent = bookingDisplayTitle(
@@ -634,6 +643,7 @@ function renderResourceDay(hourHeight = DAY_HOUR_HEIGHT) {
         card.style.height = `${height}px`;
         card.style.left = `calc(${column * 100 / columns}% + 3px)`;
         card.style.width = `calc(${100 / columns}% - 6px)`;
+        if (card.classList.contains('booking-card-highlight')) lane.classList.add('resource-lane-selected');
         lane.append(card);
       });
 
@@ -819,10 +829,12 @@ function showEvent(event) {
   const eventType = detailsDialog.querySelector('[data-event-type]');
   if (eventType) eventType.hidden = isBus && state.resourceType !== 'cabin';
   const pending = event.status === 'pending';
+  const rejected = event.status === 'rejected';
   const changeProposal = Boolean(event.is_change_proposal);
-  set('[data-event-status]', changeProposal ? 'Änderung angefragt' : pending ? 'Anfrage (offen)' : 'Bestätigt');
+  set('[data-event-status]', changeProposal ? 'Änderung angefragt'
+    : pending ? 'Anfrage (offen)' : rejected ? 'Abgelehnt – keine Belegung' : 'Bestätigt');
   const editButton = detailsDialog.querySelector('[data-edit-event]');
-  if (editButton) editButton.hidden = changeProposal || pending || event.occurrence_status === 'pending';
+  if (editButton) editButton.hidden = changeProposal || pending || rejected || event.occurrence_status === 'pending';
   const ownTextButton = detailsDialog.querySelector('[data-edit-own-text]');
   const ownTextForm = detailsDialog.querySelector('[data-own-text-form]');
   const ownTextSave = detailsDialog.querySelector('[data-own-text-save]');
@@ -843,8 +855,18 @@ function showEvent(event) {
       ownTextForm.elements.original_title.value = event.title || '';
       ownTextForm.elements.original_team_name.value = event.team_name || '';
       ownTextForm.elements.original_private_notes.value = event.private_notes || '';
-      ownTextForm.elements.combined_title.value = [event.team_name, event.title].filter(Boolean).join(' – ');
+      ownTextForm.elements.original_opponent.value = event.opponent || '';
+      ownTextForm.elements.event_type.value = event.event_type;
+      prepareBookingTeam(ownTextForm, event.team_name || '');
+      ownTextForm.elements.team_id.required = Number(ownTextForm.dataset.teamCount) > 0
+        && Boolean(event.team_name) && ['training', 'match', 'bus'].includes(event.event_type);
+      ownTextForm.elements.combined_title.value = event.title || '';
       ownTextForm.elements.private_notes.value = event.private_notes || '';
+      ownTextForm.elements.opponent.value = event.opponent || '';
+      ownTextForm.elements.opponent.disabled = event.event_type !== 'match';
+      ownTextForm.querySelector('[data-own-text-opponent]').hidden = event.event_type !== 'match';
+      ownTextForm.querySelector('label[for="own-text-title"]').textContent = isBus ? 'Fahrtzweck' : 'Hinweis';
+      updateBookingTitleRequirement(ownTextForm);
       ownTextForm.querySelector('[data-own-text-scope]').hidden = !isRecurring(event);
       const cabinRows = createCabinLabelRows(Array.isArray(event.cabins_detail) ? event.cabins_detail : [], 'own-text-cabin');
       const cabinFieldset = ownTextForm.querySelector('[data-own-text-cabins]');
@@ -894,13 +916,13 @@ function showEvent(event) {
   if (cancelScope) cancelScope.value = 'one';
   const cancelForm = detailsDialog.querySelector('[data-cancel-form]');
   if (cancelForm) {
-    cancelForm.hidden = changeProposal || pending || Boolean(event.is_attached_cabin);
+    cancelForm.hidden = changeProposal || pending || rejected || Boolean(event.is_attached_cabin);
     cancelForm.dataset.mailNotification = String(Boolean(event.cancel_sends_mail));
   }
   const cancelCabinForm = detailsDialog.querySelector('[data-cancel-cabin-form]');
   if (cancelCabinForm) {
     cancelCabinForm.dataset.mailNotification = String(Boolean(event.cancel_sends_mail));
-    cancelCabinForm.hidden = changeProposal || pending || event.occurrence_status === 'pending' || !event.is_attached_cabin;
+    cancelCabinForm.hidden = changeProposal || pending || rejected || event.occurrence_status === 'pending' || !event.is_attached_cabin;
     cancelCabinForm.elements.occurrence_id.value = event.occurrence_id;
     cancelCabinForm.elements.cabin_id.value = event.cabin_id || '';
     cancelCabinForm.elements.scope.value = 'one';
@@ -915,47 +937,6 @@ function requestRecurrenceScope(action, form = null) {
     `Dieser Termin gehört zu einer Regelterminserie. Soll die ${verb} nur diesen Termin oder diesen und alle zukünftigen Termine betreffen?`;
   detailsDialog.close();
   scopeDialog.showModal();
-}
-
-function createResourceChip(resource, fieldName, initiallySelected = false, singleSelect = false) {
-  const wrapper = document.createElement('div');
-  wrapper.className = 'resource-chip-item';
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'resource-choice-chip';
-  button.textContent = resource.name;
-  button.dataset.resourceChoice = '';
-  button.dataset.resourceKind = resource.type;
-  button.setAttribute('aria-pressed', String(initiallySelected));
-
-  const input = document.createElement('input');
-  input.type = 'hidden';
-  input.name = fieldName;
-  input.value = resource.id;
-  input.dataset.resourceKind = resource.type;
-  input.disabled = !initiallySelected;
-
-  button.addEventListener('click', () => {
-    const selected = button.getAttribute('aria-pressed') === 'true';
-    if (singleSelect && selected) return;
-    if (singleSelect) {
-      button.closest('.resource-choice-group').querySelectorAll('[data-resource-choice]').forEach((choice) => {
-        choice.setAttribute('aria-pressed', 'false');
-        const choiceInput = choice.parentElement.querySelector('input[type="hidden"]');
-        if (choiceInput) choiceInput.disabled = true;
-      });
-    }
-    button.setAttribute('aria-pressed', String(!selected));
-    input.disabled = selected;
-  });
-
-  wrapper.append(button, input);
-  return wrapper;
-}
-
-function syncVehicleTitle(form) {
-  form.elements.team_name.value = '';
-  form.elements.title.value = form.elements.combined_title.value.trim();
 }
 
 function prepareBookingTeam(form, teamName = '') {
@@ -984,7 +965,14 @@ function syncBookingText(form) {
 
 function validateRequiredNonWhitespace(field) {
   const hasNonWhitespace = /[^\s\p{Z}]/u.test(field.value);
-  field.setCustomValidity(!field.required || hasNonWhitespace ? '' : 'Bitte gib eine Mannschaft oder einen Hinweis an.');
+  const message = field.form?.elements.event_type?.value === 'bus'
+    ? 'Bitte gib einen Fahrtzweck an.' : 'Bitte gib eine Mannschaft oder einen Hinweis an.';
+  field.setCustomValidity(!field.required || hasNonWhitespace ? '' : message);
+}
+
+function updateBookingTitleRequirement(form) {
+  form.elements.combined_title.required = form.elements.event_type.value === 'bus' || !form.elements.team_id.value;
+  validateRequiredNonWhitespace(form.elements.combined_title);
 }
 
 function setCombinedTitle(form, value) {
@@ -992,12 +980,6 @@ function setCombinedTitle(form, value) {
   field.value = value;
   field.dataset.initialValue = value;
   validateRequiredNonWhitespace(field);
-}
-
-function defaultBookingTitle(form, eventType) {
-  return eventType === 'bus' && form.dataset.userRole !== 'trainer'
-    ? (form.dataset.userTeam || '').trim()
-    : '';
 }
 
 function initRequiredNonWhitespace(form) {
@@ -1134,16 +1116,35 @@ function renderResourceChoices() {
     add.textContent = 'Platz hinzufügen';
     add.addEventListener('click', () => addRow());
     group.append(marker, rows, add);
-  } else {
-    resources.forEach((resource) => {
-      const card = document.createElement('div');
-      card.className = `resource-card resource-card-${resource.type}`;
-      const initiallySelected = editingBooking || editingRequest
-        ? selectedIds.has(Number(resource.id))
-        : resources.length === 1;
-      card.append(createResourceChip(resource, 'resource_ids[]', initiallySelected, isBus));
-      group.append(card);
-    });
+  } else if (isBus) {
+    const suggested = state.resources.filter(resource => resource.type === 'bus');
+    const existing = (editingBooking || editingRequest)?.resources?.filter(resource => resource.type === 'bus') || [];
+    const known = [...suggested, ...existing.filter(resource => !suggested.some(item => Number(item.id) === Number(resource.id)))];
+    const selected = existing.find(resource => selectedIds.has(Number(resource.id)))
+      || (!editingBooking && !editingRequest && suggested.length === 1 ? suggested[0] : null);
+    const row = document.createElement('div');
+    row.className = 'pitch-row vehicle-row';
+    const id = document.createElement('input');
+    id.type = 'hidden';
+    id.name = 'resource_ids[]';
+    id.dataset.vehicleId = '';
+    const name = document.createElement('input');
+    name.className = 'form-control';
+    name.placeholder = 'Fahrzeug auswählen';
+    name.setAttribute('aria-label', name.placeholder);
+    name.readOnly = true;
+    name.value = selected?.name || '';
+    const syncVehicleId = () => {
+      const vehicle = known.find(item => item.name === name.value.trim());
+      id.value = vehicle ? String(vehicle.id) : '';
+    };
+    name.addEventListener('input', syncVehicleId);
+    name.addEventListener('change', syncVehicleId);
+    syncVehicleId();
+    row.append(id, createSuggestionPicker(name, suggested.map(vehicle => vehicle.name), {
+      id: 'booking-vehicle-name-menu', label: 'Vorhandene Fahrzeuge auswählen',
+    }));
+    group.append(row);
   }
   if (mode === 'pitch' && allowCabins) {
     const cabins = sortCabins(state.resources.filter((resource) => resource.type === 'cabin'));
@@ -1233,16 +1234,13 @@ function updateBookingFields() {
   const editing = Boolean(editingBooking) || requestEdit;
   const teamChoice = bookingForm?.querySelector('[data-booking-team]');
   if (teamChoice) {
-    const show = resourceMode === 'pitch';
-    teamChoice.hidden = !show;
-    bookingForm.elements.team_id.disabled = !show;
-    bookingForm.elements.team_id.required = show && bookingForm.dataset.userRole === 'trainer'
-      && Number(bookingForm.dataset.teamCount) > 0 && ['training', 'match'].includes(eventType)
+    teamChoice.hidden = false;
+    bookingForm.elements.team_id.disabled = false;
+    bookingForm.elements.team_id.required = bookingForm.dataset.userRole === 'trainer'
+      && Number(bookingForm.dataset.teamCount) > 0 && ['training', 'match', 'bus'].includes(eventType)
       && (!editing || Boolean((editingRequest || editingBooking)?.team_name));
-    const title = bookingForm.elements.combined_title;
-    title.required = !show || !bookingForm.elements.team_id.value;
-    validateRequiredNonWhitespace(title);
-    bookingForm.querySelector('#booking-title-label').textContent = 'Hinweis';
+    updateBookingTitleRequirement(bookingForm);
+    bookingForm.querySelector('#booking-title-label').textContent = eventType === 'bus' ? 'Fahrtzweck' : 'Hinweis';
   }
   const opponentChoice = bookingForm?.querySelector('[data-booking-opponent]');
   if (opponentChoice) {
@@ -1347,10 +1345,15 @@ function updateRecurrenceFields() {
   document.querySelector('#weekday-choices')?.toggleAttribute('hidden', frequency !== 'weekly');
   const date = bookingForm?.querySelector('[data-booking-date]')?.value || '';
   const parsed = new Date(`${date}T12:00:00Z`);
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(parsed.getTime())
+    && parsed.toISOString().slice(0, 10) === date;
+  const until = bookingForm?.elements.until;
+  if (until && until.dataset.modified !== 'true' && validDate) {
+    until.value = `${date.slice(0, 4)}-${date.slice(5) < '08-01' ? '07-31' : '12-31'}`;
+  }
   const weekday = document.querySelector('#recurrence-weekday');
   if (weekday) {
-    weekday.value = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(parsed.getTime())
-      && parsed.toISOString().slice(0, 10) === date
+    weekday.value = validDate
       ? new Intl.DateTimeFormat('de-DE', { weekday: 'long', timeZone: 'UTC' }).format(parsed)
       : '';
   }
@@ -1389,12 +1392,9 @@ async function submitBooking(event) {
   const resourceType = eventType === 'bus' ? 'bus' : bookingForm.elements.resource_mode.value;
   const isRequestEdit = Boolean(editingRequest);
   const editing = Boolean(editingBooking) || isRequestEdit;
-  if (resourceType === 'pitch' || (editingBooking?.is_trainer_change && editingBooking.original_resource_mode === 'pitch')) {
-    syncBookingText(bookingForm);
-  }
-  else syncVehicleTitle(bookingForm);
+  syncBookingText(bookingForm);
   const selectedResource = resourceType === 'bus'
-    ? bookingForm.querySelector('[data-resource-choice][data-resource-kind="bus"][aria-pressed="true"]')
+    ? bookingForm.querySelector('[data-vehicle-id]')?.value
     : bookingForm.querySelector('.pitch-row');
   if (!selectedResource) {
     bookingError(resourceType === 'pitch'
@@ -1437,10 +1437,8 @@ async function submitBooking(event) {
       formData.set('original_title', editingBooking.title || '');
       formData.set('original_team_name', editingBooking.team_name || '');
       formData.set('original_private_notes', editingBooking.private_notes || '');
-      if (resourceType === 'pitch' || editingBooking.original_resource_mode === 'pitch') {
-        formData.set('structured_text', '1');
-        formData.set('original_opponent', editingBooking.opponent || '');
-      }
+      formData.set('structured_text', '1');
+      formData.set('original_opponent', editingBooking.opponent || '');
     }
     const response = await fetch(`/?api=${api}`, {
       method: 'POST', body: formData, headers: { Accept: 'application/json' },
@@ -1466,7 +1464,7 @@ async function submitBooking(event) {
     bookingForm.dataset.saved = 'true';
     updateBookingFields();
     const hasRequestList = Boolean(document.querySelector('#request-list'));
-    const shouldRefreshRequestDashboard = hasRequestList && (isRequestEdit || result.pending || trainerChange);
+    const shouldRefreshRequestDashboard = hasRequestList;
     if (result.pending && Number.isInteger(result.request_page) && result.request_page > 0) {
       const returnUrl = new URL(window.location.href);
       returnUrl.searchParams.set('requests_page', String(result.request_page));
@@ -1644,9 +1642,13 @@ async function showRequestInCalendar(button, requestRow = null) {
   state.date = new Date(`${date}T12:00:00`);
   state.view = 'day';
   state.resourceType = button.dataset.resourceType;
+  calendarSelection = {
+    occurrenceId: button.dataset.occurrenceId,
+    changeProposal: button.dataset.changeProposal === 'true',
+  };
   sessionStorage.setItem(calendarResourceTypeStorageKey, state.resourceType);
   try {
-    await loadCalendar();
+    await loadCalendar(button.dataset.status === 'rejected' ? button.dataset.occurrenceId : null);
     const bookings = [...document.querySelectorAll('.booking-card')]
       .filter((card) => card.dataset.occurrenceId === button.dataset.occurrenceId
         && card.classList.contains('booking-change-proposal') === (button.dataset.changeProposal === 'true'));
@@ -1695,6 +1697,7 @@ async function showLinkedRequest(occurrenceId) {
       occurrenceId: String(result.request.occurrence_id),
       resourceType: result.request.resource_type,
       start: result.request.start,
+      status: result.request.status,
     },
   }, requestRow);
 }
@@ -1880,7 +1883,34 @@ function initControls() {
   initUserMenu();
   initUserSearch();
   initPasswordDialogs();
-  initProfileTeamPicker(document.querySelector('[data-profile-team-picker]'));
+  initProfileTeamPicker(document.querySelector('#own-profile-dialog [data-profile-team-picker]'));
+  const userTeamPicker = initProfileTeamPicker(document.querySelector('#user-edit-dialog [data-profile-team-picker]'));
+  for (const kind of ['invite', 'create']) {
+    const userDialog = document.querySelector(`#${kind}-user-dialog`);
+    if (!userDialog) continue;
+    const picker = initProfileTeamPicker(userDialog.querySelector('[data-profile-team-picker]'));
+    document.querySelector(`[data-user-create="${kind}"]`)?.addEventListener('click', event => {
+      event.preventDefault();
+      event.currentTarget.closest('details')?.removeAttribute('open');
+      userDialog.showModal();
+      userDialog.querySelector('[name="username"]')?.focus();
+    });
+    userDialog.addEventListener('close', () => {
+      userDialog.querySelector('form')?.reset();
+      picker?.setSelected([]);
+      userDialog.querySelector('.dialog-body > .alert')?.remove();
+      if (userDialog.hasAttribute('data-open-on-load')) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('form');
+        window.history.replaceState(window.history.state, '', url);
+        userDialog.removeAttribute('data-open-on-load');
+      }
+    });
+    if (userDialog.hasAttribute('data-open-on-load')) {
+      userDialog.removeAttribute('open');
+      userDialog.showModal();
+    }
+  }
   initBookingTypeColorPickers();
   initBookingTypeEditor();
   initCalendarActionsMenu();
@@ -2015,6 +2045,7 @@ function initControls() {
       const idField = userEditForm?.querySelector('[name="id"]');
       const nameField = userEditForm?.querySelector('[name="name"]');
       const emailField = userEditForm?.querySelector('[name="email"]');
+      const notificationsField = userEditForm?.querySelector('[name="booking_notifications_enabled"]');
       const usernameField = userEditForm?.querySelector('#user-edit-username');
       const roleField = userEditForm?.querySelector('[name="role"]');
       const statusField = userEditForm?.querySelector('[name="status"]');
@@ -2024,15 +2055,14 @@ function initControls() {
       const selfStatusHint = userEditForm?.querySelector('#user-edit-self-status-hint');
       const passwordStatusHint = userEditForm?.querySelector('#user-edit-password-status-hint');
       if (!userEditDialog || !idField || !nameField
-        || !emailField || !usernameField || !roleField || !statusField || !lockedRole || !lockedStatus) return;
+        || !emailField || !notificationsField || !usernameField || !roleField || !statusField || !lockedRole || !lockedStatus) return;
 
       idField.value = button.dataset.userId;
       nameField.value = button.dataset.userName;
       const teamIds = JSON.parse(button.dataset.userTeamIds || '[]').map(String);
-      userEditForm.querySelectorAll('[name="team_ids[]"]').forEach((input) => {
-        input.checked = teamIds.includes(input.value);
-      });
+      userTeamPicker?.setSelected(teamIds);
       emailField.value = button.dataset.userEmail;
+      notificationsField.checked = button.dataset.userBookingNotifications === 'true';
       usernameField.value = button.dataset.userUsername;
       roleField.value = button.dataset.userRole;
       const isSelf = button.dataset.userSelf === 'true';
@@ -2144,6 +2174,7 @@ function initControls() {
       bookingError();
       bookingForm.elements.event_type.querySelectorAll('option[data-archived]').forEach((option) => option.remove());
       bookingForm.reset();
+      bookingForm.elements.until.dataset.modified = '';
       prepareBookingTeam(bookingForm);
       if (bookingForm.dataset.userRole === 'trainer' && Number(bookingForm.dataset.teamCount) === 1) {
         bookingForm.elements.team_id.selectedIndex = 1;
@@ -2154,7 +2185,7 @@ function initControls() {
       bookingForm.elements.team_name.value = '';
       bookingForm.elements.event_type.value = button.dataset.eventType;
       bookingForm.elements.resource_mode.value = button.dataset.resourceMode;
-      setCombinedTitle(bookingForm, defaultBookingTitle(bookingForm, button.dataset.eventType));
+      setCombinedTitle(bookingForm, '');
       const start = new Date();
       start.setMinutes(Math.ceil(start.getMinutes() / 15) * 15, 0, 0);
       bookingDates.setRange(
@@ -2195,6 +2226,7 @@ function initControls() {
       bookingForm.elements.interval.value = data.recurrence_rule?.interval || 1;
       bookingForm.elements.limit_type.value = data.recurrence_rule?.limit_type || 'until';
       bookingForm.elements.until.value = data.recurrence_rule?.until || '';
+      bookingForm.elements.until.dataset.modified = data.recurrence_rule?.until ? 'true' : '';
       bookingForm.elements.count.value = data.recurrence_rule?.limit_type === 'count'
         ? data.scope_counts[requestScope] : 10;
       bookingForm.elements.count.dataset.modified = '';
@@ -2242,12 +2274,18 @@ function initControls() {
       bookingDates?.setDefaultDuration(bookingDefaultDuration(bookingForm.elements.event_type.value));
       const titleField = bookingForm.elements.combined_title;
       if (!titleField.value.trim() || titleField.value === titleField.dataset.initialValue) {
-        setCombinedTitle(bookingForm, defaultBookingTitle(bookingForm, bookingForm.elements.event_type.value));
+        setCombinedTitle(bookingForm, '');
       }
     }
     updateBookingFields();
   });
   bookingForm?.elements.team_id?.addEventListener('change', updateBookingFields);
+  const ownTextForm = detailsDialog?.querySelector('[data-own-text-form]');
+  if (ownTextForm) {
+    initRequiredNonWhitespace(ownTextForm);
+    ownTextForm.elements.team_id.addEventListener('change', () => updateBookingTitleRequirement(ownTextForm));
+    ownTextForm.addEventListener('submit', () => syncBookingText(ownTextForm));
+  }
   document.addEventListener('click', (event) => {
     if (bookingMenu?.open && !bookingMenu.contains(event.target)) bookingMenu.open = false;
   });
@@ -2259,6 +2297,11 @@ function initControls() {
   });
   bookingForm?.elements.frequency?.addEventListener('change', updateRecurrenceFields);
   bookingForm?.elements.limit_type?.addEventListener('change', updateRecurrenceFields);
+  for (const event of ['input', 'change']) {
+    bookingForm?.elements.until?.addEventListener(event, () => {
+      bookingForm.elements.until.dataset.modified = 'true';
+    });
+  }
   bookingForm?.querySelector('[data-booking-date]')?.addEventListener('input', updateRecurrenceFields);
   bookingForm?.querySelector('[data-booking-date]')?.addEventListener('change', updateRecurrenceFields);
   bookingForm?.addEventListener('submit', submitBooking);
@@ -2307,18 +2350,22 @@ function initControls() {
 
     const action = form.dataset.confirmAction;
     const rejecting = action === 'reject';
+    const sendDigest = action === 'send-digest';
+    actionConfirmDialog.classList.toggle('confirm-mail-dialog', sendDigest);
     const requestDeletion = form.action.includes('booking-delete');
     const ownCancellation = action === 'own-cancel';
     const seriesRequest = form.elements.namedItem('request_scope')?.value === 'series';
     const bookingTypeRemoval = form.action.includes('booking-type-remove');
     const bookingTypeName = form.dataset.confirmItemName || 'Buchungsart';
-    const title = rejecting
+    const title = sendDigest ? 'Mails versenden?'
+      : rejecting
       ? 'Buchungsanfrage ablehnen?'
       : ownCancellation ? 'Buchung stornieren?'
       : bookingTypeRemoval
         ? `Buchungsart "${bookingTypeName}" entfernen?`
         : requestDeletion ? 'Buchungsanfrage löschen?' : 'Buchung löschen?';
-    const message = rejecting
+    const message = sendDigest ? 'Diese E-Mails sind aktuell für den Versand vorgemerkt:'
+      : rejecting
       ? seriesRequest ? 'Möchten Sie alle offenen Termine dieser Serienanfrage wirklich ablehnen?'
         : 'Möchten Sie diese Buchungsanfrage wirklich ablehnen?'
       : ownCancellation ? 'Die Buchung wird sofort storniert. Die Verwalter erhalten eine Information.'
@@ -2337,17 +2384,98 @@ function initControls() {
     reasonInput.setAttribute('aria-required', String(rejecting));
     reasonInput.setCustomValidity('');
     reasonInput.value = '';
-    actionConfirmDialog.querySelector('[data-confirm-submit]').textContent = rejecting
+    const confirmButton = actionConfirmDialog.querySelector('[data-confirm-submit]');
+    confirmButton.textContent = sendDigest ? 'Jetzt versenden' : rejecting
       ? 'Ablehnen' : ownCancellation ? 'Stornieren' : bookingTypeRemoval ? 'Entfernen' : 'Löschen';
+    confirmButton.classList.toggle('btn-danger', !sendDigest);
+    confirmButton.classList.toggle('btn-primary', sendDigest);
+    confirmButton.disabled = sendDigest;
+    const summary = actionConfirmDialog.querySelector('[data-confirm-mail-summary]');
+    summary.hidden = !sendDigest;
+    summary.replaceChildren();
     pendingConfirmationForm = form;
+    const sequence = ++confirmationSequence;
     actionConfirmDialog.showModal();
+    if (sendDigest) {
+      summary.textContent = 'Die Zusammenfassung wird geladen …';
+      fetch('/?api=booking-notifications-preview', { headers: { Accept: 'application/json' } })
+        .then(async response => {
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'Die Zusammenfassung konnte nicht geladen werden.');
+          if (!Array.isArray(result.emails)) throw new Error('Die Zusammenfassung ist unvollständig.');
+          if (sequence !== confirmationSequence || !actionConfirmDialog.open) return;
+          summary.replaceChildren();
+          if (result.emails.length === 0) {
+            summary.textContent = 'Es sind keine E-Mails zum Versand vorgemerkt.';
+            return;
+          }
+          const count = document.createElement('p');
+          count.textContent = `${result.emails.length} E-Mail(s)`;
+          summary.append(count);
+          const table = document.createElement('table');
+          table.className = 'table table-sm confirm-mail-table';
+          const head = table.createTHead();
+          const headerRow = head.insertRow();
+          ['Empfänger', 'Betreff', 'Automatisch frühestens'].forEach(label => {
+            const heading = document.createElement('th');
+            heading.scope = 'col';
+            heading.textContent = label;
+            headerRow.append(heading);
+          });
+          const body = table.createTBody();
+          result.emails.forEach((email, index) => {
+            const row = body.insertRow();
+            row.className = 'confirm-mail-row';
+            const recipient = row.insertCell();
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'confirm-mail-toggle';
+            toggle.setAttribute('aria-expanded', 'false');
+            const detailsId = `confirm-mail-details-${index}`;
+            toggle.setAttribute('aria-controls', detailsId);
+            const icon = document.createElement('span');
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = '▸';
+            const name = document.createElement('span');
+            name.textContent = `${email.recipient_name} <${email.recipient_email}>`;
+            toggle.append(icon, name);
+            recipient.append(toggle);
+            row.insertCell().textContent = email.subject;
+            row.insertCell().textContent = `${email.scheduled_at} Uhr`;
+            const details = body.insertRow();
+            details.id = detailsId;
+            details.hidden = true;
+            const cell = details.insertCell();
+            cell.colSpan = 3;
+            const content = document.createElement('pre');
+            content.className = 'confirm-mail-content';
+            content.textContent = email.body;
+            cell.append(content);
+            row.addEventListener('click', () => {
+              details.hidden = !details.hidden;
+              toggle.setAttribute('aria-expanded', String(!details.hidden));
+              icon.textContent = details.hidden ? '▸' : '▾';
+            });
+          });
+          summary.append(table);
+          const note = document.createElement('p');
+          note.className = 'small text-secondary mb-0';
+          note.textContent = 'Die Zeiten zeigen die früheste automatische Verarbeitung. E-Mails können sich noch ändern oder aufteilen; der manuelle Versand erfolgt sofort.';
+          summary.append(note);
+          confirmButton.disabled = false;
+        })
+        .catch(error => {
+          if (sequence !== confirmationSequence || !actionConfirmDialog.open) return;
+          summary.textContent = error.message || 'Die Zusammenfassung konnte nicht geladen werden.';
+        });
+    }
     if (rejecting) reasonInput.focus();
   });
   actionConfirmDialog?.querySelector('[data-confirm-reason]')?.addEventListener('input', (event) => {
     event.currentTarget.setCustomValidity('');
   });
   actionConfirmDialog?.querySelector('[data-confirm-submit]')?.addEventListener('click', () => {
-    if (!pendingConfirmationForm) return;
+    if (!pendingConfirmationForm || actionConfirmDialog.querySelector('[data-confirm-submit]').disabled) return;
     const form = pendingConfirmationForm;
     if (form.dataset.confirmAction === 'reject') {
       const reasonInput = actionConfirmDialog.querySelector('[data-confirm-reason]');
@@ -2370,10 +2498,12 @@ function initControls() {
     form.requestSubmit();
   });
   actionConfirmDialog?.querySelector('[data-confirm-cancel]')?.addEventListener('click', () => {
+    confirmationSequence++;
     pendingConfirmationForm = null;
     actionConfirmDialog.close();
   });
   actionConfirmDialog?.addEventListener('cancel', () => {
+    confirmationSequence++;
     pendingConfirmationForm = null;
   });
   document.addEventListener('submit', event => {
@@ -2425,6 +2555,7 @@ function initControls() {
       bookingForm.elements.interval.value = rule?.interval || 1;
       bookingForm.elements.limit_type.value = rule?.limit_type || 'until';
       bookingForm.elements.until.value = rule?.until || '';
+      bookingForm.elements.until.dataset.modified = rule?.until ? 'true' : '';
       bookingForm.elements.count.value = rule?.limit_type === 'count'
         ? (proposal?.count || data.scope_counts[scope]) : 10;
       bookingForm.elements.count.dataset.modified = '';
@@ -2492,7 +2623,10 @@ function initControls() {
     detailsDialog.showModal();
   });
   document.querySelectorAll('[data-dialog-close]').forEach((button) => {
-    button.addEventListener('click', () => button.closest('dialog')?.close());
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      button.closest('dialog')?.close();
+    });
   });
 }
 

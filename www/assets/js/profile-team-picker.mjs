@@ -65,7 +65,6 @@ export function initProfileTeamPicker(root) {
     rows.replaceChildren();
     const selected = choices.filter(choice => choice.input.checked);
     if (selected.length) selected.forEach(choice => addRow(choice.input.value));
-    else if (choices.length) addRow();
     error.hidden = true;
   };
   add.disabled = choices.length === 0;
@@ -75,4 +74,11 @@ export function initProfileTeamPicker(root) {
   render();
   fallback.hidden = true;
   controls.hidden = false;
+  return {
+    setSelected(values) {
+      const selected = new Set(values.map(String));
+      choices.forEach(choice => { choice.input.checked = selected.has(choice.input.value); });
+      render();
+    },
+  };
 }

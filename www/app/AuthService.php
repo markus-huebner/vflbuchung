@@ -23,7 +23,7 @@ final class AuthService
         }
 
         $statement = $this->pdo->prepare(
-            "SELECT id, email, username, name, team_name, role, password_hash
+            "SELECT id, email, username, name, team_name, role, password_hash, booking_notifications_enabled
              FROM users
              WHERE id = :id AND status = 'active'"
         );

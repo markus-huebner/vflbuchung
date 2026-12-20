@@ -263,27 +263,6 @@ body {
   overflow: auto;
 }
 
-.dashboard-entry-link {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-}
-
-.dashboard-entry-link:hover,
-.dashboard-entry-link:focus-visible {
-  color: var(--club-blue);
-  text-decoration: underline;
-}
-
-.dashboard-entry-link .request-details,
-.dashboard-entry-closed .request-details {
-  display: block;
-}
-
 .booking-card-highlight {
   box-shadow: inset 0 0 0 4px #f2b632;
 }
@@ -736,6 +715,12 @@ body {
   border-width: 2px;
 }
 
+.booking-card.booking-rejected {
+  color: #661a1a;
+  background-color: #fff3f3;
+  border: 2px dashed #a12c2c;
+}
+
 .booking-card-recurring .booking-category {
   padding-right: 1.25rem;
 }
@@ -985,6 +970,10 @@ dialog {
   width: min(480px, calc(100vw - 1.5rem));
 }
 
+#action-confirm-dialog.confirm-mail-dialog {
+  width: min(760px, calc(100vw - 1.5rem));
+}
+
 dialog::backdrop {
   background: rgb(22 18 15 / 58%);
 }
@@ -1017,6 +1006,38 @@ dialog::backdrop {
 
 .dialog-body {
   padding: 1rem 1.1rem;
+}
+
+.confirm-mail-summary {
+  max-height: 45vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.confirm-mail-table {
+  width: 100%;
+}
+
+.confirm-mail-row {
+  cursor: pointer;
+}
+
+.confirm-mail-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: .4rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.confirm-mail-content {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .team-user-list {
@@ -1551,7 +1572,11 @@ dialog::backdrop {
 }
 
 .bus-choice-group {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: block;
+}
+
+.vehicle-row {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .resource-choice-group > legend,
@@ -1655,42 +1680,134 @@ dialog::backdrop {
 }
 
 .request-row {
+  position: relative;
   border-bottom: 1px solid #e7ecf1;
-  padding: .8rem 0;
 }
 
 .request-row-selected {
   background-color: #fff9e6;
 }
 
-.request-row-layout {
+.request-summary {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: .75rem;
+  align-items: center;
+  gap: .55rem;
+  min-width: 0;
+  width: 100%;
+  padding: .7rem 3rem .7rem .25rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
 }
 
-.request-row-content {
+.request-summary:not(button) {
+  cursor: default;
+}
+
+.request-summary:has(+ .request-row-details) {
+  padding-bottom: 0;
+}
+
+.request-summary:focus-visible,
+.request-calendar-jump:focus-visible {
+  outline: 2px solid var(--club-blue);
+  outline-offset: -2px;
+}
+
+.request-status-icon {
+  display: inline-flex;
+  flex: 0 0 1.75rem;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+}
+
+.request-status-icon svg,
+.request-calendar-jump svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.request-summary-text {
+  display: grid;
   min-width: 0;
   flex: 1 1 auto;
 }
 
+.request-summary-title {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.request-summary-date {
+  color: #495057;
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+
+.request-calendar-jump {
+  position: absolute;
+  top: .65rem;
+  right: .15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: var(--club-blue);
+}
+
+.request-calendar-jump:hover:not(:disabled) {
+  background: #e9ecef;
+}
+
+.request-calendar-jump:disabled {
+  color: #adb5bd;
+}
+
+.request-row-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: 0 .5rem .75rem 2.55rem;
+}
+
+.request-row-content {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.request-row-content:empty,
+.request-row-actions:empty {
+  display: none;
+}
+
+.request-row-content .request-details,
+.request-row-change .booking-title {
+  display: block;
+}
+
 .request-row-actions {
-  display: grid;
-  flex: 0 0 auto;
-  width: max-content;
-  grid-template-columns: max-content;
-  align-items: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: .5rem;
 }
 
 .request-row-actions form {
-  width: 100%;
   margin: 0;
 }
 
 .request-row-actions .btn {
-  width: 100%;
   min-height: 2rem;
 }
 

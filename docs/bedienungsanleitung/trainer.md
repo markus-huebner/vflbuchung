@@ -8,7 +8,9 @@ Diese Anleitung beschreibt die für Trainer verfügbaren Funktionen. Melde dich 
 
 Im Ansichtsmenü wechselst du unter **Belegung** zwischen Plätzen, Kabinen und Fahrzeugen. Über die Pfeile wechselst du zum vorherigen oder nächsten Zeitraum, **Heute** springt zum aktuellen Datum und das Datumsfeld öffnet die Datumsauswahl. **Tag** und **Woche** wählst du im Ansichtsmenü unter **Zeitraum**. Die Tagesansicht zeigt standardmäßig 10:00 bis 21:00 Uhr und erweitert den Zeitraum automatisch, wenn ein Termin darüber hinausgeht. Ein Klick auf einen Kalendereintrag öffnet dessen Details.
 
-Die Anfrageübersicht zeigt standardmäßig deine offenen Anfragen. **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Anfragen ein. Längere Listen sind in Seiten mit jeweils zehn Einträgen aufgeteilt; Termine, die mehr als drei Monate zurückliegen, werden nicht angezeigt. Ziehe den Trenner neben dem Kalender, um die Breite der Übersicht zu ändern. Die gewählte Breite bleibt im aktuellen Browserfenster erhalten.
+Die Anfrageübersicht zeigt standardmäßig deine offenen Anfragen. **Alle Anfragen anzeigen** blendet zusätzlich abgeschlossene Anfragen ein. Längere Listen sind in Seiten mit jeweils zehn Einträgen aufgeteilt; Termine, die mehr als drei Monate zurückliegen, werden normalerweise nicht angezeigt. Ein Link aus einer Freigabe- oder Ablehnungsmail öffnet die passende Seite, markiert die Anfrage und zeigt den Termin im Kalender. Ein abgelehnter Termin wird dabei nur zur Orientierung und ausdrücklich als **keine Belegung** angezeigt. Auch ein älterer Termin ist über seinen Link sichtbar. Ziehe den Trenner neben dem Kalender, um die Breite der Übersicht zu ändern. Die gewählte Breite bleibt im aktuellen Browserfenster erhalten.
+
+Das Symbol vor jeder Buchungs- und Änderungsanfrage zeigt ihren Status. Zusätzliche Angaben und verfügbare Aktionen sind direkt sichtbar. Ein Klick auf den Eintrag oder das Kalendersymbol zeigt den Termin im Kalender; das Symbol ist deaktiviert, wenn kein Kalenderziel verfügbar ist.
 
 Dein Benutzermenü neben dem Namen enthält **Mein Profil**, **Passwort ändern** und **Abmelden**. Über **Mein Profil** kannst du Namen, Mannschaften und E-Mail-Adresse in einem Dialog ändern; den Benutzernamen kannst du dort nur ansehen. Wähle Mannschaften einzeln aus, ergänze weitere über **Mannschaft hinzufügen** und entferne sie über den Papierkorb. Jede angezeigte Zeile muss eine Mannschaft enthalten; entferne nicht benötigte Zeilen. Über **Passwort ändern** legst du in einem Dialog mit deinem aktuellen Passwort ein neues Passwort fest. **Abmelden** beendet deine Sitzung.
 
@@ -26,20 +28,24 @@ Fülle die Felder aus:
 - **Hinweis:** optional, wenn eine Mannschaft ausgewählt ist; andernfalls erforderlich.
 - **Datum**, **Beginn** und **Ende:** Bei Spielen wird zusätzlich der verpflichtende **Anstoß** erfasst. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Die Dauer ist für Training standardmäßig 90 Minuten, für Spiele 2,5 Stunden und für Turniere 4 Stunden. Für eine mehrtägige Belegung aktiviere **mehrtägig** und gib das **Enddatum** an.
 - **Plätze:** Wähle mindestens einen vorhandenen Platz. Als Trainer kannst du keine freien Platznamen eingeben.
-- **Wiederholung:** optional täglich, wöchentlich, monatlich oder jährlich. Lege Intervall und Ende fest. Eine Serie kann bis zu 5.000 Termine enthalten.
+- **Wiederholung:** optional täglich, wöchentlich, monatlich oder jährlich. Lege Intervall und Ende fest. Das Serienenddatum wird bei Beginn vor dem 1. August mit dem 31. Juli, sonst mit dem 31. Dezember desselben Jahres vorbelegt und kann geändert werden. Eine Serie kann bis zu 5.000 Termine enthalten.
 - **Interne Notiz:** optional; sie ist nur für angemeldete Benutzer sichtbar.
 
 Mit **Speichern** sendest du die Anfrage ab. Sie erscheint in deiner Übersicht als **Offen** und im Kalender als hellere Anfrage. Überschneidungen werden nicht automatisch verhindert – prüfe daher die angezeigten Zeiten und Plätze.
 
 Im Belegungsplan stehen bei Spielen Mannschaft und Gegner, sofern angegeben, durch „/“ getrennt. Der Hinweis erscheint in der nächsten Zeile.
 
+Du erhältst E-Mail-Benachrichtigungen zu Freigaben und Ablehnungen deiner Anfragen sowie zu neuen und geänderten Terminen deiner Mannschaft, auch wenn ein Verwalter oder Admin sie angelegt oder geändert hat. Änderungen an Termin oder Platz werden spätestens dann sofort gemeldet, wenn der Termin innerhalb der nächsten 48 Stunden liegt. Bei weiter entfernten Terminen kommen nicht zeitkritische Meldungen in einer täglichen Sammelmail um 16:00 Uhr.
+
+Unter **Mein Profil** kannst du E-Mail-Benachrichtigungen zu Buchungen abschalten. Bereits vorgemerkte Buchungsmails werden dabei verworfen und nach erneutem Aktivieren nicht nachgesendet. Einladungen und Passwort-Reset sind davon nicht betroffen.
+
 ## Fahrzeug anfragen
 
-Wähle über **+** die Option **Fahrzeug anfragen**. Wähle das Fahrzeug und gib Mannschaft oder Hinweis sowie Beginn und Ende an. Die Standarddauer beträgt 5 Stunden. Für mehrere Tage aktiviere **mehrtägig** und ergänze das Enddatum. Eine Traineranfrage kann keine Kabine belegen. Interne Notizen sind für angemeldete Benutzer sichtbar.
+Wähle über **+** die Option **Fahrzeug anfragen**. Wähle eine deiner aktiven Mannschaften und genau ein vorhandenes Fahrzeug aus. Der **Fahrtzweck** ist immer erforderlich. Gib Beginn und Ende an. Die Standarddauer beträgt 5 Stunden. Für mehrere Tage aktiviere **mehrtägig** und ergänze das Enddatum. Eine Traineranfrage kann keine Kabine belegen. Interne Notizen sind für angemeldete Benutzer sichtbar.
 
 ## Eigene Anfragen ändern oder zurückziehen
 
-Bei einer offenen Anfrage kannst du **Ändern** wählen, um die Eingaben zu korrigieren; die gewählte Mannschaft bleibt dabei ausgewählt. Mit **Löschen** ziehst du sie zurück. Das Löschen einer offenen Anfrage entfernt sie dauerhaft und wird vorher bestätigt.
+Wähle bei einer offenen Anfrage **Ändern**, um die Eingaben zu korrigieren; die gewählte Mannschaft bleibt dabei ausgewählt. Mit **Löschen** ziehst du sie zurück. Das Löschen einer offenen Anfrage entfernt sie dauerhaft und wird vorher bestätigt.
 
 ![Belegungsplan mit rot markierter Anfrageübersicht und einer eigenen offenen Anfrage](bilder/trainer-anfrage-uebersicht.png)
 
@@ -47,7 +53,7 @@ Mit **Alle Anfragen anzeigen** siehst du auch abgeschlossene Einträge und deren
 
 ## Bestätigte eigene Buchung ändern
 
-Öffne den bestätigten Termin im Kalender. Bei Buchungen aus deiner eigenen Anfrage kannst du **Texte ändern**, um Mannschaft/Hinweis, die interne Notiz oder die Kabinentexte zugeordneter Kabinen (zum Beispiel Heim, Gast oder Schiedsrichter) sofort zu aktualisieren. Bei einer Serie wählst du, ob die Änderung nur diesen Termin, diesen und zukünftige Termine oder die gesamte Serie betrifft.
+Öffne den bestätigten Termin im Kalender. Bei Buchungen aus deiner eigenen Anfrage kannst du **Texte ändern**, um Mannschaft, Hinweis beziehungsweise Fahrtzweck, die interne Notiz oder die Kabinentexte zugeordneter Kabinen (zum Beispiel Heim, Gast oder Schiedsrichter) sofort zu aktualisieren. Bei Spielen kannst du auch den Gegner ändern. Bei einer Serie wählst du, ob die Änderung nur diesen Termin, diesen und zukünftige Termine oder die gesamte Serie betrifft.
 
 Für Änderungen an Termin, Plätzen, Fahrzeug, Buchungsart oder Wiederholung wählst du **Änderung anfragen**. Die Änderungen werden erst nach Freigabe durch einen Verwalter oder Admin wirksam. Mannschaft, Gegner, Hinweis und die Kabinentexte zugeordneter Kabinen kannst du dort ebenfalls anpassen; sie werden sofort gespeichert. Kabinen selbst kann nur ein Verwalter oder Admin ändern. Eine neue Anfrage für denselben Termin ersetzt deine noch offene Änderungsanfrage.
 

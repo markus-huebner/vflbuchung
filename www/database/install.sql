@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NULL,
     role ENUM('admin', 'manager', 'trainer') NOT NULL,
     is_initial_admin TINYINT(1) NOT NULL DEFAULT 0,
+    booking_notifications_enabled TINYINT(1) NOT NULL DEFAULT 1,
     status ENUM('invited', 'active', 'inactive') NOT NULL DEFAULT 'invited',
     invite_token_hash CHAR(64) NULL,
     invite_expires_at DATETIME NULL,

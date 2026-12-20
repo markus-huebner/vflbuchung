@@ -336,6 +336,7 @@ final class Views
   <div class="dialog-header"><h2 class="h5 mb-0" data-confirm-title>Aktion bestätigen</h2></div>
   <div class="dialog-body">
     <p class="mb-0" data-confirm-message></p>
+    <div class="confirm-mail-summary mt-3" data-confirm-mail-summary aria-live="polite" hidden></div>
     <div class="mt-3" data-confirm-reason-wrap hidden>
       <label class="form-label" for="action-confirm-reason">Begründung (erforderlich)</label>
       <textarea class="form-control" id="action-confirm-reason" data-confirm-reason maxlength="500" rows="3"></textarea>
@@ -360,7 +361,8 @@ final class Views
         int $requestPageSize = 10,
         string $requestBaseUrl = '/',
         array $bookingTypes = [],
-        array $changeRequests = []
+        array $changeRequests = [],
+        int $pendingMailCount = 0
     ): string
     {
         $role = $user['role'] ?? '';
@@ -440,7 +442,8 @@ final class Views
                 $requestPageCount,
                 $requestPageSize,
                 $requestBaseUrl,
-                $changeRequests
+                $changeRequests,
+                $pendingMailCount
             )
             : '';
         $layoutClass = 'calendar-dashboard-layout' . ($dashboardAvailable ? ' has-dashboard' : '');
@@ -587,6 +590,15 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
     . '</details>';
     }
 
+    private static function bookingTeamOptions(array $teams): string
+    {
+        $options = '<option value="">Keine Mannschaft</option>';
+        foreach ($teams as $team) {
+            $options .= '<option value="' . (int) $team['id'] . '">' . Security::escape((string) $team['name']) . '</option>';
+        }
+        return $options;
+    }
+
     private static function bookingDialog(array $user, string $csrf, string $eventTypes): string
     {
         $allowCabins = in_array($user['role'] ?? '', ['admin', 'manager'], true);
@@ -600,10 +612,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $user['assigned_teams'] ?? [],
             static fn(array $team): bool => (bool) $team['is_active']
         ));
-        $teamOptions = '<option value="">Keine Mannschaft</option>';
-        foreach ($assignedTeams as $team) {
-            $teamOptions .= '<option value="' . (int) $team['id'] . '">' . Security::escape((string) $team['name']) . '</option>';
-        }
+        $teamOptions = self::bookingTeamOptions($assignedTeams);
 
         return '<dialog id="booking-dialog" aria-labelledby="booking-dialog-title">
 <form id="booking-form" method="post" data-allow-cabins="' . ($allowCabins ? 'true' : 'false') . '" data-user-role="' . Security::escape($user['role'] ?? '') . '" data-team-count="' . count($assignedTeams) . '" data-user-team="' . Security::escape(count($profileTeams) === 1 ? (string) $profileTeams[0]['name'] : '') . '">
@@ -715,6 +724,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 
     private static function eventDialog(?array $user, string $csrf): string
     {
+        $assignedTeams = array_values(array_filter(
+            $user['assigned_teams'] ?? [],
+            static fn(array $team): bool => (bool) $team['is_active']
+        ));
         $cancel = in_array($user['role'] ?? '', ['admin', 'manager'], true)
             ? '<form method="post" action="/?action=booking-cancel" data-cancel-form data-confirm-action="delete"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="assignment_id" value=""><input type="hidden" name="scope" value="one"><button class="btn btn-outline-danger" type="submit">Löschen</button></form><form method="post" action="/?action=booking-cabin-cancel" data-cancel-cabin-form data-confirm-action="delete" hidden><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="occurrence_id" value=""><input type="hidden" name="cabin_id" value=""><input type="hidden" name="scope" value="one"><button class="btn btn-outline-danger" type="submit">Löschen</button></form>'
             : '';
@@ -722,12 +735,20 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             ? '<button type="button" class="btn btn-outline-secondary" data-edit-event>Ändern</button>'
             : '';
         $ownText = ($user['role'] ?? '') === 'trainer'
-            ? '<form id="own-text-form" method="post" action="/?action=booking-own-text" data-own-text-form hidden>'
+            ? '<form id="own-text-form" method="post" action="/?action=booking-own-text" data-own-text-form'
+                . ' data-team-count="' . count($assignedTeams) . '" hidden>'
                 . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
                 . '<input type="hidden" name="occurrence_id"><input type="hidden" name="original_title">'
                 . '<input type="hidden" name="original_team_name"><input type="hidden" name="original_private_notes">'
-                . '<div class="mb-3"><label class="form-label" for="own-text-title">Mannschaft / Hinweis</label>'
-                . '<textarea class="form-control" id="own-text-title" name="combined_title" rows="1" maxlength="303" placeholder="Mannschaft bzw. Mannschaft / Gegner" required></textarea></div>'
+                . '<input type="hidden" name="original_opponent"><input type="hidden" name="event_type">'
+                . '<input type="hidden" name="structured_text" value="1"><input type="hidden" name="title">'
+                . '<input type="hidden" name="team_name">'
+                . '<div class="row g-3 mb-3"><div class="col-md-4"><label class="form-label" for="own-text-team">Mannschaft</label>'
+                . '<select class="form-select" id="own-text-team" name="team_id">' . self::bookingTeamOptions($assignedTeams) . '</select></div>'
+                . '<div class="col-md-4" data-own-text-opponent hidden><label class="form-label" for="own-text-opponent">Gegner (optional)</label>'
+                . '<input class="form-control" id="own-text-opponent" name="opponent" maxlength="120" disabled></div>'
+                . '<div class="col-12"><label class="form-label" for="own-text-title">Hinweis</label>'
+                . '<textarea class="form-control" id="own-text-title" name="combined_title" rows="1" maxlength="180" required data-required-non-whitespace></textarea></div></div>'
                 . '<div class="mb-3"><label class="form-label" for="own-text-notes">Interne Notiz (optional)</label>'
                 . '<textarea class="form-control" id="own-text-notes" name="private_notes" rows="2" maxlength="4000"></textarea></div>'
                 . '<fieldset class="mb-3 own-cabin-labels" data-own-text-cabins hidden><legend class="form-label">Kabinen</legend>'
@@ -884,7 +905,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         int $requestPageCount = 1,
         int $requestPageSize = 10,
         string $requestBaseUrl = '/',
-        array $changeRequests = []
+        array $changeRequests = [],
+        int $pendingMailCount = 0
     ): string
     {
         if ($user === null) {
@@ -895,18 +917,18 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $requestCreateButton = $user['role'] === 'trainer' && !$embedded
             ? self::bookingCreateMenu('Buchungsanfrage stellen', true)
             : '';
+        $manualDigestButton = $staff
+            ? '<form method="post" action="/?action=booking-notifications-send" class="m-0" data-confirm-action="send-digest">'
+                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+                . '<button class="btn btn-sm btn-outline-primary" type="submit"'
+                . ($pendingMailCount === 0 ? ' disabled' : '') . '>'
+                . 'Mails versenden'
+                . ' (' . $pendingMailCount . ')'
+                . '</button></form>'
+            : '';
         $requestRows = [];
         foreach ($requests as $request) {
-            $status = self::statusLabel($request['assignment_status']);
-            $statusClass = match ($request['assignment_status']) {
-                'confirmed' => 'request-status-confirmed',
-                'rejected' => 'request-status-rejected',
-                default => 'request-status-open',
-            };
             $isSeriesSummary = (int) ($request['is_series_summary'] ?? 0) === 1;
-            if ($isSeriesSummary) {
-                $status .= ' · ' . (int) $request['occurrence_count'] . ' Serientermine';
-            }
             $pendingIds = array_values(array_filter(
                 array_map('intval', explode(',', (string) ($request['pending_assignment_ids'] ?? ''))),
                 static fn(int $id): bool => $id > 0
@@ -919,10 +941,6 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 $assignmentInputs = '<input type="hidden" name="request_scope" value="series">'
                     . '<input type="hidden" name="occurrence_id" value="' . (int) $request['occurrence_id'] . '">';
             }
-            $details = [
-                $request['resource_names'],
-                $request['cabins'] ? 'Kabine: ' . $request['cabins'] : '',
-            ];
             $date = Recurrence::fromDatabase($request['starts_at'])
                 ->setTimezone(new \DateTimeZone('Europe/Berlin'))
                 ->format('d.m.Y H:i');
@@ -940,31 +958,51 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 ($request['event_type'] ?? '') === 'match' ? ($request['opponent'] ?? '') : '',
             ], static fn($value): bool => $value !== null && $value !== ''));
             $requestTitle = implode("\n", array_filter([$heading, $request['title']], static fn($value): bool => $value !== ''));
-            $entryDetails = '<strong class="booking-title">' . Security::escape($requestTitle) . '</strong>'
-                . ' <span class="request-status ' . $statusClass . '">' . Security::escape($status) . '</span>'
-                . '<span class="request-details">' . Security::escape($date . '–' . $end) . ' · ' . Security::escape(implode(' · ', array_filter($details))) . '</span>';
-            $jumpButton = in_array($request['assignment_status'], ['pending', 'confirmed'], true)
-                ? '<button type="button" class="dashboard-entry-link" data-dashboard-jump'
+            $hasDetails = $staff || $request['assignment_status'] === 'pending'
+                || trim((string) ($request['cabins'] ?? '')) !== ''
+                || trim((string) ($request['private_notes'] ?? '')) !== ''
+                || trim((string) ($request['rejection_reason'] ?? '')) !== '';
+            $jumpAttributes = in_array($request['assignment_status'], ['pending', 'confirmed', 'rejected'], true)
+                ? ' data-dashboard-jump'
                     . ' data-assignment-id="' . $assignmentId . '"'
                     . ' data-occurrence-id="' . (int) $request['occurrence_id'] . '"'
                     . ' data-resource-type="' . $resourceType . '"'
-                    . ' data-start="' . Security::escape(Recurrence::fromDatabase($request['target_starts_at'] ?? $request['starts_at'])->format(DATE_ATOM)) . '">'
-                    . $entryDetails . '</button>'
-                : '<div class="dashboard-entry-closed">' . $entryDetails . '</div>';
+                    . ' data-status="' . Security::escape($request['assignment_status']) . '"'
+                    . ' data-start="' . Security::escape(Recurrence::fromDatabase($request['target_starts_at'] ?? $request['starts_at'])->format(DATE_ATOM)) . '"'
+                    . ' title="Im Kalender anzeigen"'
+                : '';
+            $headerTag = $jumpAttributes !== '' ? 'button' : 'div';
             $requestRow = '<article class="request-row" data-group-id="' . (int) ($request['group_id'] ?? 0)
                 . '" data-occurrence-ids="' . Security::escape($occurrenceIds)
-                . '"><div class="request-row-layout"><div class="request-row-content">'
-                . $jumpButton;
+                . '" data-request-key="booking-' . (int) $request['occurrence_id'] . '">'
+                . '<' . $headerTag . ' class="request-summary" data-request-summary'
+                . ($headerTag === 'button' ? ' type="button"' : '') . $jumpAttributes . '>'
+                . ($jumpAttributes !== '' ? '<span class="visually-hidden">Im Kalender anzeigen: </span>' : '')
+                . self::requestStatusIcon($request['assignment_status'], self::statusLabel($request['assignment_status']))
+                . '<span class="request-summary-text"><strong class="request-summary-title">'
+                . Security::escape($requestTitle) . '</strong><span class="request-summary-date">'
+                . Security::escape($date . '–' . $end . ' · ' . $request['resource_names']
+                    . ($isSeriesSummary ? ' · ' . (int) $request['occurrence_count'] . ' Serientermine' : ''))
+                . '</span></span></' . $headerTag . '>';
+            $requestBody = '<div class="request-row-layout"><div class="request-row-content">';
+            if (trim((string) ($request['cabins'] ?? '')) !== '') {
+                $requestBody .= '<div class="request-details">Kabine: '
+                    . Security::escape($request['cabins']) . '</div>';
+            }
             if ($staff) {
-                $requestRow .= '<div class="small text-secondary">Anfrage von ' . Security::escape($request['requester_name'] ?? 'Verwalter') . '</div>';
+                $requestBody .= '<div class="small text-secondary">Anfrage von ' . Security::escape($request['requester_name'] ?? 'Verwalter') . '</div>';
+            }
+            if (trim((string) ($request['private_notes'] ?? '')) !== '') {
+                $requestBody .= '<div class="request-details small">Interne Notiz: '
+                    . Security::escape($request['private_notes']) . '</div>';
             }
             if (($request['rejection_reason'] ?? '') !== '') {
-                $requestRow .= '<div class="small text-danger">Begründung: ' . Security::escape($request['rejection_reason']) . '</div>';
+                $requestBody .= '<div class="small text-danger">Begründung: ' . Security::escape($request['rejection_reason']) . '</div>';
             }
-            $requestRow .= '</div><div class="request-row-actions">';
+            $requestBody .= '</div><div class="request-row-actions">';
 
             if ($staff && $request['assignment_status'] === 'pending') {
-                $requestRow .= '<button class="btn btn-sm btn-success" type="button" data-request-approve'
+                $requestBody .= '<button class="btn btn-sm btn-success" type="button" data-request-approve'
                     . ' data-occurrence-id="' . (int) $request['occurrence_id'] . '"'
                     . ($isSeriesSummary ? ' data-request-series="true"' : '') . '>Freigeben</button>'
                     . '<form method="post" action="/?action=booking-reject" data-confirm-action="reject"><input type="hidden" name="_csrf" value="'
@@ -972,7 +1010,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . '<input type="hidden" name="reason" value=""><button class="btn btn-sm btn-outline-danger"'
                     . ' type="submit">Ablehnen</button></form>';
             } elseif (!$staff && $request['assignment_status'] === 'pending') {
-                $requestRow .= '<button type="button" class="btn btn-sm btn-outline-secondary" data-request-edit'
+                $requestBody .= '<button type="button" class="btn btn-sm btn-outline-secondary" data-request-edit'
                     . ' data-occurrence-id="' . (int) $request['occurrence_id'] . '"'
                     . ($isSeriesSummary ? ' data-request-series="true"' : '') . '>Ändern</button>'
                     . '<form method="post" action="/?action=booking-delete" data-confirm-action="delete"><input type="hidden" name="_csrf" value="'
@@ -980,7 +1018,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . '<button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form>';
             }
             $requestRows[] = [
-                'html' => $requestRow . '</div></div></article>',
+                'html' => $requestRow . ($hasDetails
+                    ? '<div class="request-row-details">' . $requestBody
+                        . '</div></div></div>'
+                    : '') . self::requestCalendarButton($jumpAttributes, $requestTitle) . '</article>',
                 'occurrence_ids' => array_map('intval', explode(',', $occurrenceIds)),
             ];
         }
@@ -988,14 +1029,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $changeRowsByOccurrence = [];
         foreach ($changeRequests as $change) {
             $original = $change['original'];
-            $kind = 'Änderungsanfrage';
             $status = match ($change['status']) {
                 'approved' => 'Freigegeben', 'rejected' => 'Abgelehnt', default => 'Offen',
-            };
-            $changeStatusClass = match ($change['status']) {
-                'approved' => 'request-status-confirmed',
-                'rejected' => 'request-status-rejected',
-                default => 'request-status-open',
             };
             $date = $original === null ? 'Termin nicht mehr vorhanden'
                 : Recurrence::fromDatabase($original['starts_at'])
@@ -1010,22 +1045,30 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $changeProposalAttribute = $change['status'] === 'pending'
                 ? ' data-change-proposal="true"'
                 : '';
-            $changeRow = '<article class="request-row request-row-change" data-change-occurrence-id="'
-                . (int) $change['occurrence_id'] . '"><div class="request-row-layout">'
-                . '<div class="request-row-content"><button type="button" class="dashboard-entry-link" data-dashboard-jump'
+            $changeTitle = implode("\n", array_filter([
+                implode(' / ', array_filter([
+                    $change['team_name'] ?? '',
+                    ($change['original_event_type'] ?? '') === 'match' ? ($change['opponent'] ?? '') : '',
+                ])),
+                $change['title'] ?? 'Termin nicht mehr vorhanden',
+            ]));
+            $changeJump = ' data-dashboard-jump'
                 . $changeProposalAttribute
                 . ' data-occurrence-id="' . (int) $change['occurrence_id'] . '"'
                 . ' data-resource-type="' . $requestedResourceType . '"'
-                . ' data-start="' . Security::escape($requestedStart->format(DATE_ATOM)) . '">'
-                . '<strong>' . Security::escape($kind) . '</strong>'
-                . ' <span class="request-status ' . $changeStatusClass . '">' . Security::escape($status) . '</span>'
-                . '<span class="booking-title">' . Security::escape(implode("\n", array_filter([
-                    implode(' / ', array_filter([
-                        $change['team_name'] ?? '',
-                        ($change['original_event_type'] ?? '') === 'match' ? ($change['opponent'] ?? '') : '',
-                    ])),
-                    $change['title'] ?? 'Termin nicht mehr vorhanden',
-                ]))) . '</span>'
+                . ' data-start="' . Security::escape($requestedStart->format(DATE_ATOM)) . '"'
+                . ' title="Im Kalender anzeigen"';
+            $changeRow = '<article class="request-row request-row-change" data-change-occurrence-id="'
+                . (int) $change['occurrence_id'] . '" data-request-key="change-' . (int) $change['id'] . '">'
+                . '<button type="button" class="request-summary" data-request-summary'
+                . $changeJump . '><span class="visually-hidden">Im Kalender anzeigen: </span>'
+                . self::requestStatusIcon($change['status'], $status)
+                . '<span class="request-summary-text"><strong class="request-summary-title">Änderungsanfrage: '
+                . Security::escape($changeTitle) . '</strong><span class="request-summary-date">'
+                . Security::escape('Gewünscht: ' . $requestedStart->format('d.m.Y H:i') . ' · ' . implode(', ', $change['resource_names']))
+                . '</span></span></button>'
+                . '<div class="request-row-details">'
+                . '<div class="request-row-layout"><div class="request-row-content">'
                 . '<span class="request-details">Bisher: ' . Security::escape($date) . ' · '
                 . Security::escape($change['original_type_name']) . ' · '
                 . Security::escape(implode(', ', $change['original_resource_names'])) . ' · '
@@ -1038,15 +1081,12 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 $payload = $change['payload'];
                 $requestedStartDate = Recurrence::parseLocalDateTime((string) $payload['starts_at']);
                 $requestedEndDate = Recurrence::parseLocalDateTime((string) $payload['ends_at']);
-                $requestedDate = $requestedStartDate->format('d.m.Y');
-                $requestedStart = $requestedStartDate->format('H:i');
                 $requestedEnd = ($requestedStartDate->format('Y-m-d') !== $requestedEndDate->format('Y-m-d')
                     ? $requestedEndDate->format('d.m.Y ') : '')
                     . $requestedEndDate->format('H:i');
-                $changeRow .= '<span class="request-details small">Gewünscht: '
-                    . Security::escape($requestedDate . ' ' . $requestedStart . ' - ' . $requestedEnd)
-                    . ' · ' . Security::escape($change['proposed_type_name'])
-                    . ' · ' . Security::escape(implode(', ', $change['resource_names']))
+                $changeRow .= '<span class="request-details small">Gewünschtes Ende: '
+                    . Security::escape($requestedEnd)
+                    . ' · Kategorie: ' . Security::escape($change['proposed_type_name'])
                     . ' · Wiederholung: ' . Security::escape((string) ($payload['frequency'] ?? 'none'))
                     . (($payload['frequency'] ?? 'none') !== 'none'
                         ? ', Intervall ' . (int) ($payload['interval'] ?? 1)
@@ -1059,15 +1099,16 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                         : '')
                     . '</span>';
                 if (isset($payload['proposed_count'])) {
+                    $firstStart = Recurrence::parseLocalDateTime((string) $payload['first_start']);
                     $changeRow .= '<span class="small text-secondary">Nach der Änderung: '
-                        . (int) $payload['proposed_count'] . ' Termine, '
-                        . Security::escape(Recurrence::parseLocalDateTime((string) $payload['first_start'])->format('d.m.Y H:i'))
-                        . ' bis '
+                        . (int) $payload['proposed_count'] . ' Termine'
+                        . ($firstStart != $requestedStartDate
+                            ? ', erster Termin: ' . Security::escape($firstStart->format('d.m.Y H:i')) : '')
+                        . ', letzter Termin: '
                         . Security::escape(Recurrence::parseLocalDateTime((string) $payload['last_start'])->format('d.m.Y H:i'))
                         . '</span>';
                 }
             }
-            $changeRow .= '</button>';
             if (($change['rejection_reason'] ?? '') !== '') {
                 $changeRow .= '<div class="small text-danger">Begründung: '
                     . Security::escape($change['rejection_reason']) . '</div>';
@@ -1091,7 +1132,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . '<input type="hidden" name="version" value="' . Security::escape($change['version']) . '">'
                     . '<button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form>';
             }
-            $changeRow .= '</div></div></article>';
+            $changeRow .= '</div></div></div>'
+                . self::requestCalendarButton($changeJump, 'Änderungsanfrage ' . $changeTitle) . '</article>';
             $changeRowsByOccurrence[(int) $change['occurrence_id']][] = $changeRow;
         }
 
@@ -1143,7 +1185,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . ($embedded ? ' data-request-dashboard' : '') . '>
 <h2 class="h4">Buchungsanfragen</h2><p class="text-secondary">' . $description . '</p>
 ' . self::inlineError($error) . '
-<div class="request-list-controls">' . $requestCreateButton
+<div class="request-list-controls">' . $requestCreateButton . $manualDigestButton
             . '<a class="btn btn-sm btn-outline-secondary" href="' . Security::escape($toggleUrl) . '">'
             . $toggleLabel . '</a>'
             . ($requestTotal > 0
@@ -1323,6 +1365,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '" data-user-username="' . Security::escape((string) $user['username'])
                 . '" data-user-role="' . Security::escape((string) $user['role'])
                 . '" data-user-status="' . Security::escape((string) $user['status'])
+                . '" data-user-booking-notifications="' . ((bool) ($user['booking_notifications_enabled'] ?? true) ? 'true' : 'false')
                 . '" data-user-has-password="' . ((bool) $user['has_password'] ? 'true' : 'false')
                 . '" data-user-self="' . ($id === $actorId ? 'true' : 'false')
                 . '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20l4-.8L19 8.2 15.8 5 4.8 16zM14 6.8l3.2 3.2"/></svg></button>'
@@ -1342,16 +1385,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<h1 class="h3 mb-0">Benutzerverwaltung</h1>'
             . '<details class="user-actions-menu"><summary class="btn btn-success">Hinzufügen</summary>'
             . '<div class="user-actions-menu-items">'
-            . '<a href="/?page=users&amp;form=invite">Per E-Mail einladen</a>'
-            . '<a href="/?page=users&amp;form=create">Ohne E-Mail anlegen</a>'
-            . '</div></details></div>' . self::inlineError($error);
-
-        if ($form === 'invite') {
-            return $header . self::inviteUserForm($csrf, $teams);
-        }
-        if ($form === 'create') {
-            return $header . self::createUserForm($csrf, $teams);
-        }
+            . '<a href="/?page=users&amp;form=invite" data-user-create="invite">Per E-Mail einladen</a>'
+            . '<a href="/?page=users&amp;form=create" data-user-create="create">Ohne E-Mail anlegen</a>'
+            . '</div></details></div>'
+            . (in_array($form, ['invite', 'create'], true) ? '' : self::inlineError($error));
 
         return $header . '<section class="panel-card p-3">'
             . ($rows === '' ? '' : '<div class="user-search mb-3" data-user-search hidden>'
@@ -1370,6 +1407,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<th class="user-actions-heading">Aktionen</th></tr></thead><tbody>'
             . $empty . '</tbody></table></div></section>'
             . self::userEditDialog($csrf, $teams)
+            . self::userCreateDialog($csrf, $teams, true, $form === 'invite', $form === 'invite' ? $error : '')
+            . self::userCreateDialog($csrf, $teams, false, $form === 'create', $form === 'create' ? $error : '')
             . self::passwordDialog($csrf, false)
             . '<dialog id="delete-user-dialog" aria-labelledby="delete-user-title">'
             . '<form method="post" action="/?action=user-delete">'
@@ -1411,14 +1450,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
             . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf)
             . '"><input type="hidden" name="id">'
-            . '<label class="form-label" for="user-edit-username">Benutzername</label>'
-            . '<input class="form-control mb-2" id="user-edit-username" readonly tabindex="-1">'
-            . '<div class="form-text mb-3">Der Benutzername kann nicht geändert werden.</div>'
-            . '<label class="form-label" for="user-edit-name">Name</label>'
-            . '<input class="form-control mb-2" id="user-edit-name" name="name" maxlength="241" required>'
-            . self::teamChoices($teams, [], 'user-edit-team')
-            . '<label class="form-label" for="user-edit-email">E-Mail</label>'
-            . '<input class="form-control mb-2" id="user-edit-email" name="email" type="email" maxlength="254">'
+            . self::profileFields([], $teams, [], 'user-edit')
             . '<label class="form-label" for="user-edit-role">Rolle</label>'
             . '<select class="form-select mb-2" id="user-edit-role" name="role">'
             . '<option value="admin">Admin</option><option value="manager">Verwalter</option>'
@@ -1446,80 +1478,78 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="dialog-body">'
             . '<p class="text-secondary">Hier kannst du deinen Namen, deine Mannschaft und deine E-Mail-Adresse ändern.</p>'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
-            . '<div class="mb-3"><label class="form-label" for="profile-username">Benutzername</label>'
-            . '<input class="form-control" id="profile-username" readonly tabindex="-1" value="'
-            . Security::escape((string) ($user['username'] ?? '')) . '">'
-            . '<div class="form-text">Der Benutzername kann nicht selbst geändert werden.</div></div>'
-            . '<div class="mb-3"><label class="form-label" for="profile-name">Name</label>'
-            . '<input class="form-control" id="profile-name" name="name" maxlength="241" required value="'
-            . Security::escape((string) $user['name']) . '"></div>'
-            . '<div class="mb-3"><label class="form-label" for="profile-email">E-Mail</label>'
-            . '<input class="form-control" id="profile-email" name="email" type="email" maxlength="254" value="'
-            . Security::escape((string) ($user['email'] ?? '')) . '"></div>'
-            . '<div data-profile-team-picker>'
-            . self::teamChoices($user['teams'] ?? [], array_column($user['assigned_teams'] ?? [], 'id'), 'profile-team')
-            . '<fieldset class="mb-3" data-profile-team-controls hidden><legend class="form-label fs-6">Mannschaften (optional)</legend>'
-            . '<div class="pitch-rows" data-profile-team-rows></div>'
-            . '<button class="btn btn-outline-secondary" type="button" data-profile-team-add>Mannschaft hinzufügen</button>'
-            . '<p class="form-text" data-profile-team-empty hidden>Es sind keine Mannschaften vorhanden.</p>'
-            . '<p class="text-danger mt-2 mb-0" role="status" aria-live="polite" data-profile-team-error hidden></p>'
-            . '</fieldset></div>'
+            . self::profileFields($user, $user['teams'] ?? [], array_column($user['assigned_teams'] ?? [], 'id'), 'profile')
             . '</div><div class="dialog-footer">'
             . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button class="btn btn-success" type="submit">Speichern</button>'
             . '</div></form></dialog>';
     }
 
-    private static function inviteUserForm(string $csrf, array $teams): string
+    private static function profileFields(
+        array $user, array $teams, array $selectedTeams, string $prefix,
+        bool $creating = false, bool $includeEmail = true
+    ): string
     {
-        return '<a class="btn btn-outline-secondary mb-3" href="/?page=users">Zurück</a>'
-            . '<section class="panel-card mx-auto p-4" style="max-width:640px">'
-            . '<h2 class="h4">Benutzer per E-Mail einladen</h2>'
-            . '<p class="text-secondary">Die eingeladene Person legt ihr Passwort über den Einladungslink selbst fest.</p>'
-            . '<form method="post" action="/?action=user-invite">'
-            . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
-            . '<div class="mb-3"><label class="form-label" for="invite-user-name">Name</label>'
-            . '<input class="form-control" id="invite-user-name" name="name" maxlength="241" required></div>'
-            . self::teamChoices($teams, [], 'invite-user-team')
-            . '<div class="mb-3"><label class="form-label" for="invite-user-email">E-Mail</label>'
-            . '<input class="form-control" id="invite-user-email" name="email" type="email" maxlength="254" required></div>'
-            . '<div class="mb-3"><label class="form-label" for="invite-user-username">Benutzername</label>'
-            . '<input class="form-control" id="invite-user-username" name="username" minlength="3" maxlength="80" '
-            . 'pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}" autocomplete="username" required>'
-            . '<div class="form-text">3–80 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich oder Unterstrich.</div></div>'
-            . '<div class="mb-3"><label class="form-label" for="invite-user-role">Rolle</label>'
-            . '<select class="form-select" id="invite-user-role" name="role">'
-            . '<option value="trainer">Trainer</option><option value="manager">Verwalter</option>'
-            . '<option value="admin">Admin</option></select></div>'
-            . '<button class="btn btn-success" type="submit">Einladen</button></form></section>';
+        return '<div class="mb-3"><label class="form-label" for="' . $prefix . '-username">Benutzername</label>'
+            . '<input class="form-control" id="' . $prefix . '-username"'
+            . ($creating
+                ? ' name="username" minlength="3" maxlength="80" pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}" autocomplete="username" required'
+                : ' readonly tabindex="-1"')
+            . ' value="' . Security::escape((string) ($user['username'] ?? '')) . '">'
+            . '<div class="form-text">' . ($creating
+                ? '3–80 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich oder Unterstrich.'
+                : 'Der Benutzername kann nicht geändert werden.') . '</div></div>'
+            . '<div class="mb-3"><label class="form-label" for="' . $prefix . '-name">Name</label>'
+            . '<input class="form-control" id="' . $prefix . '-name" name="name" maxlength="241" required value="'
+            . Security::escape((string) ($user['name'] ?? '')) . '"></div>'
+            . (!$includeEmail ? '' : '<div class="mb-3"><label class="form-label" for="' . $prefix . '-email">E-Mail</label>'
+            . '<input class="form-control" id="' . $prefix . '-email" name="email" type="email" maxlength="254" value="'
+            . Security::escape((string) ($user['email'] ?? '')) . '"' . ($creating ? ' required' : '') . '></div>')
+            . (!$includeEmail ? '' : '<input type="hidden" name="booking_notifications_present" value="1">'
+            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="' . $prefix . '-booking-notifications" name="booking_notifications_enabled" value="1"'
+            . ((bool) ($user['booking_notifications_enabled'] ?? true) ? ' checked' : '') . '>'
+            . '<label class="form-check-label" for="' . $prefix . '-booking-notifications">E-Mail-Benachrichtigungen zu Buchungen erhalten</label>'
+            . '<div class="form-text">Beim Abschalten werden vorgemerkte Buchungsmails verworfen. Einladungen und Passwort-Reset bleiben möglich.</div></div>')
+            . '<div data-profile-team-picker>'
+            . self::teamChoices($teams, $selectedTeams, $prefix . '-team')
+            . '<fieldset class="mb-3" data-profile-team-controls hidden><legend class="form-label fs-6">Mannschaften (optional)</legend>'
+            . '<div class="pitch-rows" data-profile-team-rows></div>'
+            . '<button class="btn btn-outline-secondary" type="button" data-profile-team-add>Mannschaft hinzufügen</button>'
+            . '<p class="form-text" data-profile-team-empty hidden>Es sind keine Mannschaften vorhanden.</p>'
+            . '<p class="text-danger mt-2 mb-0" role="status" aria-live="polite" data-profile-team-error hidden></p>'
+            . '</fieldset></div>';
     }
 
-    private static function createUserForm(string $csrf, array $teams): string
+    private static function userCreateDialog(string $csrf, array $teams, bool $invite, bool $open, string $error): string
     {
-        return '<a class="btn btn-outline-secondary mb-3" href="/?page=users">Zurück</a>'
-            . '<section class="panel-card mx-auto p-4" style="max-width:640px">'
-            . '<h2 class="h4">Benutzer ohne E-Mail-Adresse anlegen</h2>'
-            . '<p class="text-secondary">Die Anmeldung erfolgt mit Benutzername und Startpasswort.</p>'
-            . '<form method="post" action="/?action=user-create">'
+        $prefix = $invite ? 'invite-user' : 'create-user';
+        $title = $invite ? 'Benutzer per E-Mail einladen' : 'Benutzer ohne E-Mail-Adresse anlegen';
+        return '<dialog id="' . $prefix . '-dialog" aria-labelledby="' . $prefix . '-title"'
+            . ($open ? ' open data-open-on-load' : '') . '>'
+            . '<form method="post" action="/?action=user-' . ($invite ? 'invite' : 'create') . '">'
+            . '<div class="dialog-header"><h2 class="h5 mb-0" id="' . $prefix . '-title">' . $title . '</h2>'
+            . '<a class="btn-close" aria-label="Schließen" href="/?page=users" data-dialog-close></a></div>'
+            . '<div class="dialog-body">' . self::inlineError($error)
+            . '<p class="text-secondary">' . ($invite
+                ? 'Die eingeladene Person legt ihr Passwort über den Einladungslink selbst fest.'
+                : 'Die Anmeldung erfolgt mit Benutzername und Startpasswort.') . '</p>'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
-            . '<div class="mb-3"><label class="form-label" for="create-user-name">Name</label>'
-            . '<input class="form-control" id="create-user-name" name="name" maxlength="241" required></div>'
-            . self::teamChoices($teams, [], 'create-user-team')
-            . '<div class="mb-3"><label class="form-label" for="create-user-username">Benutzername</label>'
-            . '<input class="form-control" id="create-user-username" name="username" minlength="3" maxlength="80" '
-            . 'pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}" autocomplete="username" required>'
-            . '<div class="form-text">3–80 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich oder Unterstrich.</div></div>'
-            . '<div class="mb-3"><label class="form-label" for="create-user-role">Rolle</label>'
-            . '<select class="form-select" id="create-user-role" name="role">'
+            . self::profileFields([], $teams, [], $prefix, true, $invite)
+            . '<div class="mb-3"><label class="form-label" for="' . $prefix . '-role">Rolle</label>'
+            . '<select class="form-select" id="' . $prefix . '-role" name="role">'
             . '<option value="trainer">Trainer</option><option value="manager">Verwalter</option>'
             . '<option value="admin">Admin</option></select></div>'
-            . '<div class="mb-3"><label class="form-label" for="create-user-password">Startpasswort (mindestens 12 Zeichen)</label>'
+            . '<div class="mb-3"><label class="form-label" for="' . $prefix . '-status">Status</label>'
+            . '<input class="form-control" id="' . $prefix . '-status" readonly value="' . ($invite ? 'Eingeladen' : 'Aktiv') . '"></div>'
+            . ($invite ? '' : '<div class="mb-3"><label class="form-label" for="create-user-password">Startpasswort (mindestens 12 Zeichen)</label>'
             . '<input class="form-control" id="create-user-password" type="password" name="password" minlength="12" '
             . 'maxlength="200" autocomplete="new-password" required></div>'
             . '<div class="mb-3"><label class="form-label" for="create-user-password-confirm">Passwort wiederholen</label>'
             . '<input class="form-control" id="create-user-password-confirm" type="password" name="password_confirm" '
-            . 'minlength="12" maxlength="200" autocomplete="new-password" required></div>'
-            . '<button class="btn btn-success" type="submit">Anlegen</button></form></section>';
+            . 'minlength="12" maxlength="200" autocomplete="new-password" required></div>')
+            . '</div><div class="dialog-footer"><a class="btn btn-outline-secondary" href="/?page=users" data-dialog-close>Abbrechen</a>'
+            . '<button class="btn btn-success" type="submit">' . ($invite ? 'Einladen' : 'Anlegen') . '</button>'
+            . '</div></form></dialog>';
     }
 
     public static function resources(
@@ -1879,6 +1909,31 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . ' id="booking-type-new-trainer-requestable" name="trainer_requestable" type="checkbox"'
             . ' value="1" checked><label class="form-check-label" for="booking-type-new-trainer-requestable">'
             . 'Trainer dürfen Anfragen stellen</label></div></form></section>';
+    }
+
+    private static function requestStatusIcon(string $status, string $label): string
+    {
+        [$class, $path] = match ($status) {
+            'confirmed', 'approved' => ['request-status-confirmed', '<path d="m5 10 3 3 7-7"/>'],
+            'rejected' => ['request-status-rejected', '<path d="m6 6 8 8M14 6l-8 8"/>'],
+            'pending' => ['request-status-open', '<circle cx="10" cy="10" r="6"/><path d="M10 6v4l3 2"/>'],
+            default => ['request-status-open', '<path d="M5 10h10"/>'],
+        };
+        return '<span class="request-status-icon ' . $class . '" role="img" aria-label="'
+            . Security::escape($label) . '" title="' . Security::escape($label) . '">'
+            . '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"'
+            . ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $path . '</svg></span>';
+    }
+
+    private static function requestCalendarButton(string $attributes, string $title): string
+    {
+        return '<button type="button" class="request-calendar-jump"'
+            . ($attributes === ''
+                ? ' disabled aria-label="Kein Kalendereintrag verfügbar" title="Kein Kalendereintrag verfügbar"'
+                : $attributes . ' aria-label="Im Kalender anzeigen: ' . Security::escape($title) . '"')
+            . '><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"'
+            . ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            . '<rect x="3" y="4" width="14" height="13" rx="1.5"/><path d="M6 2v4M14 2v4M3 8h14M7 11h2M11 11h2M7 14h2"/></svg></button>';
     }
 
     private static function statusLabel(string $status): string

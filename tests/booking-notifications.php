@@ -1,0 +1,1241 @@
+<?php
+declare(strict_types=1);
+
+use App\BookingNotificationService;
+use App\BookingService;
+use App\Config;
+use App\Database;
+use App\DatabaseSetup;
+use App\MailSender;
+use App\Mailer;
+use App\UserService;
+use App\Views;
+
+require getcwd() . '/www/vendor/autoload.php';
+
+$config = Config::fromEnvironment('/dev/null', '/dev/null');
+if (!preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME'))) {
+    throw new RuntimeException('Run this test only against a dedicated test database.');
+}
+
+final class FakeNotificationMailer implements MailSender
+{
+    public array $messages = [];
+    public bool $failNext = false;
+
+    public function send(string $recipient, string $subject, string $html, string $text): void
+    {
+        if ($this->failNext) {
+            $this->failNext = false;
+            throw new RuntimeException('Simulated mail failure.');
+        }
+        $this->messages[] = compact('recipient', 'subject', 'html', 'text');
+    }
+}
+
+$pdo = Database::connect($config);
+$setup = new DatabaseSetup($pdo);
+$setup->initialize(false);
+$suffix = bin2hex(random_bytes(5));
+$insertUser = $pdo->prepare(
+    "INSERT INTO users (email, username, name, role, status)
+     VALUES (:email, :username, :name, 'manager', 'active')"
+);
+$insertUser->execute([
+    'email' => "notifications-{$suffix}@example.test",
+    'username' => "notification-{$suffix}",
+    'name' => 'Notification Tester',
+]);
+$recipient = [
+    'id' => (int) $pdo->lastInsertId(),
+    'email' => "notifications-{$suffix}@example.test",
+    'name' => 'Notification Tester',
+];
+$mailer = new FakeNotificationMailer();
+$service = new BookingNotificationService($pdo, $mailer, $config);
+$zone = new DateTimeZone('Europe/Berlin');
+$future = static fn(int $hours): string => (new DateTimeImmutable('now', $zone))
+    ->modify(($hours >= 0 ? '+' : '') . $hours . ' hours')
+    ->format('Y-m-d H:i:s');
+$legacyIds = [];
+foreach ([
+    ['Neue Änderungsanfrage', true, 'pending'],
+    ['Änderungsanfrage geändert', true, 'sending'],
+    ['Neue Stornierungsanfrage', true, 'pending'],
+    ['Neue Buchungsanfrage', true, 'pending'],
+    ['Neue Änderungsanfrage', false, 'pending'],
+    ['Neue Änderungsanfrage', true, 'sent'],
+] as [$heading, $requiresAction, $status]) {
+    $service->notify($recipient, $heading, $heading, 'pitch', 'Alte Nachricht', $future(72), null, $requiresAction);
+    $legacyIds[] = (int) $pdo->lastInsertId();
+    $pdo->prepare('UPDATE booking_notifications SET status = ? WHERE id = ?')->execute([$status, end($legacyIds)]);
+}
+$setup->migrate();
+$legacyStatus = $pdo->prepare('SELECT status FROM booking_notifications WHERE id = ?');
+foreach ($legacyIds as $index => $legacyId) {
+    $legacyStatus->execute([$legacyId]);
+    $expected = $index < 3 ? 'cancelled' : ($index === 5 ? 'sent' : 'pending');
+    if ($legacyStatus->fetchColumn() !== $expected) {
+        throw new RuntimeException('Only unsent unlinked legacy change requests must be discarded during migration.');
+    }
+}
+$pdo->prepare("UPDATE booking_notifications SET status = 'cancelled' WHERE id IN (?, ?, ?) AND status = 'pending'")
+    ->execute(array_slice($legacyIds, 3));
+$notify = static fn(string $subject, string $impactAt): array => $service->notify(
+    $recipient,
+    $subject,
+    $subject,
+    'pitch',
+    "Mannschaft: Test\nUhrzeit wurde geändert.",
+    $impactAt
+);
+
+$errors = $notify('Kurzfristiger Termin', $future(47));
+if ($errors !== [] || count($mailer->messages) !== 1) {
+    throw new RuntimeException('Notifications within 48 hours must be sent immediately.');
+}
+$emptyDashboard = Views::dashboard(['role' => 'manager'], [], 'csrf',
+    pendingMailCount: $service->pendingMailCount());
+if ($service->pendingMailCount() !== 0 || !str_contains($emptyDashboard, 'disabled>Mails versenden (0)')) {
+    throw new RuntimeException('With no pending emails the button must be disabled and show zero.');
+}
+
+$notify('Künftiger Termin 1', $future(72));
+$notify('Künftiger Termin 2', $future(96));
+$dashboard = Views::dashboard(['role' => 'manager'], [], 'csrf',
+    pendingMailCount: $service->pendingMailCount());
+if (!str_contains($dashboard, 'Mails versenden (1)')) {
+    throw new RuntimeException('Two notifications grouped into one email must show one mail on the send button.');
+}
+if (count($mailer->messages) !== 1 || $service->pendingMailCount() !== 1) {
+    throw new RuntimeException('Notifications beyond 48 hours must wait in the digest queue.');
+}
+$pendingPreview = $service->manualDeliveryPreview();
+$tokenCount = (int) $pdo->query('SELECT COUNT(*) FROM booking_access_tokens')->fetchColumn();
+$pdo->beginTransaction();
+$pdo->exec('SAVEPOINT schedule_preview');
+$testNow = new DateTimeImmutable('now', $zone);
+$secondsFromNow = static fn(int $seconds): DateTimeImmutable => $testNow->setTimestamp($testNow->getTimestamp() + $seconds);
+$setSchedule = $pdo->prepare(
+    "UPDATE booking_notifications SET impact_at = ?, digest_at = ?, next_attempt_at = ?
+     WHERE recipient_id = ? AND status = 'pending'"
+);
+$setSchedule->execute([
+    $secondsFromNow(100 * 3600)->format('Y-m-d H:i:s'),
+    $secondsFromNow(3 * 3600)->format('Y-m-d H:i:s'),
+    $secondsFromNow(-60)->format('Y-m-d H:i:s'), $recipient['id'],
+]);
+if ($service->manualDeliveryPreview()[0]['scheduled_at'] !== $secondsFromNow(3 * 3600)->format('d.m.Y, H:i')) {
+    throw new RuntimeException('The preview must show the queued automatic digest time.');
+}
+$setSchedule->execute([
+    $secondsFromNow(49 * 3600)->format('Y-m-d H:i:s'),
+    $secondsFromNow(3 * 3600)->format('Y-m-d H:i:s'),
+    $secondsFromNow(-60)->format('Y-m-d H:i:s'), $recipient['id'],
+]);
+if ($service->manualDeliveryPreview()[0]['scheduled_at'] !== $secondsFromNow(3600)->format('d.m.Y, H:i')) {
+    throw new RuntimeException('The preview must account for entering the urgent 48-hour window.');
+}
+$setSchedule->execute([
+    $secondsFromNow(100 * 3600)->format('Y-m-d H:i:s'),
+    $secondsFromNow(3 * 3600)->format('Y-m-d H:i:s'),
+    $secondsFromNow(4 * 3600)->format('Y-m-d H:i:s'), $recipient['id'],
+]);
+if ($service->manualDeliveryPreview()[0]['scheduled_at'] !== $secondsFromNow(4 * 3600)->format('d.m.Y, H:i')) {
+    throw new RuntimeException('The preview must respect a delayed retry.');
+}
+$setSchedule->execute([
+    $secondsFromNow(100 * 3600)->format('Y-m-d H:i:s'),
+    $secondsFromNow(-60)->format('Y-m-d H:i:s'),
+    $secondsFromNow(-60)->format('Y-m-d H:i:s'), $recipient['id'],
+]);
+$pdo->prepare(
+    "INSERT INTO booking_notification_digest_runs (recipient_id, digest_date, status, next_attempt_at, sent_at)
+     VALUES (?, ?, 'sent', ?, ?)"
+)->execute([$recipient['id'], $testNow->format('Y-m-d'), $testNow->format('Y-m-d H:i:s'), $testNow->format('Y-m-d H:i:s')]);
+if ($service->manualDeliveryPreview()[0]['scheduled_at'] !== $testNow->setTime(0, 0)->modify('+1 day')->format('d.m.Y, H:i')) {
+    throw new RuntimeException('An already-sent daily digest must postpone the next automatic digest until the next day.');
+}
+$pdo->exec('ROLLBACK TO SAVEPOINT schedule_preview');
+$insertUser->execute([
+    'email' => "preview-{$suffix}@example.test",
+    'username' => "preview-{$suffix}",
+    'name' => 'Preview Tester',
+]);
+$previewRecipient = [
+    'id' => (int) $pdo->lastInsertId(),
+    'email' => "preview-{$suffix}@example.test",
+    'name' => 'Preview Tester',
+];
+$service->notify($previewRecipient, 'Neue Anfrage', 'Neue Buchungsanfrage', 'pitch',
+    BookingNotificationService::noticeBody('Bitte beachten.', [
+        ['Kategorie', 'Spiel / U12-1'], ['Datum / Uhrzeit', '01.08.2031, 16:00 Uhr'],
+        ['Hinweis', 'Treffpunkt am Eingang'], ['Änderungen', 'Platz geändert'],
+    ]), $future(72));
+$notify('Dringender Wiederholungsversuch', $future(2));
+$preview = $service->manualDeliveryPreview();
+if (count($preview) !== 3
+    || $service->pendingMailCount() !== count($preview)
+    || !str_contains(Views::dashboard(['role' => 'manager'], [], 'csrf',
+        pendingMailCount: $service->pendingMailCount()), 'Mails versenden (3)')
+    || $preview[0]['recipient_email'] !== $recipient['email']
+    || $preview[0]['subject'] !== 'Dringender Wiederholungsversuch'
+    || $preview[1]['recipient_email'] !== $recipient['email']
+    || $preview[1]['subject'] !== 'Buchungsübersicht'
+    || !str_contains($preview[1]['body'], 'Künftiger Termin 1')
+    || !str_contains($preview[1]['body'], 'Künftiger Termin 2')
+    || $preview[2]['recipient_email'] !== $previewRecipient['email']
+    || !str_contains($preview[2]['body'], "Bitte beachten.\n\nKategorie: Spiel / U12-1")
+    || !str_contains($preview[2]['body'], 'Hinweis: Treffpunkt am Eingang')
+    || !str_contains($preview[2]['body'], 'Änderungen: Platz geändert')
+    || !str_contains($preview[2]['body'], '[Link wird beim Versand erstellt]')
+    || (int) $pdo->query('SELECT COUNT(*) FROM booking_access_tokens')->fetchColumn() !== $tokenCount
+    || count($mailer->messages) !== 1) {
+    throw new RuntimeException('Manual preview must list actual urgent and digest emails by recipient and include booking details without sending.');
+}
+$pdo->prepare(
+    "INSERT INTO booking_notification_digest_runs (recipient_id, digest_date, status, claimed_at, next_attempt_at)
+     VALUES (?, ?, 'sending', ?, ?)"
+)->execute([
+    $previewRecipient['id'], $testNow->format('Y-m-d'),
+    $testNow->format('Y-m-d H:i:s'), $testNow->format('Y-m-d H:i:s'),
+]);
+if ($service->pendingMailCount() !== 2 || count($service->manualDeliveryPreview()) !== 2) {
+    throw new RuntimeException('A digest currently being sent must be excluded from the button count and preview.');
+}
+$pdo->prepare(
+    "UPDATE booking_notifications SET status = 'sending', claimed_at = ?
+     WHERE status = 'pending' AND impact_at > ?"
+)->execute([$testNow->format('Y-m-d H:i:s'), $secondsFromNow(48 * 3600)->format('Y-m-d H:i:s')]);
+$urgentOnly = Views::dashboard(['role' => 'manager'], [], 'csrf',
+    pendingMailCount: $service->pendingMailCount());
+if ($service->pendingMailCount() !== 1 || count($service->manualDeliveryPreview()) !== 1
+    || !str_contains($urgentOnly, 'Mails versenden (1)')
+    || str_contains($urgentOnly, 'disabled>Mails versenden')) {
+    throw new RuntimeException('Urgent retry emails must keep the button enabled when no digest emails are available.');
+}
+$pdo->rollBack();
+$digestResult = $service->sendDigestNow();
+if ($digestResult['sent_recipients'] !== 1 || $digestResult['sent_notifications'] !== 2
+    || count($mailer->messages) !== 2
+    || $mailer->messages[1]['subject'] !== 'Buchungsübersicht'
+    || !str_contains($mailer->messages[1]['html'], 'Buchungsübersicht</h1>')) {
+    throw new RuntimeException('Manual digest delivery must group pending notifications per recipient.');
+}
+$sentTextWithoutLinks = preg_replace(
+    '/(?<=Buchung öffnen:\n)[^\n]+/', '[Link wird beim Versand erstellt]', $mailer->messages[1]['text']
+);
+if ($pendingPreview[0]['body'] !== $sentTextWithoutLinks) {
+    throw new RuntimeException('The expanded preview must match the email text, except for delivery links.');
+}
+$service->sendDigestNow();
+if (count($mailer->messages) !== 2) {
+    throw new RuntimeException('Already sent notifications must not be sent again.');
+}
+
+$notify('Nach erstem Digest neu vorgemerkt', $future(72));
+if ($service->pendingMailCount() !== 1) {
+    throw new RuntimeException('New unsent entries must remain available for manual delivery after a digest.');
+}
+$queuedDigest = $pdo->prepare(
+    "SELECT id FROM booking_notifications
+     WHERE recipient_id = :recipient_id AND subject = 'Nach erstem Digest neu vorgemerkt' AND status = 'pending'"
+);
+$queuedDigest->execute(['recipient_id' => $recipient['id']]);
+$queuedDigestId = (int) $queuedDigest->fetchColumn();
+$pdo->prepare('UPDATE booking_notifications SET digest_at = :digest_at WHERE id = :id')
+    ->execute([
+        'digest_at' => (new DateTimeImmutable('now', $zone))->modify('-1 minute')->format('Y-m-d H:i:s'),
+        'id' => $queuedDigestId,
+    ]);
+$service->processScheduled();
+if (count($mailer->messages) !== 2 || $service->pendingMailCount() !== 1) {
+    throw new RuntimeException('The automatic digest must respect the one-per-day limit after a manual send.');
+}
+$secondDigest = $service->sendDigestNow();
+if ($secondDigest['sent_notifications'] !== 1 || count($mailer->messages) !== 3
+    || !str_contains($mailer->messages[2]['text'], 'Nach erstem Digest neu vorgemerkt')
+    || str_contains($mailer->messages[2]['text'], 'Künftiger Termin 1')) {
+    throw new RuntimeException('Manual delivery must be allowed to send new unsent entries again the same day.');
+}
+$service->processScheduled();
+$service->sendDigestNow();
+if (count($mailer->messages) !== 3) {
+    throw new RuntimeException('Repeated manual delivery must not resend already delivered entries.');
+}
+$notify('Nach manuellem Digest', $future(72));
+$queued = $pdo->query(
+    "SELECT id FROM booking_notifications
+     WHERE recipient_id = " . (int) $recipient['id'] . " AND subject = 'Nach manuellem Digest' AND status = 'pending'"
+)->fetchColumn();
+$pdo->prepare('UPDATE booking_notifications SET impact_at = :impact_at WHERE id = :id')
+    ->execute(['impact_at' => $future(47), 'id' => $queued]);
+$service->processScheduled();
+if (count($mailer->messages) !== 4) {
+    throw new RuntimeException('A queued notification must be sent immediately when its event enters the 48-hour window.');
+}
+
+$mailer->failNext = true;
+$notify('Sofortversand mit Fehler', $future(12));
+$pending = $pdo->prepare(
+    "SELECT COUNT(*) FROM booking_notifications
+     WHERE recipient_id = :recipient_id AND status = 'pending'"
+);
+$pending->execute(['recipient_id' => $recipient['id']]);
+if ((int) $pending->fetchColumn() !== 1) {
+    throw new RuntimeException('A failed delivery must remain pending for retry.');
+}
+$retryResult = $service->sendDigestNow();
+if ($retryResult['sent_notifications'] !== 1) {
+    throw new RuntimeException('Manual sending must retry a failed urgent notification.');
+}
+
+$messageCount = count($mailer->messages);
+$pdo->beginTransaction();
+$transactionErrors = $notify('Sofortversand nach Commit', $future(8));
+if ($transactionErrors !== [] || count($mailer->messages) !== $messageCount) {
+    $pdo->rollBack();
+    throw new RuntimeException('Urgent notifications must wait until their transaction commits.');
+}
+$pdo->commit();
+$service->processScheduled();
+if (count($mailer->messages) !== $messageCount + 1) {
+    throw new RuntimeException('An urgent notification queued in a transaction must send after commit.');
+}
+
+$users = new UserService($pdo, new Mailer($config), $config);
+$profile = static fn(int $enabled): string => Views::profile([
+    'name' => 'Notification Tester', 'username' => 'test', 'email' => 'notifications@example.test',
+    'booking_notifications_enabled' => $enabled,
+], 'csrf');
+if (!str_contains($profile(1), 'id="profile-booking-notifications" name="booking_notifications_enabled" value="1" checked')
+    || !str_contains($profile(0), 'id="profile-booking-notifications" name="booking_notifications_enabled" value="1">')) {
+    throw new RuntimeException('The profile must show the saved booking notification preference.');
+}
+$notify('Vor Abschaltung vorgemerkt', $future(72));
+$users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name'], '', null, false);
+$userRows = $users->all();
+$userView = Views::users($userRows, 'csrf', 0);
+if (!str_contains($userView, 'data-user-booking-notifications="false"')
+    || !str_contains($userView, 'id="user-edit-booking-notifications" name="booking_notifications_enabled"')) {
+    throw new RuntimeException('User administration must display the saved booking notification preference.');
+}
+$notify('Abgeschaltet dringend', $future(1));
+$notify('Abgeschaltet vorgemerkt', $future(72));
+$afterDisable = count($mailer->messages);
+$service->sendDigestNow();
+$service->processScheduled();
+if (count($mailer->messages) !== $afterDisable || $service->pendingMailCount() !== 0) {
+    throw new RuntimeException('Disabled booking notifications must discard queued mail and suppress new mail.');
+}
+$pdo->prepare("UPDATE users SET password_hash = 'test-hash' WHERE id = ?")->execute([$recipient['id']]);
+$users->updateDetails($recipient['id'], $recipient['email'], $recipient['name'], 'manager', 'active', 0, '', null, true);
+$service->sendDigestNow();
+if (count($mailer->messages) !== $afterDisable) {
+    throw new RuntimeException('Re-enabling notifications must not deliver discarded mail.');
+}
+$notify('Nach Aktivierung dringend', $future(1));
+if (count($mailer->messages) !== $afterDisable + 1) {
+    throw new RuntimeException('New booking notifications must be delivered after re-enabling.');
+}
+$notify('Vor Admin-Abschaltung vorgemerkt', $future(72));
+$users->updateDetails($recipient['id'], $recipient['email'], $recipient['name'], 'manager', 'active', 0, '', null, false);
+$users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name'], '', null, true);
+$service->sendDigestNow();
+if (count($mailer->messages) !== $afterDisable + 1 || $service->pendingMailCount() !== 0) {
+    throw new RuntimeException('Admin opt-out must discard pending mail even if the user re-enables it.');
+}
+
+$trainerSuffix = bin2hex(random_bytes(5));
+$insertTrainer = $pdo->prepare(
+    "INSERT INTO users (email, username, name, role, status)
+     VALUES (:email, :username, :name, 'trainer', 'active')"
+);
+$insertTrainer->execute([
+    'email' => "trainer-{$trainerSuffix}@example.test",
+    'username' => "trainer-{$trainerSuffix}",
+    'name' => 'Trainer Tester',
+]);
+$trainerId = (int) $pdo->lastInsertId();
+$pdo->prepare("UPDATE users SET password_hash = 'test-hash' WHERE id = ?")->execute([$trainerId]);
+$teamName = "Notification Team {$trainerSuffix}";
+$pdo->prepare('INSERT INTO teams (name) VALUES (:name)')->execute(['name' => $teamName]);
+$teamId = (int) $pdo->lastInsertId();
+$pdo->prepare('INSERT INTO user_teams (user_id, team_id) VALUES (:user_id, :team_id)')
+    ->execute(['user_id' => $trainerId, 'team_id' => $teamId]);
+$resourceName = "Notification Pitch {$trainerSuffix}";
+$pdo->prepare(
+    'INSERT INTO resources (category_id, name, is_booking_pitch)
+     SELECT id, :name, 0 FROM resource_categories WHERE code = \'pitch\''
+)->execute(['name' => $resourceName]);
+$resourceId = (int) $pdo->lastInsertId();
+$start = (new DateTimeImmutable('+10 days', $zone))->setTime(16, 0);
+$bookingService = new BookingService($pdo, new Mailer($config), $config);
+$created = $bookingService->create([
+    'event_type' => 'training',
+    'resource_mode' => 'pitch',
+    'resource_ids' => [$resourceId],
+    'team_id' => (string) $teamId,
+    'title' => 'Von der Verwaltung angelegt',
+    'starts_at' => $start->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+90 minutes')->format('Y-m-d\TH:i'),
+    'frequency' => 'none',
+], ['id' => $recipient['id'], 'role' => 'manager']);
+$createdNotice = $pdo->prepare(
+    "SELECT heading, body, status FROM booking_notifications
+     WHERE recipient_id = :recipient_id AND target_occurrence_id = :occurrence_id"
+);
+$createdNotice->execute([
+    'recipient_id' => $trainerId,
+    'occurrence_id' => $created['occurrence_id'],
+]);
+$createdNotice = $createdNotice->fetch(PDO::FETCH_ASSOC);
+if ($createdNotice === false || $createdNotice['heading'] !== 'Neuer Termin angelegt'
+    || $createdNotice['status'] !== 'pending'
+    || !str_contains($createdNotice['body'], $teamName)) {
+    throw new RuntimeException('A trainer must be notified when a manager creates a team booking.');
+}
+$requestTestStartId = (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM booking_notifications')->fetchColumn();
+$pdo->prepare(
+    "INSERT INTO users (email, username, name, role, status) VALUES (?, ?, 'Zweiter Verwalter', 'manager', 'active')"
+)->execute(["manager-{$trainerSuffix}@example.test", "manager-{$trainerSuffix}"]);
+$secondManagerId = (int) $pdo->lastInsertId();
+$requestData = [
+    'event_type' => 'training', 'resource_mode' => 'pitch', 'resource_ids' => [$resourceId],
+    'team_id' => (string) $teamId, 'title' => 'Alter Anfragehinweis',
+    'starts_at' => $start->modify('+4 days')->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+4 days +90 minutes')->format('Y-m-d\TH:i'),
+    'frequency' => 'none',
+];
+$pendingRequest = $bookingService->create($requestData, ['id' => $trainerId, 'role' => 'trainer']);
+$pdo->prepare(
+    "UPDATE booking_notifications SET status = 'sending', digest_at = '2030-01-01 16:00:00'
+     WHERE recipient_id = ? AND target_occurrence_id = ? AND status = 'pending'"
+)->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+$bookingService->editPendingRequest($pendingRequest['occurrence_id'], array_replace($requestData, [
+    'title' => 'Aktueller Anfragehinweis', 'scope' => 'one',
+]), ['id' => $trainerId, 'role' => 'trainer']);
+$pendingManagerNotifications = $pdo->prepare(
+    "SELECT body FROM booking_notifications WHERE recipient_id = ? AND target_occurrence_id = ?
+     AND requires_action = 1 AND status = 'pending'"
+);
+$pendingManagerNotifications->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+$updatedNotices = $pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN);
+if (count($updatedNotices) !== 1 || !str_contains($updatedNotices[0], 'Aktueller Anfragehinweis')
+    || str_contains($updatedNotices[0], 'Alter Anfragehinweis')) {
+    throw new RuntimeException('An edited request must replace the queued manager notification with its current details.');
+}
+$scheduleQuery = $pdo->prepare(
+    "SELECT digest_at FROM booking_notifications WHERE recipient_id = ? AND target_occurrence_id = ?
+     AND requires_action = 1 AND status = 'pending'"
+);
+$scheduleQuery->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+if ($scheduleQuery->fetchColumn() !== '2030-01-01 16:00:00') {
+    throw new RuntimeException('Updating a queued request must preserve its existing digest schedule.');
+}
+$pendingManagerNotifications->execute([$secondManagerId, $pendingRequest['occurrence_id']]);
+if (count($pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN)) !== 1) {
+    throw new RuntimeException('All managers with queued notifications must receive the updated request.');
+}
+$bookingService->editPendingRequest($pendingRequest['occurrence_id'], array_replace($requestData, [
+    'title' => 'Aktueller Anfragehinweis', 'scope' => 'one',
+]), ['id' => $recipient['id'], 'role' => 'manager'], true);
+$pendingManagerNotifications->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+if ($pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN) !== []) {
+    throw new RuntimeException('An approved request must not leave a queued action notification for managers.');
+}
+$pendingManagerNotifications->execute([$secondManagerId, $pendingRequest['occurrence_id']]);
+if ($pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN) !== []) {
+    throw new RuntimeException('Approval must cancel action notifications for all managers.');
+}
+$pdo->prepare("UPDATE booking_notifications SET status = 'cancelled' WHERE target_occurrence_id = ? AND status = 'pending'")
+    ->execute([$pendingRequest['occurrence_id']]);
+$editable = $bookingService->editableOccurrence($pendingRequest['occurrence_id'], ['id' => $trainerId, 'role' => 'trainer']);
+$changeInput = array_replace($editable, [
+    'starts_at' => $start->modify('+4 days +1 hour')->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+4 days +150 minutes')->format('Y-m-d\TH:i'),
+    'scope' => 'one', 'frequency' => 'none',
+    'combined_title' => implode(' – ', array_filter([$editable['team_name'], $editable['title']])),
+    'original_title' => $editable['title'],
+    'original_team_name' => $editable['team_name'] ?? '',
+    'original_private_notes' => $editable['private_notes'] ?? '',
+    'private_notes' => $editable['private_notes'] ?? '',
+    'cabin_ids' => [],
+]);
+$bookingService->requestConfirmedChange($pendingRequest['occurrence_id'], $changeInput, ['id' => $trainerId, 'role' => 'trainer']);
+$pendingManagerNotifications->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+$changeNotices = $pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN);
+if (count($changeNotices) !== 1 || !str_contains($changeNotices[0], '17:00 – 18:30 Uhr')) {
+    throw new RuntimeException('An open change request must show its proposed time in the queued manager notification.');
+}
+$editableChange = $bookingService->editableOccurrence($pendingRequest['occurrence_id'], ['id' => $trainerId, 'role' => 'trainer']);
+$bookingService->requestConfirmedChange($pendingRequest['occurrence_id'], array_replace($changeInput, [
+    'pending_version' => $editableChange['pending_version'],
+    'change_snapshot' => $editableChange['change_snapshot'],
+    'starts_at' => $start->modify('+4 days +2 hours')->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+4 days +210 minutes')->format('Y-m-d\TH:i'),
+]), ['id' => $trainerId, 'role' => 'trainer']);
+$pendingManagerNotifications->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+$changeNotices = $pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN);
+if (count($changeNotices) !== 1 || !str_contains($changeNotices[0], '18:00 – 19:30 Uhr')
+    || str_contains($changeNotices[0], '17:00 – 18:30 Uhr')) {
+    throw new RuntimeException('A revised change request must replace the queued proposal.');
+}
+$changeRequests = $bookingService->changeRequests(['id' => $recipient['id'], 'role' => 'manager']);
+$changeRequest = array_values(array_filter($changeRequests, static fn(array $request): bool =>
+    (int) $request['occurrence_id'] === (int) $pendingRequest['occurrence_id']
+))[0];
+$bookingService->decideConfirmedChange((int) $changeRequest['id'], ['id' => $recipient['id'], 'role' => 'manager'],
+    false, 'Nicht möglich', $changeRequest['version']);
+$pendingManagerNotifications->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+if ($pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN) !== []) {
+    throw new RuntimeException('A rejected change request must not leave a queued action notification.');
+}
+$editableChange = $bookingService->editableOccurrence($pendingRequest['occurrence_id'], ['id' => $trainerId, 'role' => 'trainer']);
+$bookingService->requestConfirmedChange($pendingRequest['occurrence_id'], array_replace($changeInput, [
+    'pending_version' => $editableChange['pending_version'],
+    'change_snapshot' => $editableChange['change_snapshot'],
+]), ['id' => $trainerId, 'role' => 'trainer']);
+$changeRequests = $bookingService->changeRequests(['id' => $recipient['id'], 'role' => 'manager']);
+$changeRequest = array_values(array_filter($changeRequests, static fn(array $request): bool =>
+    (int) $request['occurrence_id'] === (int) $pendingRequest['occurrence_id']
+))[0];
+$bookingService->deleteOwnChangeRequest((int) $changeRequest['id'], $changeRequest['version'],
+    ['id' => $trainerId, 'role' => 'trainer']);
+$pendingManagerNotifications->execute([$recipient['id'], $pendingRequest['occurrence_id']]);
+if ($pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN) !== []) {
+    throw new RuntimeException('A withdrawn change request must not leave a queued action notification.');
+}
+$pdo->prepare("UPDATE booking_notifications SET status = 'cancelled' WHERE id > ? AND status = 'pending'")
+    ->execute([$requestTestStartId]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$pendingRequest['group_id']]);
+$partialSeries = $bookingService->create(array_replace($requestData, [
+    'starts_at' => $start->modify('+8 days')->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+8 days +90 minutes')->format('Y-m-d\TH:i'),
+    'frequency' => 'daily', 'interval' => 1, 'limit_type' => 'count', 'count' => 3,
+]), ['id' => $trainerId, 'role' => 'trainer']);
+$seriesAssignments = $bookingService->pendingSeriesAssignmentIds($partialSeries['occurrence_id'], ['id' => $recipient['id'], 'role' => 'manager']);
+$bookingService->approve([$seriesAssignments[0]], ['id' => $recipient['id'], 'role' => 'manager']);
+$queuedSeries = $pdo->prepare(
+    "SELECT n.body, n.target_occurrence_id FROM booking_notifications n
+     JOIN booking_occurrences o ON o.id = n.target_occurrence_id
+     WHERE o.group_id = ? AND n.recipient_id = ? AND n.requires_action = 1 AND n.status = 'pending'"
+);
+$queuedSeries->execute([$partialSeries['group_id'], $recipient['id']]);
+$remainingSeriesNotices = $queuedSeries->fetchAll(PDO::FETCH_ASSOC);
+if (count($remainingSeriesNotices) !== 1
+    || (int) $remainingSeriesNotices[0]['target_occurrence_id'] === (int) $partialSeries['occurrence_id']
+    || !str_contains($remainingSeriesNotices[0]['body'], 'Betroffene Termine","2"')) {
+    throw new RuntimeException('Partial approval must retain a current notification for the remaining series requests.');
+}
+$bookingService->reject([$seriesAssignments[1]], ['id' => $recipient['id'], 'role' => 'manager'], 'Test');
+$queuedSeries->execute([$partialSeries['group_id'], $recipient['id']]);
+$remainingSeriesNotices = $queuedSeries->fetchAll(PDO::FETCH_ASSOC);
+if (count($remainingSeriesNotices) !== 1
+    || (int) $remainingSeriesNotices[0]['target_occurrence_id'] === (int) $partialSeries['occurrence_id']
+    || str_contains($remainingSeriesNotices[0]['body'], 'Betroffene Termine')) {
+    throw new RuntimeException('Partial rejection must retain only the last open series request.');
+}
+$bookingService->approve([$seriesAssignments[2]], ['id' => $recipient['id'], 'role' => 'manager']);
+$queuedSeries->execute([$partialSeries['group_id'], $recipient['id']]);
+if ($queuedSeries->fetchAll(PDO::FETCH_ASSOC) !== []) {
+    throw new RuntimeException('A fully decided series must leave no action notification.');
+}
+$pdo->prepare(
+    "INSERT INTO resources (category_id, name) SELECT id, ? FROM resource_categories WHERE code = 'bus'"
+)->execute(["Notification Bus {$trainerSuffix}"]);
+$busId = (int) $pdo->lastInsertId();
+$busData = array_replace($requestData, [
+    'event_type' => 'bus', 'resource_mode' => 'bus', 'resource_ids' => [$busId],
+    'title' => 'Altes Fahrtziel',
+    'starts_at' => $start->modify('+12 days')->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+12 days +90 minutes')->format('Y-m-d\TH:i'),
+]);
+$busRequest = $bookingService->create($busData, ['id' => $trainerId, 'role' => 'trainer']);
+$bookingService->editPendingRequest($busRequest['occurrence_id'], array_replace($busData, [
+    'title' => 'Neues Fahrtziel', 'scope' => 'one',
+]), ['id' => $trainerId, 'role' => 'trainer']);
+$pendingManagerNotifications->execute([$recipient['id'], $busRequest['occurrence_id']]);
+$busNotices = $pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN);
+if (count($busNotices) !== 1 || !str_contains($busNotices[0], 'Neues Fahrtziel')
+    || str_contains($busNotices[0], 'Altes Fahrtziel')) {
+    throw new RuntimeException('Vehicle request changes must replace outdated manager notifications.');
+}
+$busAssignments = $bookingService->pendingSeriesAssignmentIds($busRequest['occurrence_id'], ['id' => $recipient['id'], 'role' => 'manager']);
+$bookingService->reject($busAssignments, ['id' => $recipient['id'], 'role' => 'manager'], 'Test');
+$pendingManagerNotifications->execute([$recipient['id'], $busRequest['occurrence_id']]);
+if ($pendingManagerNotifications->fetchAll(PDO::FETCH_COLUMN) !== []) {
+    throw new RuntimeException('Rejected vehicle requests must not leave action notifications.');
+}
+$splitSeries = $bookingService->create(array_replace($requestData, [
+    'starts_at' => $start->modify('+20 days')->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+20 days +90 minutes')->format('Y-m-d\TH:i'),
+    'frequency' => 'daily', 'interval' => 1, 'limit_type' => 'count', 'count' => 3,
+]), ['id' => $trainerId, 'role' => 'trainer']);
+$occurrenceQuery = $pdo->prepare('SELECT id FROM booking_occurrences WHERE group_id = ? ORDER BY starts_at');
+$occurrenceQuery->execute([$splitSeries['group_id']]);
+$splitIds = array_map('intval', $occurrenceQuery->fetchAll(PDO::FETCH_COLUMN));
+$bookingService->editPendingRequest($splitIds[1], array_replace($requestData, [
+    'title' => 'Geänderter Einzeltermin', 'scope' => 'one',
+    'starts_at' => $start->modify('+21 days')->format('Y-m-d\TH:i'),
+    'ends_at' => $start->modify('+21 days +90 minutes')->format('Y-m-d\TH:i'),
+]), ['id' => $trainerId, 'role' => 'trainer']);
+$splitGroupsQuery = $pdo->prepare(
+    'SELECT DISTINCT group_id FROM booking_occurrences WHERE id IN (?, ?, ?) ORDER BY group_id'
+);
+$splitGroupsQuery->execute($splitIds);
+$splitGroupIds = array_map('intval', $splitGroupsQuery->fetchAll(PDO::FETCH_COLUMN));
+if (count($splitGroupIds) !== 2) {
+    throw new RuntimeException('Editing a single occurrence must split this series fixture.');
+}
+$splitNotices = [];
+foreach ($splitGroupIds as $groupId) {
+    $queuedSeries->execute([$groupId, $recipient['id']]);
+    $splitNotices = array_merge($splitNotices, $queuedSeries->fetchAll(PDO::FETCH_ASSOC));
+}
+if (count($splitNotices) !== 2 || count(array_filter($splitNotices, static fn(array $notice): bool =>
+    str_contains($notice['body'], 'Geänderter Einzeltermin')
+)) !== 1) {
+    throw new RuntimeException('Splitting a series must retain current notifications for both open parts.');
+}
+$splitAssignment = $bookingService->pendingSeriesAssignmentIds($splitIds[0], ['id' => $recipient['id'], 'role' => 'manager']);
+$bookingService->deletePendingRequests([$splitAssignment[0]], ['id' => $trainerId, 'role' => 'trainer']);
+$queuedSeries->execute([$splitSeries['group_id'], $recipient['id']]);
+$remainingAfterDelete = $queuedSeries->fetchAll(PDO::FETCH_ASSOC);
+if (count($remainingAfterDelete) !== 1
+    || (int) $remainingAfterDelete[0]['target_occurrence_id'] !== $splitIds[2]) {
+    throw new RuntimeException('Deleting the first series occurrence must retain a notice for the remaining request.');
+}
+$deleteDay = $start->modify('+22 days')->format('Y-m-d');
+$bookingService->deleteInPeriod($deleteDay, $deleteDay, 'pending', ['id' => $recipient['id'], 'role' => 'admin']);
+$queuedSeries->execute([$splitSeries['group_id'], $recipient['id']]);
+if ($queuedSeries->fetchAll(PDO::FETCH_ASSOC) !== []) {
+    throw new RuntimeException('Bulk deletion of the last open occurrence must cancel its action notification.');
+}
+$pdo->prepare("UPDATE booking_notifications SET status = 'cancelled' WHERE id > ? AND status = 'pending'")
+    ->execute([$requestTestStartId]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$partialSeries['group_id']]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$busRequest['group_id']]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$splitGroupIds[0]]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$splitGroupIds[1]]);
+$pdo->prepare('DELETE FROM resources WHERE id = ?')->execute([$busId]);
+$pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$secondManagerId]);
+$matchStart = $start->modify('+1 day');
+$match = $bookingService->create([
+    'event_type' => 'match',
+    'resource_mode' => 'pitch',
+    'resource_ids' => [$resourceId],
+    'team_id' => (string) $teamId,
+    'opponent' => 'Gegner <Test>',
+    'title' => 'Hinweis zum Spiel',
+    'private_notes' => "Interne <Notiz>\nzweite Zeile",
+    'starts_at' => $matchStart->format('Y-m-d\TH:i'),
+    'ends_at' => $matchStart->modify('+90 minutes')->format('Y-m-d\TH:i'),
+    'game_start_time' => $matchStart->modify('+30 minutes')->format('H:i'),
+    'frequency' => 'none',
+], ['id' => $trainerId, 'role' => 'trainer']);
+$beforeDigest = count($mailer->messages);
+$service->sendDigestNow();
+$matchMessages = array_values(array_filter(
+    array_slice($mailer->messages, $beforeDigest),
+    static fn(array $message): bool => $message['recipient'] === $recipient['email']
+));
+if (count($matchMessages) !== 1) {
+    throw new RuntimeException('The match request must be included in the manager digest.');
+}
+$matchMail = $matchMessages[0];
+$trainerMessages = array_values(array_filter(
+    array_slice($mailer->messages, $beforeDigest),
+    static fn(array $message): bool => $message['recipient'] === "trainer-{$trainerSuffix}@example.test"
+));
+if (count($trainerMessages) !== 1
+    || !str_contains($trainerMessages[0]['html'], 'Neuer Termin angelegt</h1>')
+    || !str_contains($trainerMessages[0]['html'], 'Kategorie</td><td style="padding:2px 0;font-size:16px;font-weight:bold">Training / ' . $teamName)
+    || !str_contains($trainerMessages[0]['html'], 'Datum / Uhrzeit</td><td')
+    || !str_contains($trainerMessages[0]['text'], 'Hinweis: Von der Verwaltung angelegt')) {
+    throw new RuntimeException('Trainer notifications must use the same compact booking layout.');
+}
+if (!str_contains($matchMail['html'], 'aria-label="Platzbelegung"')
+    || !str_contains($matchMail['html'], 'Neue Buchungsanfrage</h1>')
+    || !str_contains($matchMail['html'], 'Hallo Notification Tester,')
+    || !str_contains($matchMail['html'], 'eine neue Buchungsanfrage wartet auf Bearbeitung.')
+    || !str_contains($matchMail['html'], 'Kategorie</td><td style="padding:2px 0;font-size:16px;font-weight:bold">Spiel / ' . $teamName . '</td></tr>')
+    || strpos($matchMail['html'], 'Kategorie</td>') > strpos($matchMail['html'], 'Gegner</td>')
+    || !str_contains($matchMail['html'], '<table role="presentation" cellspacing="0" cellpadding="0" style="font-size:14px')
+    || !str_contains($matchMail['html'], 'Datum / Uhrzeit</td><td')
+    || !str_contains($matchMail['html'], $matchStart->format('d.m.Y') . ', 16:00 – 17:30 Uhr')
+    || str_contains($matchMail['html'], '(erster Termin)')
+    || !str_contains($matchMail['html'], 'Gegner &lt;Test&gt;')
+    || !str_contains($matchMail['html'], 'Interne &lt;Notiz&gt;<br>')
+    || !str_contains($matchMail['text'], "Hallo Notification Tester,\n\nhier ist eine Übersicht über neue und geänderte Termine:\n\neine neue Buchungsanfrage wartet auf Bearbeitung.\n\nKategorie: Spiel / " . $teamName)
+    || !str_contains($matchMail['text'], 'Anstoß: 16:30 Uhr')
+    || !str_contains($matchMail['text'], 'Hinweis: Hinweis zum Spiel')) {
+    throw new RuntimeException('Match requests must use a compact, escaped table headed by category and team.');
+}
+$seriesStart = $start->modify('+3 days');
+$seriesUntil = $seriesStart->modify('+20 days');
+$seriesInput = [
+    'event_type' => 'training', 'resource_mode' => 'pitch', 'resource_ids' => [$resourceId],
+    'team_id' => (string) $teamId, 'title' => 'Serientermin',
+    'starts_at' => $seriesStart->format('Y-m-d\TH:i'),
+    'ends_at' => $seriesStart->modify('+90 minutes')->format('Y-m-d\TH:i'),
+    'frequency' => 'weekly', 'interval' => 1, 'limit_type' => 'until',
+    'until' => $seriesUntil->format('Y-m-d'),
+];
+$seriesRequest = $bookingService->create($seriesInput, ['id' => $trainerId, 'role' => 'trainer']);
+$seriesBooking = $bookingService->create($seriesInput, ['id' => $recipient['id'], 'role' => 'manager']);
+$beforeSeriesDigest = count($mailer->messages);
+$pdo->prepare(
+    "UPDATE booking_notifications SET impact_at = :impact_at
+     WHERE recipient_id = :recipient_id AND target_occurrence_id = :occurrence_id AND status = 'pending'"
+)->execute([
+    'impact_at' => $future(1),
+    'recipient_id' => $recipient['id'],
+    'occurrence_id' => $seriesRequest['occurrence_id'],
+]);
+$service->processScheduled();
+$service->sendDigestNow();
+$seriesMessages = array_slice($mailer->messages, $beforeSeriesDigest);
+if (count($seriesMessages) !== 2) {
+    throw new RuntimeException('Both the trainer and manager must receive a series notification.');
+}
+foreach ($seriesMessages as $message) {
+    $html = $message['html'];
+    $text = $message['text'];
+    if (!preg_match('/Wiederholung<\/td><td[^>]*>wöchentlich[^<]*<br>\s*bis '
+        . preg_quote($seriesUntil->format('d.m.Y'), '/') . '<\/td>/', $html)
+        || !str_contains($html, "Datum / Uhrzeit</td><td style=\"padding:2px 0\">" . $seriesStart->format('d.m.Y') . ", 16:00 – 17:30 Uhr<br>\n(erster Termin)</td>")
+        || !str_contains($text, "Datum / Uhrzeit: " . $seriesStart->format('d.m.Y') . ", 16:00 – 17:30 Uhr\n(erster Termin)")
+        || !str_contains($text, "\nbis " . $seriesUntil->format('d.m.Y'))
+        || str_contains($html, $seriesUntil->format('Y-m-d'))
+        || str_contains($text, $seriesUntil->format('Y-m-d'))) {
+        throw new RuntimeException('Series notifications must show the German end date on a new line in the same cell.');
+    }
+}
+$changedUntil = $seriesUntil->modify('+7 days');
+$bookingService->editPendingRequest($seriesRequest['occurrence_id'], array_replace($seriesInput, [
+    'until' => $changedUntil->format('Y-m-d'), 'scope' => 'all',
+]), ['id' => $recipient['id'], 'role' => 'manager'], true);
+$beforeChangedSeries = count($mailer->messages);
+$service->sendDigestNow();
+$changedSeriesMessages = array_values(array_filter(
+    array_slice($mailer->messages, $beforeChangedSeries),
+    static fn(array $message): bool => $message['recipient'] === "trainer-{$trainerSuffix}@example.test"
+));
+if (count($changedSeriesMessages) !== 1
+    || !str_contains($changedSeriesMessages[0]['html'], "<br>\nbis " . $changedUntil->format('d.m.Y'))
+    || !str_contains($changedSeriesMessages[0]['html'], "<br>\nbis " . $seriesUntil->format('d.m.Y'))
+    || str_contains($changedSeriesMessages[0]['text'], $seriesUntil->format('Y-m-d'))
+    || str_contains($changedSeriesMessages[0]['text'], $changedUntil->format('Y-m-d'))) {
+    throw new RuntimeException('Approval with changed recurrence must format both previous and new series end dates.');
+}
+$pdo->prepare('DELETE FROM booking_groups WHERE id IN (:request, :booking)')
+    ->execute(['request' => $seriesRequest['group_id'], 'booking' => $seriesBooking['group_id']]);
+$service->notify($recipient, 'Vorgemerkte Serie', 'Vorgemerkte Serie', 'pitch',
+    BookingNotificationService::noticeBody('Ältere Buchung', [
+        ['Kategorie', 'Training'],
+        ['Datum / Uhrzeit (erster betroffener Termin)', '01.08.2031, 16:00 – 17:30 Uhr'],
+        ['Datum (erster Termin)', '02.08.2031'],
+        ['Wiederholung', 'wöchentlich, Intervall: 1, bis 2031-07-31'],
+        ['Änderungen', "Datum (erster betroffener Termin): 01.08.2031\nWiederholung: wöchentlich, Intervall: 1, bis 2031-07-31 → monatlich, Intervall: 1, bis 2031-12-31\nHinweis: 2031-07-31"],
+        ['Hinweis', '2031-07-31'],
+    ]), $future(72));
+$service->notify($recipient, 'Alte Spielserie', 'Alte Spielserie', 'pitch',
+    BookingNotificationService::matchRequestBody('Spiel / Alt', [
+        ['Datum / Uhrzeit (erster betroffener Termin)', '01.08.2030, 10:00 – 11:30 Uhr'],
+        ['Wiederholung', 'wöchentlich, Intervall: 1, bis 2030-08-01'],
+    ]), $future(72));
+$service->notify($recipient, 'Alter Text', 'Alter Text', 'pitch',
+    "Alte Buchung\nDatum (erster betroffener Termin): 01.01.2032\nWiederholung: täglich, Intervall: 1, bis 2032-01-02", $future(72));
+$beforeLegacySeries = count($mailer->messages);
+$service->sendDigestNow();
+$legacySeries = $mailer->messages[$beforeLegacySeries];
+if (!str_contains($legacySeries['html'], "wöchentlich, Intervall: 1<br>\nbis 31.07.2031</td>")
+    || !str_contains($legacySeries['html'], "wöchentlich, Intervall: 1<br>\nbis 31.07.2031 → monatlich, Intervall: 1<br>\nbis 31.12.2031")
+    || !str_contains($legacySeries['html'], "wöchentlich, Intervall: 1<br>\nbis 01.08.2030</td>")
+    || !str_contains($legacySeries['html'], "Wiederholung: täglich, Intervall: 1<br>\nbis 02.01.2032")
+    || !str_contains($legacySeries['html'], "Datum / Uhrzeit</td><td style=\"padding:2px 0\">01.08.2031, 16:00 – 17:30 Uhr<br>\n(erster Termin)</td>")
+    || !str_contains($legacySeries['text'], "Datum / Uhrzeit: 01.08.2030, 10:00 – 11:30 Uhr\n(erster Termin)")
+    || !str_contains($legacySeries['text'], "Datum: 01.01.2032\n(erster Termin)")
+    || !str_contains($legacySeries['text'], "Datum: 01.08.2031\n(erster Termin)")
+    || !str_contains($legacySeries['text'], "Datum: 02.08.2031\n(erster Termin)")
+    || str_contains($legacySeries['text'], 'erster betroffener Termin')
+    || !str_contains($legacySeries['text'], "Hinweis: 2031-07-31")
+    || !str_contains($legacySeries['html'], 'Hinweis</td><td style="padding:2px 0">2031-07-31</td>')) {
+    throw new RuntimeException('Queued series mail must format recurrence dates without changing user-supplied text.');
+}
+$urgentStart = $matchStart->modify('+1 day');
+$urgentMatch = $bookingService->create([
+    'event_type' => 'match',
+    'resource_mode' => 'pitch',
+    'resource_ids' => [$resourceId],
+    'team_id' => (string) $teamId,
+    'opponent' => 'Anderer Gegner',
+    'starts_at' => $urgentStart->format('Y-m-d\TH:i'),
+    'ends_at' => $urgentStart->modify('+90 minutes')->format('Y-m-d\TH:i'),
+    'game_start_time' => $urgentStart->modify('+30 minutes')->format('H:i'),
+    'frequency' => 'none',
+], ['id' => $trainerId, 'role' => 'trainer']);
+$notify('Weitere Mitteilung', $future(72));
+$pdo->prepare(
+    "UPDATE booking_notifications SET impact_at = :impact_at
+     WHERE recipient_id = :recipient_id AND status = 'pending'
+       AND (target_occurrence_id = :occurrence_id OR subject = 'Weitere Mitteilung')"
+)->execute([
+    'impact_at' => $future(1),
+    'recipient_id' => $recipient['id'],
+    'occurrence_id' => $urgentMatch['occurrence_id'],
+]);
+$beforeUrgent = count($mailer->messages);
+$service->processScheduled();
+$urgentMessages = array_values(array_filter(
+    array_slice($mailer->messages, $beforeUrgent),
+    static fn(array $message): bool => $message['recipient'] === $recipient['email']
+));
+if (count($urgentMessages) !== 1
+    || !str_contains($urgentMessages[0]['html'], 'Kategorie</td><td style="padding:2px 0;font-size:16px;font-weight:bold">Spiel / ' . $teamName . '</td>')
+    || !str_contains($urgentMessages[0]['html'], 'eine neue Buchungsanfrage wartet auf Bearbeitung.')
+    || !str_contains($urgentMessages[0]['html'], 'Anderer Gegner')
+    || !str_contains($urgentMessages[0]['html'], 'Weitere Mitteilung')
+    || !str_contains($urgentMessages[0]['text'], 'Datum / Uhrzeit:')) {
+    throw new RuntimeException('Urgent match requests must retain their compact layout when grouped with other notices.');
+}
+$pdo->prepare('DELETE FROM booking_groups WHERE id = :id')->execute(['id' => $urgentMatch['group_id']]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id = :id')->execute(['id' => $match['group_id']]);
+$vehicleName = "Notification Vehicle {$trainerSuffix}";
+$pdo->prepare(
+    'INSERT INTO resources (category_id, name) SELECT id, :name FROM resource_categories WHERE code = \'bus\''
+)->execute(['name' => $vehicleName]);
+$vehicleId = (int) $pdo->lastInsertId();
+$vehicleStart = $matchStart->modify('+3 days');
+$vehicleData = [
+    'event_type' => 'bus', 'resource_mode' => 'bus', 'resource_ids' => [$vehicleId],
+    'team_id' => (string) $teamId, 'title' => 'Fahrt zum Spiel', 'frequency' => 'none',
+    'starts_at' => $vehicleStart->format('Y-m-d\TH:i'),
+    'ends_at' => $vehicleStart->modify('+5 hours')->format('Y-m-d\TH:i'),
+];
+$trainerActor = ['id' => $trainerId, 'role' => 'trainer'];
+$managerActor = ['id' => $recipient['id'], 'role' => 'manager'];
+$expectMissingPurpose = static function (callable $action): void {
+    try {
+        $action();
+    } catch (RuntimeException $exception) {
+        if ($exception->getMessage() === 'Bitte gib einen Fahrtzweck an.') {
+            return;
+        }
+        throw $exception;
+    }
+    throw new RuntimeException('An empty vehicle purpose was accepted.');
+};
+foreach (['', " \u{00A0} "] as $emptyPurpose) {
+    foreach ([$trainerActor, $managerActor] as $actor) {
+        $expectMissingPurpose(fn() => $bookingService->create(
+            array_replace($vehicleData, ['title' => $emptyPurpose]), $actor
+        ));
+    }
+}
+$vehicle = $bookingService->create($vehicleData, $trainerActor);
+$vehicleDetails = $bookingService->editablePendingRequest($vehicle['occurrence_id'], $trainerActor);
+if ($vehicleDetails['team_name'] !== $teamName || $vehicleDetails['title'] !== 'Fahrt zum Spiel'
+    || $vehicleDetails['resource_ids'] !== [$vehicleId]) {
+    throw new RuntimeException('Vehicle requests must retain the selected team and purpose.');
+}
+foreach ([
+    ['team_id' => '', 'title' => 'Beschreibung'],
+    ['team_id' => '99999999'],
+    ['resource_ids' => []],
+    ['resource_ids' => [$vehicleId, $resourceId]],
+] as $invalid) {
+    try {
+        $bookingService->create(array_replace($vehicleData, $invalid), $trainerActor);
+        throw new RuntimeException('Invalid vehicle request was accepted.');
+    } catch (RuntimeException $exception) {
+        if ($exception->getMessage() === 'Invalid vehicle request was accepted.') {
+            throw $exception;
+        }
+        foreach ([$trainerActor, $managerActor] as $actor) {
+            $expectMissingPurpose(fn() => $bookingService->editPendingRequest(
+                $vehicle['occurrence_id'], array_replace($vehicleData, ['title' => '', 'scope' => 'one']), $actor
+            ));
+        }
+        $expectMissingPurpose(fn() => $bookingService->editPendingRequest(
+            $vehicle['occurrence_id'], array_replace($vehicleData, ['title' => '', 'scope' => 'one']), $managerActor, true
+        ));
+        $assignment = $pdo->prepare('SELECT id FROM booking_resource_assignments WHERE occurrence_id = ?');
+        $assignment->execute([$vehicle['occurrence_id']]);
+        $assignmentId = (int) $assignment->fetchColumn();
+        $pdo->prepare('UPDATE booking_occurrences SET title = ? WHERE id = ?')->execute(['', $vehicle['occurrence_id']]);
+        $expectMissingPurpose(fn() => $bookingService->approve([$assignmentId], $managerActor));
+        $pdo->prepare('UPDATE booking_occurrences SET title = ? WHERE id = ?')
+            ->execute(['Fahrt zum Spiel', $vehicle['occurrence_id']]);
+    }
+}
+$bookingService->editPendingRequest($vehicle['occurrence_id'], array_replace($vehicleData, [
+    'title' => 'Fahrt zum Spiel', 'scope' => 'one',
+]), $trainerActor);
+$vehicleDetails = $bookingService->editablePendingRequest($vehicle['occurrence_id'], $trainerActor);
+if ($vehicleDetails['team_name'] !== $teamName || $vehicleDetails['title'] !== 'Fahrt zum Spiel') {
+    throw new RuntimeException('Editing a vehicle request must preserve the team and description.');
+}
+$bookingService->editPendingRequest($vehicle['occurrence_id'], array_replace($vehicleData, [
+    'title' => 'Fahrt zum Spiel', 'scope' => 'one',
+]), $managerActor, true);
+$confirmedVehicle = $bookingService->editableOccurrence($vehicle['occurrence_id'], $trainerActor);
+if ($confirmedVehicle['team_name'] !== $teamName || $confirmedVehicle['title'] !== 'Fahrt zum Spiel') {
+    throw new RuntimeException('Approval must preserve the vehicle request team and description.');
+}
+$change = array_replace($vehicleData, [
+    'title' => 'Aktualisierte Fahrt', 'combined_title' => 'Aktualisierte Fahrt',
+    'original_title' => $confirmedVehicle['title'], 'original_team_name' => $teamName,
+    'original_private_notes' => '', 'private_notes' => '', 'structured_text' => '1',
+    'change_snapshot' => $confirmedVehicle['change_snapshot'], 'pending_version' => $confirmedVehicle['pending_version'],
+    'scope' => 'one',
+]);
+$expectMissingPurpose(fn() => $bookingService->requestConfirmedChange(
+    $vehicle['occurrence_id'], array_replace($change, ['title' => '', 'combined_title' => '']), $trainerActor
+));
+$expectMissingPurpose(fn() => $bookingService->editOwnText(
+    $vehicle['occurrence_id'], array_replace($change, ['title' => '', 'combined_title' => '']), $trainerActor
+));
+$expectMissingPurpose(fn() => $bookingService->editOwnText(
+    $vehicle['occurrence_id'], array_replace($change, ['structured_text' => '0', 'combined_title' => $teamName]), $trainerActor
+));
+$expectMissingPurpose(fn() => $bookingService->editOccurrence(
+    $vehicle['occurrence_id'], array_replace($vehicleData, ['title' => '', 'scope' => 'one']), $managerActor
+));
+$bookingService->requestConfirmedChange($vehicle['occurrence_id'], $change, $trainerActor);
+$changedVehicle = $bookingService->editableOccurrence($vehicle['occurrence_id'], $trainerActor);
+if ($changedVehicle['team_name'] !== $teamName || $changedVehicle['title'] !== 'Aktualisierte Fahrt') {
+    throw new RuntimeException('Vehicle description changes must retain the selected team.');
+}
+$withoutTeam = $bookingService->create(array_replace($vehicleData, [
+    'team_id' => '', 'title' => 'Fahrt ohne Mannschaft',
+]), $managerActor);
+$noTeamDetails = $bookingService->editableOccurrence($withoutTeam['occurrence_id'], $managerActor);
+if ($noTeamDetails['team_name'] !== null || $noTeamDetails['title'] !== 'Fahrt ohne Mannschaft') {
+    throw new RuntimeException('Managers must be able to book a vehicle with just a description.');
+}
+$bookingService->editOccurrence($vehicle['occurrence_id'], array_replace($vehicleData, [
+    'title' => 'Neue Fahrt', 'scope' => 'one',
+]), $managerActor);
+$beforeVehicleDigest = count($mailer->messages);
+$service->sendDigestNow();
+$vehicleMessages = array_slice($mailer->messages, $beforeVehicleDigest);
+$vehicleHtml = implode("\n", array_column($vehicleMessages, 'html'));
+if (!str_contains($vehicleHtml, 'Kategorie</td><td style="padding:2px 0;font-size:16px;font-weight:bold">Fahrzeugbuchung / ' . $teamName)
+    || !str_contains($vehicleHtml, 'Fahrtzweck</td><td')
+    || !str_contains($vehicleHtml, 'Fahrt zum Spiel')
+    || !str_contains($vehicleHtml, 'Änderungen</td><td')) {
+    throw new RuntimeException('Vehicle and changed-booking notifications must use the shared compact table.');
+}
+$accountMailer = new FakeNotificationMailer();
+$accountUsers = new UserService($pdo, $accountMailer, $config);
+$accountUsers->invite("invited-{$trainerSuffix}@example.test", "invited-{$trainerSuffix}", '<Trainer>', 'trainer', '', [$teamId], false);
+$accountUsers->createWithoutEmail("offline-{$trainerSuffix}", 'Offline Trainer', 'trainer',
+    'Sicheres-Testpasswort-123', 'Sicheres-Testpasswort-123', '', [$teamId], false);
+$createdAccounts = $pdo->prepare(
+    "SELECT username, email, status, booking_notifications_enabled FROM users WHERE username IN (?, ?) ORDER BY username"
+);
+$createdAccounts->execute(["invited-{$trainerSuffix}", "offline-{$trainerSuffix}"]);
+$accounts = $createdAccounts->fetchAll(PDO::FETCH_ASSOC);
+if (count($accounts) !== 2 || (int) $accounts[0]['booking_notifications_enabled'] !== 0
+    || $accounts[0]['status'] !== 'invited' || (int) $accounts[1]['booking_notifications_enabled'] !== 0
+    || $accounts[1]['status'] !== 'active' || $accounts[1]['email'] !== null) {
+    throw new RuntimeException('Both creation methods must save the booking notification preference and their fixed status.');
+}
+$inviteMail = $accountMailer->messages[0];
+if (!str_contains($inviteMail['html'], 'Hallo &lt;Trainer&gt;')
+    || !str_contains($inviteMail['html'], 'font-size:14px;line-height:1.4')
+    || !str_contains($inviteMail['html'], 'Konto einrichten</a>')
+    || !str_contains($inviteMail['text'], '5 Tage gültig')) {
+    throw new RuntimeException('Invitations must use the shared layout and retain their information.');
+}
+$accountUsers->requestPasswordReset($recipient['email']);
+$resetMail = $accountMailer->messages[1];
+if (!str_contains($resetMail['html'], 'font-size:14px;line-height:1.4')
+    || !str_contains($resetMail['html'], 'Passwort zurücksetzen</a>')
+    || !str_contains($resetMail['html'], 'kannst du diese E-Mail ignorieren')
+    || !str_contains($resetMail['text'], 'einmal verwendbar')) {
+    throw new RuntimeException('Password reset messages must use the shared layout and retain their safety instructions.');
+}
+$pdo->prepare(
+    "INSERT INTO users (username, email, name, role, status) VALUES (?, ?, 'Admin', 'admin', 'active')"
+)->execute(["admin-{$trainerSuffix}", "admin-{$trainerSuffix}@example.test"]);
+$accountUsers->register("registration-{$trainerSuffix}@example.test", "registration-{$trainerSuffix}", '<Antrag>');
+$registrationMail = $accountMailer->messages[2];
+if (!str_contains($registrationMail['html'], '&lt;Antrag&gt;')
+    || !str_contains($registrationMail['html'], 'font-size:14px;line-height:1.4')
+    || !str_contains($registrationMail['html'], 'Registrierungen bearbeiten</a>')
+    || !str_contains($registrationMail['text'], '5 Tage gültig')) {
+    throw new RuntimeException('Registration messages must use the shared layout and retain their details.');
+}
+$requestId = (int) $pdo->query("SELECT id FROM registration_requests WHERE username = " . $pdo->quote("registration-{$trainerSuffix}"))->fetchColumn();
+$accountUsers->rejectRegistration($requestId);
+$rejectionMail = $accountMailer->messages[3];
+if (!str_contains($rejectionMail['html'], 'padding:16px;margin:0 0 14px;background:#f5f4f2')
+    || !str_contains($rejectionMail['html'], 'deine Registrierungsanfrage wurde leider abgelehnt')
+    || !str_contains($rejectionMail['text'], 'Verwalter oder Admin')) {
+    throw new RuntimeException('Registration rejections must use the shared layout and retain their wording.');
+}
+$beforeLegacy = count($mailer->messages);
+$service->notify(
+    $recipient, 'Alte Spielanfrage', 'Alte Spielanfrage', 'pitch',
+    BookingNotificationService::matchRequestBody('Spiel / Alt', [['Gegner', '<Alt>']]),
+    $future(1)
+);
+$legacyMail = $mailer->messages[$beforeLegacy];
+if (!str_contains($legacyMail['html'], 'Kategorie</td><td style="padding:2px 0;font-size:16px;font-weight:bold">Spiel / Alt')
+    || !str_contains($legacyMail['html'], '&lt;Alt&gt;')
+    || !str_contains($legacyMail['text'], 'Gegner: <Alt>')) {
+    throw new RuntimeException('Queued match notifications must remain readable after the layout change.');
+}
+$digestIntro = 'hier ist eine Übersicht über neue und geänderte Termine:';
+$creationIntro = 'Ein Termin wurde für deine Mannschaft angelegt.';
+$specialRecipient = $recipient;
+$specialRecipient['name'] = '<Trainer>';
+$creationBody = BookingNotificationService::noticeBody($creationIntro, [
+    ['Kategorie', 'Training / U12'], ['Hinweis', $creationIntro],
+]);
+$beforeUrgentCreation = count($mailer->messages);
+$service->notify($specialRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch', $creationBody, $future(1));
+$urgentCreation = $mailer->messages[$beforeUrgentCreation];
+if (!str_contains($urgentCreation['text'], "Hallo <Trainer>,\n\n" . $creationIntro)
+    || str_contains($urgentCreation['text'], $digestIntro)
+    || !str_contains($urgentCreation['html'], '<p style="margin:0 0 10px">' . $creationIntro . '</p>')) {
+    throw new RuntimeException('Urgent booking messages must retain their original introduction.');
+}
+$service->notify($specialRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch', $creationBody, $future(72));
+$service->notify($specialRecipient, 'Buchung geändert', 'Buchung geändert', 'pitch',
+    BookingNotificationService::noticeBody('Die Buchung wurde geändert.', [['Kategorie', 'Spiel / U12']]), $future(72));
+$service->notify($specialRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch',
+    $creationIntro . "\n\nKategorie: Alt", $future(72));
+$beforeGroupedDigest = count($mailer->messages);
+$service->sendDigestNow();
+$groupedDigest = $mailer->messages[$beforeGroupedDigest];
+if (!str_contains($groupedDigest['text'], "Hallo <Trainer>,\n\n" . $digestIntro . "\n\n")
+    || !str_contains($groupedDigest['html'], 'Hallo &lt;Trainer&gt;,</p><p style="font-size:16px;margin:0 0 20px">' . $digestIntro . '</p>')
+    || str_contains($groupedDigest['html'], '<p style="margin:0 0 10px">' . $creationIntro . '</p>')
+    || !str_contains($groupedDigest['html'], 'Hinweis</td><td style="padding:2px 0">' . $creationIntro . '</td>')
+    || !str_contains($groupedDigest['text'], 'Kategorie: Alt')
+    || !str_contains($groupedDigest['text'], 'Die Buchung wurde geändert.')) {
+    throw new RuntimeException('Grouped digests must use the shared greeting and omit only the redundant creation introduction.');
+}
+$service->notify($specialRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch', $creationBody, $future(72));
+$beforeSingleDigest = count($mailer->messages);
+$service->sendDigestNow();
+$singleDigest = $mailer->messages[$beforeSingleDigest];
+if (!str_contains($singleDigest['text'], $digestIntro . "\n\nKategorie: Training / U12")
+    || str_contains($singleDigest['html'], '<p style="margin:0 0 10px">' . $creationIntro . '</p>')) {
+    throw new RuntimeException('Single-entry digests must use the same greeting without a redundant introduction.');
+}
+$insertTrainer->execute([
+    'email' => "scheduled-{$trainerSuffix}@example.test",
+    'username' => "scheduled-{$trainerSuffix}",
+    'name' => 'Trainer',
+]);
+$scheduledRecipient = [
+    'id' => (int) $pdo->lastInsertId(),
+    'email' => "scheduled-{$trainerSuffix}@example.test",
+    'name' => 'Trainer',
+];
+$service->notify($scheduledRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch', $creationBody, $future(72));
+$pdo->prepare("UPDATE booking_notifications SET digest_at = :due WHERE recipient_id = :recipient AND status = 'pending'")
+    ->execute(['due' => $future(-1), 'recipient' => $scheduledRecipient['id']]);
+$beforeScheduledDigest = count($mailer->messages);
+$service->processScheduled();
+$scheduledDigest = $mailer->messages[$beforeScheduledDigest];
+if (!str_contains($scheduledDigest['text'], "Hallo Trainer,\n\n" . $digestIntro . "\n\nKategorie: Training / U12")
+    || str_contains($scheduledDigest['html'], '<p style="margin:0 0 10px">' . $creationIntro . '</p>')) {
+    throw new RuntimeException('Scheduled digests must use the shared greeting and omit the creation introduction.');
+}
+$tokenBefore = (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM booking_access_tokens')->fetchColumn();
+$service->notify($recipient, 'Neue Änderungsanfrage', 'Neue Änderungsanfrage', 'pitch',
+    'Änderungsanfrage', $future(1), $created['occurrence_id'], true);
+$targetQuery = $pdo->prepare(
+    'SELECT target_occurrence_id FROM booking_access_tokens WHERE id > ? AND user_id = ? ORDER BY id DESC LIMIT 1'
+);
+$targetQuery->execute([$tokenBefore, $recipient['id']]);
+$changeLink = $targetQuery->fetch(PDO::FETCH_ASSOC);
+if ($changeLink === false || $changeLink['target_occurrence_id'] !== null) {
+    throw new RuntimeException('Change-request links must continue to open the request dashboard.');
+}
+$decidedRequests = [];
+foreach ([
+    ['training', 'pitch', $resourceId, 'approved'],
+    ['bus', 'bus', $vehicleId, 'rejected'],
+] as $index => [$type, $mode, $resource, $decision]) {
+    $when = $start->modify('+' . (90 + $index) . ' days');
+    $request = $bookingService->create([
+        'event_type' => $type, 'resource_mode' => $mode, 'resource_ids' => [$resource],
+        'team_id' => (string) $teamId, 'title' => 'Linkziel ' . $decision,
+        'starts_at' => $when->format('Y-m-d\TH:i'),
+        'ends_at' => $when->modify('+90 minutes')->format('Y-m-d\TH:i'),
+        'frequency' => 'none',
+    ], ['id' => $trainerId, 'role' => 'trainer']);
+    $assignmentIds = $bookingService->pendingSeriesAssignmentIds(
+        $request['occurrence_id'], ['id' => $recipient['id'], 'role' => 'manager']
+    );
+    if ($decision === 'approved') {
+        $bookingService->approve($assignmentIds, ['id' => $recipient['id'], 'role' => 'manager']);
+    } else {
+        $bookingService->reject($assignmentIds, ['id' => $recipient['id'], 'role' => 'manager'], 'Test');
+    }
+    $decidedRequests[$decision] = $request;
+}
+$beforeDecisionDigest = count($mailer->messages);
+$service->sendDigestNow();
+$decisionMails = array_values(array_filter(
+    array_slice($mailer->messages, $beforeDecisionDigest),
+    static fn(array $message): bool => $message['recipient'] === "trainer-{$trainerSuffix}@example.test"
+));
+if (count($decisionMails) !== 1 || preg_match_all(
+    '/[?&]page=booking-access&token=([a-f0-9]{64})/', $decisionMails[0]['text'], $links
+) !== 2) {
+    throw new RuntimeException('The trainer digest must contain both decision links.');
+}
+$tokenTarget = $pdo->prepare('SELECT target_occurrence_id FROM booking_access_tokens WHERE token_hash = ?');
+$linkedOccurrences = [];
+foreach ($links[1] as $token) {
+    $tokenTarget->execute([App\Security::tokenHash($token)]);
+    $linkedOccurrences[] = (int) $tokenTarget->fetchColumn();
+}
+sort($linkedOccurrences);
+$expectedOccurrences = array_map(static fn(array $request): int => (int) $request['occurrence_id'], $decidedRequests);
+sort($expectedOccurrences);
+if ($linkedOccurrences !== $expectedOccurrences) {
+    throw new RuntimeException('Approval and rejection links must target their own decided request occurrences.');
+}
+$trainerActor = ['id' => $trainerId, 'role' => 'trainer'];
+$foreignTrainer = ['id' => $scheduledRecipient['id'], 'role' => 'trainer'];
+foreach ($decidedRequests as $decision => $request) {
+    $id = (int) $request['occurrence_id'];
+    $linkDetails = $bookingService->requestLinkDetails($id, $trainerActor);
+    if ($linkDetails === null || $linkDetails['status'] !== ($decision === 'approved' ? 'confirmed' : 'rejected')
+        || $bookingService->requestLinkDetails($id, $foreignTrainer) !== null) {
+        throw new RuntimeException('Decision links must expose the correct request only to an authorized trainer.');
+    }
+    $page = $bookingService->requestPageForOccurrence($id, $trainerActor, true, 1);
+    $listing = $bookingService->requests($trainerActor, true, $page ?? 1, 1, $id);
+    if ($page === null || !in_array((string) $id, explode(',', (string) ($listing['items'][0]['occurrence_ids'] ?? '')), true)) {
+        throw new RuntimeException('The decided request must be present on its linked overview page.');
+    }
+}
+$rejectedId = (int) $decidedRequests['rejected']['occurrence_id'];
+$rangeStart = $start->modify('+91 days -1 day')->format(DATE_ATOM);
+$rangeEnd = $start->modify('+91 days +1 day')->format(DATE_ATOM);
+$normalEvents = $bookingService->events($rangeStart, $rangeEnd, 'bus', false, true, $trainerActor, true);
+$focusedEvents = $bookingService->events($rangeStart, $rangeEnd, 'bus', false, true, $trainerActor, true, $rejectedId);
+if (array_filter($normalEvents, static fn(array $event): bool => $event['occurrence_id'] === $rejectedId)
+    || !array_filter($focusedEvents, static fn(array $event): bool =>
+        $event['occurrence_id'] === $rejectedId && $event['status'] === 'rejected'
+    )) {
+    throw new RuntimeException('A rejected request must appear only as an explicitly focused calendar item.');
+}
+try {
+    $bookingService->events($rangeStart, $rangeEnd, 'bus', false, true, $foreignTrainer, true, $rejectedId);
+    throw new RuntimeException('A different trainer must not focus the rejected request.');
+} catch (RuntimeException $exception) {
+    if ($exception->getMessage() !== 'Die Buchungsanfrage wurde nicht gefunden.') {
+        throw $exception;
+    }
+}
+$oldStart = (new DateTimeImmutable('-4 months', $zone))->setTime(16, 0);
+$pdo->prepare('UPDATE booking_occurrences SET starts_at = ?, ends_at = ? WHERE id = ?')->execute([
+    App\Recurrence::toDatabase($oldStart), App\Recurrence::toDatabase($oldStart->modify('+90 minutes')),
+    $decidedRequests['approved']['occurrence_id'],
+]);
+$oldId = (int) $decidedRequests['approved']['occurrence_id'];
+$oldPage = $bookingService->requestPageForOccurrence($oldId, $trainerActor, true, 1);
+$oldListing = $bookingService->requests($trainerActor, true, $oldPage ?? 1, 1, $oldId);
+if ($oldPage === null || !in_array((string) $oldId, explode(',', (string) ($oldListing['items'][0]['occurrence_ids'] ?? '')), true)) {
+    throw new RuntimeException('An explicitly linked older request must remain visible despite the normal cutoff.');
+}
+$socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
+if ($socket === false) {
+    throw new RuntimeException('Could not reserve a local test port.');
+}
+$address = stream_socket_get_name($socket, false);
+fclose($socket);
+$log = tmpfile();
+$server = proc_open([PHP_BINARY, '-S', $address, __DIR__ . '/decision-links-router.php'],
+    [['pipe', 'r'], $log, $log], $serverPipes);
+if (!is_resource($server)) {
+    throw new RuntimeException('Could not start the local link test server.');
+}
+fclose($serverPipes[0]);
+try {
+    $ready = false;
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        $probe = @stream_socket_client('tcp://' . $address, $errorCode, $errorMessage, 0.1);
+        if ($probe !== false) {
+            fclose($probe);
+            $ready = true;
+            break;
+        }
+        usleep(100000);
+    }
+    if (!$ready) {
+        throw new RuntimeException('The local link test server did not start.');
+    }
+    $httpGet = static function (string $path, string $cookie = '') use ($address): array {
+        $context = stream_context_create(['http' => [
+            'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 5,
+            'header' => $cookie === '' ? '' : 'Cookie: ' . $cookie . "\r\n",
+        ]]);
+        $body = file_get_contents('http://' . $address . $path, false, $context);
+        if ($body === false) {
+            throw new RuntimeException('The local link test request failed.');
+        }
+        return [$body, $http_response_header];
+    };
+    foreach ($links[1] as $token) {
+        $tokenTarget->execute([App\Security::tokenHash($token)]);
+        $id = (int) $tokenTarget->fetchColumn();
+        [, $headers] = $httpGet('/?page=booking-access&token=' . $token);
+        $location = '';
+        $cookie = '';
+        foreach ($headers as $header) {
+            if (str_starts_with(strtolower($header), 'location: ')) {
+                $location = trim(substr($header, 10));
+            } elseif (preg_match('/^Set-Cookie:\s*([^;]+)/i', $header, $match)) {
+                $cookie = $match[1];
+            }
+        }
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+        if (!str_contains($headers[0], '303') || ($query['requests'] ?? '') !== 'all'
+            || (int) ($query['request_id'] ?? 0) !== $id || $cookie === '') {
+            throw new RuntimeException('A decision link must select the correct page and include completed requests: '
+                . $headers[0] . ', redirect=' . preg_replace('/token=[^&]+/', 'token=<REDACTED>', $location)
+                . ', cookie=' . ($cookie === '' ? 'missing' : 'set') . '.');
+        }
+        [$dashboard] = $httpGet($location, $cookie);
+        if (!str_contains($dashboard, 'data-occurrence-ids="' . $id . '"')) {
+            throw new RuntimeException('The decision link must render its request in the overview.');
+        }
+        [$details] = $httpGet('/?api=booking-link-details&occurrence_id=' . $id, $cookie);
+        $details = json_decode($details, true, 512, JSON_THROW_ON_ERROR);
+        if (($details['request']['occurrence_id'] ?? null) !== $id) {
+            throw new RuntimeException('The link details endpoint must accept the request owner.');
+        }
+    }
+} finally {
+    proc_terminate($server);
+    proc_close($server);
+    fclose($log);
+}
+foreach ($decidedRequests as $request) {
+    $pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$request['group_id']]);
+}
+$pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$scheduledRecipient['id']]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id IN (:vehicle, :without_team)')
+    ->execute(['vehicle' => $vehicle['group_id'], 'without_team' => $withoutTeam['group_id']]);
+$pdo->prepare('DELETE FROM resources WHERE id = :id')->execute(['id' => $vehicleId]);
+$pdo->prepare('DELETE FROM booking_groups WHERE id = :id')->execute(['id' => $created['group_id']]);
+$pdo->prepare('DELETE FROM resources WHERE id = :id')->execute(['id' => $resourceId]);
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute(['id' => $trainerId]);
+$pdo->prepare('DELETE FROM teams WHERE id = :id')->execute(['id' => $teamId]);
+
+$cleanup = $pdo->prepare('DELETE FROM users WHERE id = :id');
+$cleanup->execute(['id' => $recipient['id']]);
+
+echo "Booking notification checks passed.\n";

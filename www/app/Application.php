@@ -15,6 +15,7 @@ final class Application
     private TeamService $teams;
     private BookingTypeService $bookingTypes;
     private BookingService $bookings;
+    private BookingNotificationService $notifications;
     private DatabaseSetup $databaseSetup;
     private string $csrf;
 
@@ -30,6 +31,7 @@ final class Application
         $this->resources = new ResourceService($pdo);
         $this->teams = new TeamService($pdo);
         $this->bookingTypes = new BookingTypeService($pdo);
+        $this->notifications = new BookingNotificationService($pdo, $mailer, $config);
         $this->bookings = new BookingService($pdo, $mailer, $config, $this->bookingTypes);
         $this->csrf = Security::csrfToken();
     }
@@ -81,18 +83,22 @@ final class Application
                     'message' => 'Du bist als ' . $user['email'] . ' angemeldet.',
                 ];
                 if ($occurrenceId !== null) {
-                    $request = $this->bookings->requestLinkDetails($occurrenceId);
+                    $request = $this->bookings->requestLinkDetails($occurrenceId, $user);
                     if ($request === null) {
                         $flash = [
                             'type' => 'warning',
                             'message' => 'Diese Buchungsanfrage wurde inzwischen gelöscht.',
                         ];
                     } else {
+                        $includeClosed = $request['status'] !== 'pending';
                         $requestPage = $this->bookings->requestPageForOccurrence(
                             $occurrenceId,
                             $user,
-                            false
+                            $includeClosed
                         );
+                        if ($includeClosed) {
+                            $target .= '&requests=all';
+                        }
                         if ($requestPage !== null) {
                             $target .= '&requests_page=' . $requestPage;
                         }
@@ -355,7 +361,8 @@ final class Application
                     $includePrivate,
                     $user !== null,
                     $user,
-                    $user !== null
+                    $user !== null,
+                    isset($_GET['focus_request']) ? $this->positiveId($_GET['focus_request']) : null
                 ),
                 JSON_THROW_ON_ERROR
             );
@@ -454,12 +461,21 @@ final class Application
             return;
         }
 
+        if ($api === 'booking-notifications-preview' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $this->requireRole(['admin', 'manager']);
+            echo json_encode(['emails' => $this->notifications->manualDeliveryPreview()], JSON_THROW_ON_ERROR);
+            return;
+        }
+
         if ($api === 'request-dashboard' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             $actor = $this->requireRole(['admin', 'manager', 'trainer']);
             $includeClosedRequests = ($_GET['requests'] ?? '') === 'all';
             $requestPage = filter_var($_GET['requests_page'] ?? 1, FILTER_VALIDATE_INT);
             $requestPage = $requestPage === false || $requestPage < 1 ? 1 : $requestPage;
-            $requestListing = $this->bookings->requests($actor, $includeClosedRequests, $requestPage);
+            $focusRequest = filter_var($_GET['request_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $requestListing = $this->bookings->requests(
+                $actor, $includeClosedRequests, $requestPage, 10, $focusRequest === false ? null : $focusRequest
+            );
             $requestBaseUrl = ($_GET['page'] ?? '') === 'dashboard' ? '/?page=dashboard' : '/';
             echo json_encode([
                 'html' => Views::dashboard(
@@ -474,7 +490,10 @@ final class Application
                     $requestListing['page_count'],
                     $requestListing['page_size'],
                     $requestBaseUrl,
-                    $this->bookings->changeRequests($actor, $includeClosedRequests)
+                    $this->bookings->changeRequests($actor, $includeClosedRequests),
+                    in_array($actor['role'], ['admin', 'manager'], true)
+                        ? $this->notifications->pendingMailCount()
+                        : 0
                 ),
             ], JSON_THROW_ON_ERROR);
             return;
@@ -499,10 +518,10 @@ final class Application
         }
 
         if ($api === 'booking-link-details' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
-            $this->requireRole(['admin', 'manager']);
+            $actor = $this->requireRole(['admin', 'manager', 'trainer']);
             echo json_encode([
                 'request' => $this->bookings->requestLinkDetails(
-                    $this->positiveId($_GET['occurrence_id'] ?? null)
+                    $this->positiveId($_GET['occurrence_id'] ?? null), $actor
                 ),
             ], JSON_THROW_ON_ERROR);
             return;
@@ -710,7 +729,8 @@ final class Application
                     (string) ($_POST['name'] ?? ''),
                     (string) ($_POST['role'] ?? ''),
                     '',
-                    $this->postedIds('team_ids')
+                    $this->postedIds('team_ids'),
+                    !isset($_POST['booking_notifications_present']) || isset($_POST['booking_notifications_enabled'])
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Einladung wurde versendet.'];
                 $this->redirect('/?page=users');
@@ -724,7 +744,8 @@ final class Application
                     (string) ($_POST['password'] ?? ''),
                     (string) ($_POST['password_confirm'] ?? ''),
                     '',
-                    $this->postedIds('team_ids')
+                    $this->postedIds('team_ids'),
+                    !isset($_POST['booking_notifications_present']) || isset($_POST['booking_notifications_enabled'])
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Der Benutzer ohne E-Mail-Adresse wurde angelegt.'];
                 $this->redirect('/?page=users');
@@ -736,7 +757,8 @@ final class Application
                     (string) ($_POST['email'] ?? ''),
                     (string) ($_POST['name'] ?? ''),
                     '',
-                    $this->postedIds('team_ids')
+                    $this->postedIds('team_ids'),
+                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Daten wurden gespeichert.'];
                 $this->redirect('/');
@@ -773,7 +795,8 @@ final class Application
                     (string) ($_POST['status'] ?? ''),
                     (int) $actor['id'],
                     '',
-                    $this->postedIds('team_ids')
+                    $this->postedIds('team_ids'),
+                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Benutzerdaten wurden gespeichert.'];
                 $this->redirect('/?page=users');
@@ -1001,12 +1024,13 @@ final class Application
                     $allDates
                 );
                 $_SESSION['_flash'] = [
-                    'type' => 'success',
-                    'message' => $result['affected'] === 0
+                    'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
+                    'message' => ($result['affected'] === 0
                         ? ($allDates ? 'Es wurden keine Termine gefunden.' : 'Im gewählten Zeitraum wurden keine passenden Termine gefunden.')
                         : 'Die Löschung betrifft ' . $result['affected'] . ' Termin(e). '
                             . $result['assignments'] . ' Platz-/Fahrzeugzuordnung(en) wurden gelöscht. '
-                            . 'Es wurden keine E-Mails versendet.',
+                            . 'Es wurden keine E-Mails versendet.')
+                        . ($result['mail_errors'] !== [] ? ' Vorgemerkte Benachrichtigungen konnten nicht aktualisiert werden.' : ''),
                 ];
                 $this->redirect('/');
 
@@ -1102,6 +1126,21 @@ final class Application
                 ];
                 $this->redirect('/');
 
+            case 'booking-notifications-send':
+                $this->requireRole(['admin', 'manager']);
+                $result = $this->notifications->sendDigestNow();
+                $message = $result['sent_recipients'] === 0
+                    ? 'Es wurden keine ausstehenden Benachrichtigungen versendet.'
+                    : 'Benachrichtigungsmails an ' . $result['sent_recipients'] . ' Empfänger versendet.';
+                if ($result['errors'] !== []) {
+                    $message .= ' ' . count($result['errors']) . ' Versand(e) sind fehlgeschlagen und bleiben zum erneuten Versuch vorgemerkt.';
+                }
+                $_SESSION['_flash'] = [
+                    'type' => $result['errors'] !== [] ? 'warning' : 'success',
+                    'message' => $message,
+                ];
+                $this->redirect('/?page=dashboard');
+
             default:
                 http_response_code(404);
                 echo 'Aktion nicht gefunden.';
@@ -1128,9 +1167,15 @@ final class Application
                 $includeClosedRequests = ($_GET['requests'] ?? '') === 'all';
                 $requestPage = filter_var($_GET['requests_page'] ?? 1, FILTER_VALIDATE_INT);
                 $requestPage = $requestPage === false || $requestPage < 1 ? 1 : $requestPage;
+                $focusRequest = filter_var($_GET['request_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                 $requestListing = $user !== null && in_array($user['role'], ['admin', 'manager', 'trainer'], true)
-                    ? $this->bookings->requests($user, $includeClosedRequests, $requestPage)
+                    ? $this->bookings->requests(
+                        $user, $includeClosedRequests, $requestPage, 10, $focusRequest === false ? null : $focusRequest
+                    )
                     : ['items' => [], 'total' => 0, 'page' => 1, 'page_count' => 1, 'page_size' => 10];
+                $pendingMailCount = $user !== null && in_array($user['role'], ['admin', 'manager'], true)
+                    ? $this->notifications->pendingMailCount()
+                    : 0;
                 $requestBaseUrl = $page === 'dashboard' ? '/?page=dashboard' : '/';
                 $content = Views::calendar(
                     $user,
@@ -1144,7 +1189,8 @@ final class Application
                     $requestListing['page_size'],
                     $requestBaseUrl,
                     $bookingTypes,
-                    $user !== null ? $this->bookings->changeRequests($user, $includeClosedRequests) : []
+                    $user !== null ? $this->bookings->changeRequests($user, $includeClosedRequests) : [],
+                    $pendingMailCount
                 );
                 $clientData = [
                     'showAllRequests' => $includeClosedRequests,
@@ -1210,7 +1256,9 @@ final class Application
                     $this->users->all(),
                     $this->csrf,
                     (int) $user['id'],
-                    '',
+                    is_array($flash) && ($flash['type'] ?? '') === 'danger'
+                        && in_array((string) ($_GET['form'] ?? ''), ['invite', 'create'], true)
+                        ? (string) ($flash['message'] ?? '') : '',
                     (string) ($_GET['form'] ?? ''),
                     $this->teams->all(true)
                 );

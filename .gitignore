@@ -6,6 +6,7 @@
 /out/
 /.infinityfree-deploy/
 /www/config/hosting.php
+/www/config/scheduler.lock
 /www/config/.env.example
 /www/storage/*
 !/www/storage/.htaccess

@@ -570,10 +570,10 @@ foreach ($messages as $message) {
     $name = ucfirst($role);
     expect(str_contains($decoded, "Hallo {$name} Nachname,")
         && str_contains($decoded, "Hallo {$name} Nachname,\n\neine neue Buchungsanfrage wartet auf Bearbeitung.")
-        && str_contains($decoded, '</p><p style="color:#514c48;margin:0 0 24px">eine neue Buchungsanfrage')
+        && str_contains($decoded, '<p style="margin:0 0 10px">eine neue Buchungsanfrage')
         && str_contains($decoded, 'aria-label="Platzbelegung"') && str_contains($decoded, 'Interne &lt;Notiz&gt;')
-        && str_contains($decoded, 'Interne <Notiz>') && str_contains($decoded, "Datum: 10.01.2038\nUhrzeit: 10:00 – 11:30 Uhr")
-        && preg_match('/>Datum<\/td><td>10\.01\.2038<\/td><\/tr><tr><td[^>]*>Uhrzeit<\/td><td>10:00 – 11:30 Uhr<\/td>/', $decoded) === 1,
+        && str_contains($decoded, 'Interne <Notiz>') && str_contains($decoded, 'Datum / Uhrzeit: 10.01.2038, 10:00 – 11:30 Uhr')
+        && preg_match('/>Datum \/ Uhrzeit<\/td><td[^>]*>10\.01\.2038, 10:00 – 11:30 Uhr<\/td>/', $decoded) === 1,
         'Approver emails must include the pitch icon, escaped multiline notes and the actual end date.');
 }
 $assertLogin($route('booking-access', $approverTokens['manager'], $actors['manager']['id']), $actors['manager']['id'], 'manager');
@@ -587,8 +587,8 @@ $trainerToken = $assertBookingMail($messages[0], $actors['trainer']['id'], 'trai
 expect(str_contains(quoted_printable_decode($messages[0]), 'Interne &lt;Notiz&gt;'), 'Authenticated requesters must receive internal notes.');
 $approvalMail = str_replace("\r\n", "\n", quoted_printable_decode($messages[0]));
 expect(str_contains($approvalMail, "Hallo Trainer Nachname,\n\ndeine Buchungsanfrage wurde freigegeben.")
-    && str_contains($approvalMail, "Datum: 10.01.2038\nUhrzeit: 10:00 – 11:30 Uhr"),
-    'Requester notifications must use the first name, lowercase introduction and separate date and time.');
+    && str_contains($approvalMail, 'Datum / Uhrzeit: 10.01.2038, 10:00 – 11:30 Uhr'),
+    'Requester notifications must use the first name, lowercase introduction and combined date and time.');
 $confirmed = $bookings->editableOccurrence((int) $created['occurrence_id'], $actors['trainer']);
 $changeInput = [
     'event_type' => $confirmed['event_type'], 'resource_mode' => $confirmed['resource_mode'],
@@ -731,7 +731,7 @@ $messages = $capture(static fn(): array => $bookings->approve([$cabinAssignment]
 $decoded = quoted_printable_decode($messages[0]);
 expect(str_contains($decoded, 'Kabinen') && str_contains($decoded, 'Kabinenhinweis')
     && str_contains($decoded, 'Wiederholung') && str_contains($decoded, '2 Termine')
-    && str_contains($decoded, 'Datum (erster betroffener Termin): 01.02.2038')
+    && str_contains($decoded, "Datum: 01.02.2038\n(erster Termin)")
     && str_contains($decoded, 'Uhrzeit: 10:00 – 11:00 Uhr'),
     'Approval emails must include cabins, internal notes and recurrence details.');
 $events = $bookings->events('2038-02-01', '2038-02-02', 'cabin', true, true, $actors['manager'], true);
@@ -774,10 +774,11 @@ $assertInvitationLayout = static function (string $message, string $heading): vo
         'The invitation subject must match its intended wording.');
     expect(str_contains($decoded, 'Content-Type: text/html') && str_contains($decoded, 'Content-Type: text/plain')
         && str_contains($decoded, 'aria-label="Einladung"') && str_contains($decoded, 'background:#141210')
-        && str_contains($decoded, 'background:#e1141b') && str_contains($decoded, '</span> ' . $heading . '</h1>')
+        && str_contains($decoded, 'color:#e1141b;font-weight:bold') && str_contains($decoded, '</span> ' . $heading . '</h1>')
         && str_contains($decoded, '&lt;Invitee&gt;') && str_contains($decoded, '<Invitee>')
         && str_contains($decoded, "Hallo <Invitee>,\n\nrichte dein Konto")
-        && str_contains($decoded, 'Hallo &lt;Invitee&gt;,</p><p style="color:#514c48;margin:0 0 24px">richte')
+        && str_contains($decoded, 'Hallo &lt;Invitee&gt;,</p><div style="padding:16px;')
+        && str_contains($decoded, '<p style="margin:0 0 10px">richte')
         && str_contains($decoded, 'email-link-invitee') && str_contains($decoded, '5 Tage'),
         'Invitations must include the styled layout, escaped recipient, username and link expiry in both formats.');
 };
@@ -809,9 +810,10 @@ expect($replayed['user_id'] === $actors['admin']['id'] && $replayed['error'] && 
 $messages = $capture(static fn() => $users->requestPasswordReset('trainer@example.test'));
 expect(str_contains(quoted_printable_decode($messages[0]), 'aria-label="Passwort"'), 'Password reset emails must show a password icon.');
 $resetMail = str_replace("\r\n", "\n", quoted_printable_decode($messages[0]));
-expect(str_contains($resetMail, 'background:#141210') && str_contains($resetMail, 'background:#e1141b')
+expect(str_contains($resetMail, 'background:#141210') && str_contains($resetMail, 'color:#e1141b;font-weight:bold')
     && str_contains($resetMail, "Hallo Trainer Nachname,\n\nsetze dein Passwort")
-    && str_contains($resetMail, 'Hallo Trainer Nachname,</p><p style="color:#514c48;margin:0 0 24px">über')
+    && str_contains($resetMail, 'Hallo Trainer Nachname,</p><div style="padding:16px;')
+    && str_contains($resetMail, '<p style="margin:0 0 10px">über')
     && str_contains($resetMail, '5 Tage gültig') && str_contains($resetMail, 'einmal verwendbar'),
     'Password reset emails must use the booking layout and describe the link lifetime in both alternatives.');
 $resetToken = $link($messages[0], 'reset');
@@ -863,7 +865,8 @@ foreach ($messages as $message) {
     $decoded = str_replace("\r\n", "\n", quoted_printable_decode($message));
     $adminName = str_contains($message, 'To: admin@example.test') ? 'Admin Nachname' : 'Second';
     expect(str_contains($decoded, "Hallo {$adminName},\n\neine neue Registrierungsanfrage")
-        && str_contains($decoded, "Hallo {$adminName},</p><p style=\"color:#514c48;margin:0 0 24px\">eine neue Registrierungsanfrage"),
+        && str_contains($decoded, "Hallo {$adminName},</p><div style=\"padding:16px;")
+        && str_contains($decoded, '<p style="margin:0 0 10px">eine neue Registrierungsanfrage'),
         'Registration notifications must address administrators by name and continue lowercase.');
     expect(str_contains($decoded, '&lt;New&gt; Manager &amp; Team') && str_contains($decoded, 'new-manager@example.test')
         && str_contains($decoded, 'new-manager') && str_contains($decoded, '?page=registration-access')
@@ -883,7 +886,7 @@ foreach ($messages as $message) {
     expect($expiredRegistrationLink['error'] && $expiredRegistrationLink['user_id'] === null,
         'Expired registration links must be rejected without logging in.');
     expect(str_contains($decoded, 'Content-Type: text/plain') && str_contains($decoded, 'Content-Type: text/html')
-        && str_contains($decoded, 'background:#141210') && str_contains($decoded, 'background:#e1141b')
+        && str_contains($decoded, 'background:#141210') && str_contains($decoded, 'color:#e1141b;font-weight:bold')
         && str_contains($decoded, 'Registrierungen bearbeiten') && str_contains($decoded, 'aria-label="Registrierung"'),
         'Each notification must contain both MIME parts and the booking email styling.');
     expect(!str_contains($decoded, 'notify-inactive@example.test'), 'Inactive administrators must not be notified.');

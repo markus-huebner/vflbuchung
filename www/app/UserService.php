@@ -10,7 +10,7 @@ final class UserService
 {
     public function __construct(
         private readonly PDO $pdo,
-        private readonly Mailer $mailer,
+        private readonly MailSender $mailer,
         private readonly Config $config
     ) {
     }
@@ -21,7 +21,8 @@ final class UserService
         string $name,
         string $role,
         string $teamName = '',
-        ?array $teamIds = null
+        ?array $teamIds = null,
+        bool $bookingNotificationsEnabled = true
     ): void
     {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
@@ -40,8 +41,8 @@ final class UserService
         }
         try {
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, name, team_name, role, status, invite_token_hash, invite_expires_at)
-                 VALUES (:email, :username, :name, :team_name, :role, 'invited', :token_hash, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY))"
+                "INSERT INTO users (email, username, name, team_name, role, status, invite_token_hash, invite_expires_at, booking_notifications_enabled)
+                 VALUES (:email, :username, :name, :team_name, :role, 'invited', :token_hash, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY), :notifications)"
             );
             $statement->execute([
                 'email' => $email,
@@ -50,6 +51,7 @@ final class UserService
                 'team_name' => $teamName,
                 'role' => $role,
                 'token_hash' => Security::tokenHash($token),
+                'notifications' => (int) $bookingNotificationsEnabled,
             ]);
 
             $userId = (int) $this->pdo->lastInsertId();
@@ -93,17 +95,13 @@ final class UserService
             $email,
             $subject,
             Mailer::header($heading, 'invitation')
-            . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo '
-            . Security::escape($name) . ',</p><p style="color:#514c48;margin:0 0 24px">'
-            . 'richte dein Konto über den folgenden Link ein.</p>'
-            . '<div style="padding:20px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px;line-height:1.6">'
-            . 'Dein Benutzername: <strong>' . Security::escape($username) . '</strong><br>'
-            . 'Der Einladungslink ist 5 Tage gültig und kann nur einmal verwendet werden.</div>'
-            . '<div style="text-align:center;padding:26px 0 8px"><a href="' . Security::escape($url)
-            . '" style="display:inline-block;padding:13px 24px;background:#e1141b;color:#fff;'
-            . 'text-decoration:none;font-weight:bold;border-radius:999px">Konto einrichten</a></div></td></tr>'
-            . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
-            . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>',
+            . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 20px">Hallo '
+            . Security::escape($name) . ',</p>'
+            . Mailer::card('richte dein Konto über den folgenden Link ein.', [
+                ['Benutzername', $username],
+                ['Gültigkeit', 'Der Einladungslink ist 5 Tage gültig und kann nur einmal verwendet werden.'],
+            ], $url, 'Konto einrichten', true)
+            . '</td></tr>' . Mailer::footer(),
             "Hallo {$name},\n\nrichte dein Konto über diesen Link ein (5 Tage gültig, einmal verwendbar):\n{$url}\n\n"
             . "Dein Benutzername lautet: {$username}"
         );
@@ -180,20 +178,13 @@ final class UserService
                     (string) $admin['email'],
                     'Neue Registrierungsanfrage',
                     Mailer::header('Neue Registrierungsanfrage', 'registration')
-                    . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo '
-                    . Security::escape($adminName) . ',</p><p style="color:#514c48;margin:0 0 24px">'
-                    . 'eine neue Registrierungsanfrage wartet auf Bearbeitung.</p>'
-                    . '<div style="padding:20px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px">'
-                    . '<table role="presentation" cellspacing="0" cellpadding="0" style="font-size:14px;line-height:1.7;color:#16120f">'
-                    . '<tr><td style="padding-right:14px;color:#6f6863">Name</td><td>' . Security::escape($name) . '</td></tr>'
-                    . '<tr><td style="padding-right:14px;color:#6f6863">E-Mail</td><td>' . Security::escape($email) . '</td></tr>'
-                    . '<tr><td style="padding-right:14px;color:#6f6863">Benutzername</td><td>' . Security::escape($username) . '</td></tr>'
-                    . '</table></div><p>Der Link ist 5 Tage gültig. Die Anmeldung erfolgt wie gewohnt.</p>'
-                    . '<div style="text-align:center;padding:26px 0 8px"><a href="' . Security::escape($url)
-                    . '" style="display:inline-block;padding:13px 24px;background:#e1141b;color:#fff;'
-                    . 'text-decoration:none;font-weight:bold;border-radius:999px">Registrierungen bearbeiten</a></div></td></tr>'
-                    . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
-                    . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>',
+                    . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 20px">Hallo '
+                    . Security::escape($adminName) . ',</p>'
+                    . Mailer::card('eine neue Registrierungsanfrage wartet auf Bearbeitung.', [
+                        ['Name', $name], ['E-Mail', $email], ['Benutzername', $username],
+                        ['Gültigkeit', 'Der Link ist 5 Tage gültig. Die Anmeldung erfolgt wie gewohnt.'],
+                    ], $url, 'Registrierungen bearbeiten', true)
+                    . '</td></tr>' . Mailer::footer(),
                     "Hallo {$adminName},\n\neine neue Registrierungsanfrage wartet auf Bearbeitung.\n\nName: {$name}\nE-Mail: {$email}"
                     . "\nBenutzername: {$username}\n\nDer Link ist 5 Tage gültig. Die Anmeldung erfolgt wie gewohnt."
                     . "\nRegistrierungen bearbeiten: {$url}"
@@ -304,11 +295,10 @@ final class UserService
                 $request['email'],
                 'Deine Registrierungsanfrage',
                 Mailer::header('Registrierungsanfrage abgelehnt', 'registration')
-                . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo '
-                . Security::escape($name) . ',</p><p style="color:#514c48;margin:0">'
-                . 'deine Registrierungsanfrage wurde leider abgelehnt. Bei Fragen wende dich bitte an einen Verwalter oder Admin.</p></td></tr>'
-                . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
-                . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>',
+                . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 20px">Hallo '
+                . Security::escape($name) . ',</p>'
+                . Mailer::card('deine Registrierungsanfrage wurde leider abgelehnt. Bei Fragen wende dich bitte an einen Verwalter oder Admin.')
+                . '</td></tr>' . Mailer::footer(),
                 "Hallo {$name},\n\ndeine Registrierungsanfrage wurde leider abgelehnt. "
                 . 'Bei Fragen wende dich bitte an einen Verwalter oder Admin.'
             );
@@ -329,7 +319,8 @@ final class UserService
         string $password,
         string $passwordConfirmation,
         string $teamName = '',
-        ?array $teamIds = null
+        ?array $teamIds = null,
+        bool $bookingNotificationsEnabled = true
     ): void {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
             throw new RuntimeException('Diese Rolle kann nicht angelegt werden.');
@@ -346,8 +337,8 @@ final class UserService
         $this->pdo->beginTransaction();
         try {
             $statement = $this->pdo->prepare(
-                "INSERT INTO users (email, username, name, team_name, password_hash, role, status)
-                 VALUES (NULL, :username, :name, :team_name, :password_hash, :role, 'active')"
+                "INSERT INTO users (email, username, name, team_name, password_hash, role, status, booking_notifications_enabled)
+                 VALUES (NULL, :username, :name, :team_name, :password_hash, :role, 'active', :notifications)"
             );
             $statement->execute([
                 'username' => $username,
@@ -355,6 +346,7 @@ final class UserService
                 'team_name' => $teamName,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
                 'role' => $role,
+                'notifications' => (int) $bookingNotificationsEnabled,
             ]);
             if ($teamIds !== null) {
                 (new TeamService($this->pdo))->setUserTeams((int) $this->pdo->lastInsertId(), $teamIds);
@@ -443,16 +435,12 @@ final class UserService
             $email,
             'Passwort zurücksetzen',
             Mailer::header('Passwort zurücksetzen', 'password')
-            . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 8px">Hallo ' . Security::escape($name) . ',</p>'
-            . '<p style="color:#514c48;margin:0 0 24px">über den folgenden Link kannst du ein neues Passwort festlegen.</p>'
-            . '<div style="padding:20px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px;line-height:1.6">'
-            . 'Der Link ist 5 Tage gültig und kann nur einmal verwendet werden. '
-            . 'Wenn du das Zurücksetzen nicht angefordert hast, kannst du diese E-Mail ignorieren.</div>'
-            . '<div style="text-align:center;padding:26px 0 8px"><a href="' . Security::escape($url)
-            . '" style="display:inline-block;padding:13px 24px;background:#e1141b;color:#fff;'
-            . 'text-decoration:none;font-weight:bold;border-radius:999px">Passwort zurücksetzen</a></div></td></tr>'
-            . '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
-            . 'Automatische Benachrichtigung von Platz- und Busbelegung - VfL Kaufering</td></tr></table></td></tr></table></body></html>',
+            . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 20px">Hallo ' . Security::escape($name) . ',</p>'
+            . Mailer::card('über den folgenden Link kannst du ein neues Passwort festlegen.', [
+                ['Gültigkeit', 'Der Link ist 5 Tage gültig und kann nur einmal verwendet werden.'],
+                ['Hinweis', 'Wenn du das Zurücksetzen nicht angefordert hast, kannst du diese E-Mail ignorieren.'],
+            ], $url, 'Passwort zurücksetzen', true)
+            . '</td></tr>' . Mailer::footer(),
             "Hallo {$name},\n\nsetze dein Passwort über diesen Link zurück (5 Tage gültig, einmal verwendbar):\n{$url}"
             . "\n\nWenn du das Zurücksetzen nicht angefordert hast, kannst du diese E-Mail ignorieren."
         );
@@ -496,7 +484,7 @@ final class UserService
     public function all(): array
     {
         $users = $this->pdo->query(
-            'SELECT id, email, username, name, team_name, role, status, created_at, password_hash IS NOT NULL AS has_password
+            'SELECT id, email, username, name, team_name, role, status, created_at, booking_notifications_enabled, password_hash IS NOT NULL AS has_password
              FROM users WHERE is_initial_admin = 0 ORDER BY name, id'
         )->fetchAll();
         $assignments = (new TeamService($this->pdo))->assignments();
@@ -523,7 +511,8 @@ final class UserService
         string $status,
         int $actorId,
         string $teamName = '',
-        ?array $teamIds = null
+        ?array $teamIds = null,
+        ?bool $bookingNotificationsEnabled = null
     ): void {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
             throw new RuntimeException('Rolle ungültig.');
@@ -617,6 +606,9 @@ final class UserService
             if ($teamIds !== null) {
                 (new TeamService($this->pdo))->setUserTeams($id, $teamIds);
             }
+            if ($bookingNotificationsEnabled !== null) {
+                $this->setBookingNotifications($id, $bookingNotificationsEnabled);
+            }
             $this->pdo->commit();
         } catch (\PDOException $exception) {
             if ($this->pdo->inTransaction()) {
@@ -634,7 +626,7 @@ final class UserService
         }
     }
 
-    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = '', ?array $teamIds = null): void
+    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = '', ?array $teamIds = null, ?bool $bookingNotificationsEnabled = null): void
     {
         $email = AuthService::normalizeOptionalEmail($email);
         $name = AuthService::validateName($name);
@@ -656,6 +648,9 @@ final class UserService
             if ($teamIds !== null) {
                 (new TeamService($this->pdo))->setUserTeams($userId, $teamIds);
             }
+            if ($bookingNotificationsEnabled !== null) {
+                $this->setBookingNotifications($userId, $bookingNotificationsEnabled);
+            }
             $this->pdo->commit();
         } catch (\PDOException $exception) {
             if ($this->pdo->inTransaction()) {
@@ -670,6 +665,18 @@ final class UserService
                 $this->pdo->rollBack();
             }
             throw $exception;
+        }
+    }
+
+    private function setBookingNotifications(int $userId, bool $enabled): void
+    {
+        $this->pdo->prepare('UPDATE users SET booking_notifications_enabled = :enabled WHERE id = :id')
+            ->execute(['enabled' => (int) $enabled, 'id' => $userId]);
+        if (!$enabled) {
+            $this->pdo->prepare(
+                "UPDATE booking_notifications SET status = 'cancelled', claimed_at = NULL
+                 WHERE recipient_id = :id AND status IN ('pending', 'sending')"
+            )->execute(['id' => $userId]);
         }
     }
 

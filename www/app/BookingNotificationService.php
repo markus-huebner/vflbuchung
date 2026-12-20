@@ -1,0 +1,723 @@
+<?php
+declare(strict_types=1);
+
+namespace App;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use PDO;
+use Throwable;
+
+final class BookingNotificationService
+{
+    private const TIME_ZONE = 'Europe/Berlin';
+    private const URGENCY_HOURS = 48;
+    private const MATCH_REQUEST_PREFIX = "match-request-v1\n";
+    private const NOTICE_PREFIX = "booking-notice-v1\n";
+    private const CHANGE_REQUEST_HEADINGS = [
+        'Neue Änderungsanfrage', 'Änderungsanfrage geändert',
+        'Neue Stornierungsanfrage', 'Stornierungsanfrage geändert',
+    ];
+
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly MailSender $mailer,
+        private readonly Config $config
+    ) {
+    }
+
+    public static function matchRequestBody(string $title, array $fields): string
+    {
+        return self::MATCH_REQUEST_PREFIX . json_encode(
+            ['title' => $title, 'fields' => $fields],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+        );
+    }
+
+    public static function noticeBody(string $intro, array $fields): string
+    {
+        return self::NOTICE_PREFIX . json_encode(
+            ['intro' => $intro, 'fields' => array_values($fields)],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+        );
+    }
+
+    public function notify(
+        array $recipient,
+        string $subject,
+        string $heading,
+        string $icon,
+        string $body,
+        string $impactAt,
+        ?int $targetOccurrenceId = null,
+        bool $requiresAction = false,
+        ?array $deliverySchedule = null,
+        bool $dispatchImmediately = true
+    ): array {
+        $email = trim((string) ($recipient['email'] ?? ''));
+        if ($email === '') {
+            return [];
+        }
+        if (!in_array($icon, ['pitch', 'vehicle', 'cabin'], true)) {
+            throw new \RuntimeException('Das E-Mail-Symbol ist ungültig.');
+        }
+
+        $now = new DateTimeImmutable('now', new DateTimeZone(self::TIME_ZONE));
+        $impact = new DateTimeImmutable($impactAt, new DateTimeZone(self::TIME_ZONE));
+        $digestAt = $this->nextDigestAt($now);
+        $insert = $this->pdo->prepare(
+            'INSERT INTO booking_notifications
+                (recipient_id, recipient_email, recipient_name, subject, heading, icon, body, impact_at,
+                 digest_at, target_occurrence_id, requires_action, next_attempt_at)
+             SELECT id, :recipient_email, :recipient_name, :subject, :heading, :icon, :body, :impact_at,
+                    :digest_at, :target_occurrence_id, :requires_action, :next_attempt_at
+             FROM users WHERE id = :recipient_id AND booking_notifications_enabled = 1'
+        );
+        $insert->execute([
+            'recipient_id' => (int) $recipient['id'],
+            'recipient_email' => $email,
+            'recipient_name' => (string) ($recipient['name'] ?? ''),
+            'subject' => $subject,
+            'heading' => $heading,
+            'icon' => $icon,
+            'body' => $body,
+            'impact_at' => $impact->format('Y-m-d H:i:s'),
+            'digest_at' => $deliverySchedule['digest_at'] ?? $digestAt->format('Y-m-d H:i:s'),
+            'target_occurrence_id' => $targetOccurrenceId,
+            'requires_action' => $requiresAction ? 1 : 0,
+            'next_attempt_at' => $deliverySchedule['next_attempt_at'] ?? $now->format('Y-m-d H:i:s'),
+        ]);
+
+        if ($insert->rowCount() === 0) {
+            return [];
+        }
+        if ($dispatchImmediately && $impact <= $this->urgencyThreshold($now) && !$this->pdo->inTransaction()) {
+            return $this->dispatch('urgent', false, [$recipient['id']])['errors'];
+        }
+
+        return [];
+    }
+
+    public function cancelPendingActionNotifications(int $occurrenceId, ?string $requestType = null): void
+    {
+        if ($occurrenceId <= 0) {
+            return;
+        }
+        $typeFilter = match ($requestType) {
+            'booking' => " AND heading IN ('Neue Buchungsanfrage', 'Buchungsanfrage geändert')",
+            'change' => " AND heading IN ('Neue Änderungsanfrage', 'Änderungsanfrage geändert',
+                                         'Neue Stornierungsanfrage', 'Stornierungsanfrage geändert')",
+            null => '',
+            default => throw new \RuntimeException('Der Anfragetyp ist ungültig.'),
+        };
+        $statement = $this->pdo->prepare(
+            "UPDATE booking_notifications
+             SET status = 'cancelled'
+             WHERE target_occurrence_id = :occurrence_id
+               AND requires_action = 1 AND status IN ('pending', 'sending'){$typeFilter}"
+        );
+        $statement->execute(['occurrence_id' => $occurrenceId]);
+    }
+
+    public function processScheduled(): array
+    {
+        $this->recoverStaleClaims();
+        $urgent = $this->dispatch('urgent');
+        $digest = $this->dispatch('digest');
+
+        return $this->mergeResults($urgent, $digest);
+    }
+
+    public function sendDigestNow(): array
+    {
+        $this->recoverStaleClaims();
+        $this->pdo->prepare(
+            "UPDATE booking_notifications SET next_attempt_at = :now WHERE status = 'pending'"
+        )->execute(['now' => $this->now()->format('Y-m-d H:i:s')]);
+        $this->pdo->prepare(
+            "UPDATE booking_notification_digest_runs
+             SET next_attempt_at = :now WHERE status = 'pending' AND digest_date = :digest_date"
+        )->execute([
+            'now' => $this->now()->format('Y-m-d H:i:s'),
+            'digest_date' => $this->now()->format('Y-m-d'),
+        ]);
+        $urgent = $this->dispatch('urgent');
+        $digest = $this->dispatch('digest', true);
+
+        return $this->mergeResults($urgent, $digest);
+    }
+
+    public function pendingMailCount(): int
+    {
+        $groups = $this->manualDeliveryGroups($this->now(), false);
+        return count($groups['urgent']) + count($groups['digest']);
+    }
+
+    public function manualDeliveryPreview(): array
+    {
+        $now = $this->now();
+        $groups = $this->manualDeliveryGroups($now, true);
+        $preview = [];
+        foreach ($groups as $mode => $recipients) {
+            foreach ($recipients as $rows) {
+                [, $text, $subject] = $this->render($rows, $mode, true);
+                $preview[] = [
+                    'recipient_name' => (string) $rows[0]['recipient_name'],
+                    'recipient_email' => (string) $rows[0]['recipient_email'],
+                    'subject' => $subject,
+                    'scheduled_at' => min(array_map(
+                        fn(array $row): DateTimeImmutable => $this->automaticDeliveryAt($row, $now),
+                        $rows
+                    ))->format('d.m.Y, H:i'),
+                    'body' => $text,
+                ];
+            }
+        }
+        return $preview;
+    }
+
+    private function manualDeliveryGroups(DateTimeImmutable $now, bool $includeContents): array
+    {
+        $columns = $includeContents
+            ? 'n.*, d.status AS digest_run_status, d.sent_at AS digest_run_sent_at, d.next_attempt_at AS digest_run_next_attempt_at'
+            : 'n.recipient_id, n.impact_at';
+        $statement = $this->pdo->prepare(
+            "SELECT {$columns}
+             FROM booking_notifications n
+             JOIN users u ON u.id = n.recipient_id AND u.booking_notifications_enabled = 1
+             LEFT JOIN booking_notification_digest_runs d
+               ON d.recipient_id = n.recipient_id AND d.digest_date = :run_date
+             WHERE (n.status = 'pending' OR (n.status = 'sending' AND n.claimed_at <= :stale))
+               AND (n.impact_at <= :threshold OR NOT EXISTS (
+                   SELECT 1 FROM booking_notification_digest_runs d
+                   WHERE d.recipient_id = n.recipient_id AND d.digest_date = :digest_date
+                     AND d.status = 'sending' AND d.claimed_at > :stale_run
+               ))
+             ORDER BY n.recipient_id, n.id"
+        );
+        $stale = $now->modify('-15 minutes')->format('Y-m-d H:i:s');
+        $threshold = $this->urgencyThreshold($now)->format('Y-m-d H:i:s');
+        $statement->execute([
+            'stale' => $stale,
+            'stale_run' => $stale,
+            'threshold' => $threshold,
+            'digest_date' => $now->format('Y-m-d'),
+            'run_date' => $now->format('Y-m-d'),
+        ]);
+        $groups = ['urgent' => [], 'digest' => []];
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $mode = $row['impact_at'] <= $threshold ? 'urgent' : 'digest';
+            if ($includeContents) {
+                $groups[$mode][(int) $row['recipient_id']][] = $row;
+            } else {
+                $groups[$mode][(int) $row['recipient_id']] = true;
+            }
+        }
+        return $groups;
+    }
+
+    private function automaticDeliveryAt(array $row, DateTimeImmutable $now): DateTimeImmutable
+    {
+        $zone = new DateTimeZone(self::TIME_ZONE);
+        $ready = $row['status'] === 'sending' ? $now
+            : max($now, new DateTimeImmutable((string) $row['next_attempt_at'], $zone));
+        $impact = new DateTimeImmutable((string) $row['impact_at'], $zone);
+        $urgent = max($ready, $impact->setTimestamp($impact->getTimestamp() - self::URGENCY_HOURS * 3600));
+        $digest = max($ready, new DateTimeImmutable((string) $row['digest_at'], $zone));
+        if ($row['digest_run_status'] === 'sent' || $row['digest_run_sent_at'] !== null) {
+            $digest = max($digest, $now->setTime(0, 0)->modify('+1 day'));
+        } elseif ($row['digest_run_status'] === 'pending') {
+            $digest = max($digest, new DateTimeImmutable((string) $row['digest_run_next_attempt_at'], $zone));
+        }
+        return min($urgent, $digest);
+    }
+
+    private function dispatch(string $mode, bool $force = false, ?array $recipientIds = null): array
+    {
+        $now = $this->now();
+        $threshold = $this->urgencyThreshold($now)->format('Y-m-d H:i:s');
+        $recipientFilter = '';
+        $parameters = ['threshold' => $threshold, 'now' => $now->format('Y-m-d H:i:s')];
+        if ($mode === 'urgent') {
+            $condition = 'impact_at <= :threshold';
+        } else {
+            $condition = 'impact_at > :threshold';
+            if (!$force) {
+                $condition .= ' AND digest_at <= :digest_now';
+                $parameters['digest_now'] = $now->format('Y-m-d H:i:s');
+            }
+        }
+        if ($recipientIds !== null) {
+            $recipientIds = array_values(array_unique(array_filter(array_map('intval', $recipientIds))));
+            if ($recipientIds === []) {
+                return ['sent_recipients' => 0, 'sent_notifications' => 0, 'errors' => []];
+            }
+            $placeholders = [];
+            foreach ($recipientIds as $index => $recipientId) {
+                $key = 'recipient_' . $index;
+                $placeholders[] = ':' . $key;
+                $parameters[$key] = $recipientId;
+            }
+            $recipientFilter = ' AND recipient_id IN (' . implode(', ', $placeholders) . ')';
+        }
+
+        $dailyLimit = '';
+        if ($mode === 'digest' && !$force) {
+            $dailyLimit = " AND NOT EXISTS (
+                SELECT 1 FROM booking_notification_digest_runs d
+                WHERE d.recipient_id = booking_notifications.recipient_id
+                  AND d.digest_date = :digest_date
+                  AND (d.status = 'sent' OR d.sent_at IS NOT NULL)
+            )";
+            $parameters['digest_date'] = $now->format('Y-m-d');
+        }
+        $statement = $this->pdo->prepare(
+            "SELECT DISTINCT recipient_id FROM booking_notifications
+             WHERE status = 'pending' AND next_attempt_at <= :now
+               AND {$condition}{$recipientFilter}{$dailyLimit}
+             ORDER BY recipient_id"
+        );
+        $statement->execute($parameters);
+        $recipientIds = array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
+        $result = ['sent_recipients' => 0, 'sent_notifications' => 0, 'errors' => []];
+        foreach ($recipientIds as $recipientId) {
+            if ($mode === 'digest' && !$this->claimDigestSlot($recipientId, $now, $force)) {
+                continue;
+            }
+            $rows = $this->claimRecipientNotifications($recipientId, $mode, $force, $threshold, $now);
+            if ($rows === []) {
+                if ($mode === 'digest') {
+                    $this->releaseDigestSlot($recipientId, $now);
+                }
+                continue;
+            }
+            if ($mode === 'digest') {
+                foreach ($rows as &$row) {
+                    $row['digest_date'] = $now->format('Y-m-d');
+                }
+                unset($row);
+            }
+            try {
+                $activeRows = $this->pdo->prepare(
+                    "SELECT id FROM booking_notifications WHERE recipient_id = :recipient_id AND status = 'sending'"
+                );
+                $activeRows->execute(['recipient_id' => $recipientId]);
+                $activeIds = array_map('intval', $activeRows->fetchAll(PDO::FETCH_COLUMN));
+                $rows = array_values(array_filter($rows, static fn(array $row): bool => in_array((int) $row['id'], $activeIds, true)));
+                if ($rows === []) {
+                    if ($mode === 'digest') {
+                        $this->releaseDigestSlot($recipientId, $now);
+                    }
+                    continue;
+                }
+                [$html, $text, $subject] = $this->render($rows, $mode);
+                $this->mailer->send((string) $rows[0]['recipient_email'], $subject, $html, $text);
+                $this->markSent($rows, $now, $mode);
+                $result['sent_recipients']++;
+                $result['sent_notifications'] += count($rows);
+            } catch (Throwable $exception) {
+                $this->markFailed($rows, $exception, $now, $mode);
+                error_log('Booking notification delivery failed: ' . $exception->getMessage());
+                $result['errors'][] = $rows[0]['recipient_email'] . ': Die Benachrichtigung konnte nicht versendet werden.';
+            }
+        }
+
+        return $result;
+    }
+
+    private function claimRecipientNotifications(
+        int $recipientId,
+        string $mode,
+        bool $force,
+        string $threshold,
+        DateTimeImmutable $now
+    ): array {
+        $condition = $mode === 'urgent' ? 'impact_at <= :threshold' : 'impact_at > :threshold';
+        if ($mode === 'digest' && !$force) {
+            $condition .= ' AND digest_at <= :digest_now';
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $recipient = $this->pdo->prepare('SELECT booking_notifications_enabled FROM users WHERE id = :id FOR UPDATE');
+            $recipient->execute(['id' => $recipientId]);
+            if (!(bool) $recipient->fetchColumn()) {
+                $this->pdo->commit();
+                return [];
+            }
+            $statement = $this->pdo->prepare(
+                "SELECT * FROM booking_notifications
+                 WHERE recipient_id = :recipient_id AND status = 'pending'
+                   AND next_attempt_at <= :now AND {$condition}
+                 ORDER BY id FOR UPDATE"
+            );
+            $parameters = [
+                'recipient_id' => $recipientId,
+                'now' => $now->format('Y-m-d H:i:s'),
+                'threshold' => $threshold,
+            ];
+            if ($mode === 'digest' && !$force) {
+                $parameters['digest_now'] = $now->format('Y-m-d H:i:s');
+            }
+            $statement->execute($parameters);
+            $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+            if ($rows !== []) {
+                $ids = array_map('intval', array_column($rows, 'id'));
+                $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                $claim = $this->pdo->prepare(
+                    "UPDATE booking_notifications
+                     SET status = 'sending', claimed_at = ?, attempts = attempts + 1
+                     WHERE id IN ({$placeholders})"
+                );
+                $claim->execute(array_merge([$now->format('Y-m-d H:i:s')], $ids));
+            }
+            $this->pdo->commit();
+            return $rows;
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function markSent(array $rows, DateTimeImmutable $now, string $mode): void
+    {
+        $ids = array_map('intval', array_column($rows, 'id'));
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $this->pdo->beginTransaction();
+        try {
+            $statement = $this->pdo->prepare(
+                "UPDATE booking_notifications
+                 SET status = 'sent', sent_at = ?, claimed_at = NULL, last_error = NULL
+                 WHERE id IN ({$placeholders}) AND status = 'sending'"
+            );
+            $statement->execute(array_merge([$now->format('Y-m-d H:i:s')], $ids));
+            if ($mode === 'digest') {
+                $this->updateDigestSlot($rows[0], $now, 'sent', null);
+            }
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            $this->pdo->rollBack();
+            throw $exception;
+        }
+    }
+
+    private function markFailed(array $rows, Throwable $exception, DateTimeImmutable $now, string $mode): void
+    {
+        $ids = array_map('intval', array_column($rows, 'id'));
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $this->pdo->beginTransaction();
+        try {
+            $statement = $this->pdo->prepare(
+                "UPDATE booking_notifications
+                 SET status = 'pending', next_attempt_at = ?, claimed_at = NULL, last_error = ?
+                 WHERE id IN ({$placeholders}) AND status = 'sending'"
+            );
+            $nextAttempt = $now->modify('+15 minutes');
+            $message = mb_substr($exception->getMessage(), 0, 1000);
+            $statement->execute(array_merge([
+                $nextAttempt->format('Y-m-d H:i:s'),
+                $message,
+            ], $ids));
+            if ($mode === 'digest') {
+                $this->updateDigestSlot($rows[0], $nextAttempt, 'pending', $message);
+            }
+            $this->pdo->commit();
+        } catch (Throwable $failure) {
+            $this->pdo->rollBack();
+            throw $failure;
+        }
+    }
+
+    private function claimDigestSlot(int $recipientId, DateTimeImmutable $now, bool $force): bool
+    {
+        $digestDate = $now->format('Y-m-d');
+        $nowText = $now->format('Y-m-d H:i:s');
+        $this->pdo->beginTransaction();
+        try {
+            $insert = $this->pdo->prepare(
+                "INSERT IGNORE INTO booking_notification_digest_runs
+                    (recipient_id, digest_date, status, claimed_at, next_attempt_at)
+                 VALUES (:recipient_id, :digest_date, 'sending', :claimed_at, :next_attempt_at)"
+            );
+            $insert->execute([
+                'recipient_id' => $recipientId,
+                'digest_date' => $digestDate,
+                'claimed_at' => $nowText,
+                'next_attempt_at' => $nowText,
+            ]);
+            if ($insert->rowCount() > 0) {
+                $this->pdo->commit();
+                return true;
+            }
+
+            $lookup = $this->pdo->prepare(
+                'SELECT status, claimed_at, next_attempt_at, sent_at FROM booking_notification_digest_runs
+                 WHERE recipient_id = :recipient_id AND digest_date = :digest_date FOR UPDATE'
+            );
+            $lookup->execute(['recipient_id' => $recipientId, 'digest_date' => $digestDate]);
+            $run = $lookup->fetch(PDO::FETCH_ASSOC);
+            if ($run === false
+                || (!$force && ($run['status'] === 'sent' || $run['sent_at'] !== null))
+                || ($run['status'] === 'sending' && $run['claimed_at'] !== null
+                    && $run['claimed_at'] > $now->modify('-15 minutes')->format('Y-m-d H:i:s'))
+                || (!$force && $run['next_attempt_at'] > $nowText)) {
+                $this->pdo->commit();
+                return false;
+            }
+
+            $update = $this->pdo->prepare(
+                "UPDATE booking_notification_digest_runs
+                 SET status = 'sending', claimed_at = :claimed_at, next_attempt_at = :next_attempt_at
+                 WHERE recipient_id = :recipient_id AND digest_date = :digest_date"
+            );
+            $update->execute([
+                'claimed_at' => $nowText,
+                'next_attempt_at' => $nowText,
+                'recipient_id' => $recipientId,
+                'digest_date' => $digestDate,
+            ]);
+            $this->pdo->commit();
+            return true;
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function releaseDigestSlot(int $recipientId, DateTimeImmutable $now): void
+    {
+        $statement = $this->pdo->prepare(
+            "UPDATE booking_notification_digest_runs
+             SET status = 'pending', claimed_at = NULL, next_attempt_at = :now
+             WHERE recipient_id = :recipient_id AND digest_date = :digest_date AND status = 'sending'"
+        );
+        $statement->execute([
+            'now' => $now->format('Y-m-d H:i:s'),
+            'recipient_id' => $recipientId,
+            'digest_date' => $now->format('Y-m-d'),
+        ]);
+    }
+
+    private function updateDigestSlot(array $row, DateTimeImmutable $when, string $status, ?string $error): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE booking_notification_digest_runs
+             SET status = :status, claimed_at = NULL, next_attempt_at = :next_attempt_at,
+                 last_error = :last_error, sent_at = COALESCE(:sent_at, sent_at)
+             WHERE recipient_id = :recipient_id AND digest_date = :digest_date'
+        );
+        $statement->execute([
+            'status' => $status,
+            'next_attempt_at' => $when->format('Y-m-d H:i:s'),
+            'last_error' => $error,
+            'sent_at' => $status === 'sent' ? $when->format('Y-m-d H:i:s') : null,
+            'recipient_id' => (int) $row['recipient_id'],
+            'digest_date' => (string) ($row['digest_date'] ?? $when->format('Y-m-d')),
+        ]);
+    }
+
+    private function recoverStaleClaims(): void
+    {
+        $now = $this->now();
+        $statement = $this->pdo->prepare(
+            "UPDATE booking_notifications
+             SET status = 'pending', claimed_at = NULL, next_attempt_at = :now
+             WHERE status = 'sending' AND claimed_at <= :stale"
+        );
+        $statement->execute([
+            'now' => $now->format('Y-m-d H:i:s'),
+            'stale' => $now->modify('-15 minutes')->format('Y-m-d H:i:s'),
+        ]);
+        $statement = $this->pdo->prepare(
+            "UPDATE booking_notification_digest_runs
+             SET status = 'pending', claimed_at = NULL, next_attempt_at = :now
+             WHERE status = 'sending' AND claimed_at <= :stale"
+        );
+        $statement->execute([
+            'now' => $now->format('Y-m-d H:i:s'),
+            'stale' => $now->modify('-15 minutes')->format('Y-m-d H:i:s'),
+        ]);
+    }
+
+    private function render(array $rows, string $mode, bool $preview = false): array
+    {
+        $single = count($rows) === 1;
+        $heading = $single
+            ? (string) $rows[0]['heading']
+            : ($mode === 'urgent' ? 'Zeitkritische Buchungsmitteilungen' : 'Buchungsübersicht');
+        $subject = $this->deliverySubject($rows, $mode);
+        $icon = (string) $rows[0]['icon'];
+        $html = Mailer::header($heading, $icon)
+            . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 20px">Hallo '
+            . Security::escape((string) $rows[0]['recipient_name']) . ',</p>';
+        $text = 'Hallo ' . $rows[0]['recipient_name'] . ",\n\n";
+        if ($mode === 'digest') {
+            $intro = 'hier ist eine Übersicht über neue und geänderte Termine:';
+            $html .= '<p style="font-size:16px;margin:0 0 20px">' . Security::escape($intro) . '</p>';
+            $text .= $intro . "\n\n";
+        }
+        $auth = $preview ? null : new AuthService($this->pdo);
+        foreach ($rows as $row) {
+            $linkTarget = in_array($row['heading'], self::CHANGE_REQUEST_HEADINGS, true)
+                ? null : $row['target_occurrence_id'];
+            $url = $preview ? '[Link wird beim Versand erstellt]'
+                : $this->bookingUrl($auth, (int) $row['recipient_id'], $linkTarget);
+            $body = (string) $row['body'];
+            $cardHeading = $single ? '' : (string) $row['heading'];
+            $textHeading = $cardHeading;
+            if (str_starts_with($body, self::MATCH_REQUEST_PREFIX)) {
+                $match = $this->matchRequestDetails($body);
+                $notice = [
+                    'intro' => 'eine neue Buchungsanfrage wartet auf Bearbeitung.',
+                    'fields' => array_merge([['Kategorie', $match['title']]], $match['fields']),
+                ];
+            } elseif (str_starts_with($body, self::NOTICE_PREFIX)) {
+                $notice = $this->noticeDetails($body);
+            } else {
+                $notice = ['intro' => $this->formatLegacyLabels($this->formatLegacyRecurrenceLines($body)), 'fields' => []];
+                $textHeading = (string) $row['heading'];
+            }
+            if ($mode === 'digest' && $row['heading'] === 'Neuer Termin angelegt') {
+                $creationIntro = 'Ein Termin wurde für deine Mannschaft angelegt.';
+                if ($notice['intro'] === $creationIntro) {
+                    $notice['intro'] = '';
+                } elseif (str_starts_with($notice['intro'], $creationIntro . "\n\n")) {
+                    $notice['intro'] = substr($notice['intro'], strlen($creationIntro) + 2);
+                }
+            }
+            foreach ($notice['fields'] as &$field) {
+                if (preg_match('/^(Datum(?: \/ Uhrzeit)?) \(erster (?:betroffener )?Termin\)$/', $field[0], $match)) {
+                    $field[0] = $match[1];
+                    $field[1] .= "\n(erster Termin)";
+                }
+                if ($field[0] === 'Wiederholung') {
+                    $field[1] = $this->formatLegacyRecurrence($field[1]);
+                } elseif ($field[0] === 'Änderungen') {
+                    $field[1] = $this->formatLegacyLabels($this->formatLegacyRecurrenceLines($field[1]));
+                }
+            }
+            unset($field);
+            $html .= Mailer::card($notice['intro'], $notice['fields'], $url, 'Buchung öffnen', true, $cardHeading);
+            $text .= ($textHeading === '' ? '' : $textHeading . "\n")
+                . ($notice['intro'] === '' ? '' : $notice['intro'] . "\n\n");
+            foreach ($notice['fields'] as [$label, $value]) {
+                $text .= $label . ': ' . $value . "\n";
+            }
+            $text .= "Buchung öffnen:\n{$url}\n\n";
+        }
+        $html .= '</td></tr>' . Mailer::footer();
+
+        return [$html, rtrim($text), $subject];
+    }
+
+    private function deliverySubject(array $rows, string $mode): string
+    {
+        return count($rows) === 1 && $mode === 'urgent'
+            ? (string) $rows[0]['subject']
+            : ($mode === 'urgent' ? 'Dringende Buchungsmitteilungen' : 'Buchungsübersicht');
+    }
+
+    private function formatLegacyRecurrence(string $value): string
+    {
+        return preg_replace_callback(
+            '/, bis (\d{4}-\d{2}-\d{2})(?=$|[ \t]*→)/u',
+            static fn(array $match): string => "\nbis "
+                . Recurrence::parseLocalDateTime($match[1] . 'T00:00')->format('d.m.Y'),
+            $value
+        ) ?? throw new \RuntimeException('Das Wiederholungsdatum konnte nicht formatiert werden.');
+    }
+
+    private function formatLegacyLabels(string $text): string
+    {
+        return preg_replace_callback(
+            '/^(Datum(?: \/ Uhrzeit)?) \(erster (?:betroffener )?Termin\):([^\r\n]*)/m',
+            static fn(array $match): string => $match[1] . ':' . $match[2] . "\n(erster Termin)",
+            $text
+        ) ?? throw new \RuntimeException('Die Datumsangaben konnten nicht formatiert werden.');
+    }
+
+    private function formatLegacyRecurrenceLines(string $text): string
+    {
+        return preg_replace_callback(
+            '/^Wiederholung: (?=(?:täglich|wöchentlich|monatlich|jährlich|Regeltermin|Einzeltermin))([^\r\n]*)/mu',
+            fn(array $match): string => 'Wiederholung: ' . $this->formatLegacyRecurrence($match[1]),
+            $text
+        ) ?? throw new \RuntimeException('Die Wiederholungsangaben konnten nicht formatiert werden.');
+    }
+
+    private function matchRequestDetails(string $body): array
+    {
+        $details = json_decode(substr($body, strlen(self::MATCH_REQUEST_PREFIX)), true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($details) || !isset($details['title'], $details['fields'])
+            || !is_string($details['title']) || !is_array($details['fields'])) {
+            throw new \RuntimeException('Die Spielanfrage-Benachrichtigung ist ungültig.');
+        }
+        foreach ($details['fields'] as $field) {
+            if (!is_array($field) || count($field) !== 2
+                || !isset($field[0], $field[1]) || !is_string($field[0]) || !is_string($field[1])) {
+                throw new \RuntimeException('Die Spielanfrage-Benachrichtigung enthält ungültige Angaben.');
+            }
+        }
+        return $details;
+    }
+
+    private function noticeDetails(string $body): array
+    {
+        $details = json_decode(substr($body, strlen(self::NOTICE_PREFIX)), true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($details) || !isset($details['intro'], $details['fields'])
+            || !is_string($details['intro']) || !is_array($details['fields'])) {
+            throw new \RuntimeException('Die Buchungsbenachrichtigung ist ungültig.');
+        }
+        foreach ($details['fields'] as $field) {
+            if (!is_array($field) || count($field) !== 2
+                || !isset($field[0], $field[1]) || !is_string($field[0]) || !is_string($field[1])) {
+                throw new \RuntimeException('Die Buchungsbenachrichtigung enthält ungültige Angaben.');
+            }
+        }
+        return $details;
+    }
+
+    private function bookingUrl(AuthService $auth, int $recipientId, mixed $targetOccurrenceId): string
+    {
+        $occurrenceId = $targetOccurrenceId === null ? null : (int) $targetOccurrenceId;
+        if ($occurrenceId !== null) {
+            $statement = $this->pdo->prepare('SELECT 1 FROM booking_occurrences WHERE id = :id');
+            $statement->execute(['id' => $occurrenceId]);
+            if ($statement->fetchColumn() === false) {
+                $occurrenceId = null;
+            }
+        }
+        $token = $auth->createBookingAccessToken($recipientId, $occurrenceId);
+        return rtrim($this->config->get('APP_URL'), '/')
+            . '/?page=booking-access&token=' . rawurlencode($token);
+    }
+
+    private function nextDigestAt(DateTimeImmutable $now): DateTimeImmutable
+    {
+        $todayAtFour = $now->setTime(16, 0);
+        return $now < $todayAtFour ? $todayAtFour : $todayAtFour->modify('+1 day');
+    }
+
+    private function now(): DateTimeImmutable
+    {
+        return new DateTimeImmutable('now', new DateTimeZone(self::TIME_ZONE));
+    }
+
+    private function urgencyThreshold(DateTimeImmutable $now): DateTimeImmutable
+    {
+        return $now->setTimestamp($now->getTimestamp() + self::URGENCY_HOURS * 3600);
+    }
+
+    private function mergeResults(array $first, array $second): array
+    {
+        return [
+            'sent_recipients' => $first['sent_recipients'] + $second['sent_recipients'],
+            'sent_notifications' => $first['sent_notifications'] + $second['sent_notifications'],
+            'errors' => array_merge($first['errors'], $second['errors']),
+        ];
+    }
+}

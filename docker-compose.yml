@@ -1,3 +1,21 @@
+x-app-environment: &app-environment
+  APP_ENV: ${APP_ENV:-local}
+  APP_URL: ${APP_URL:-http://localhost:8100}
+  DB_HOST: ${DB_HOST:-db}
+  DB_PORT: ${DB_PORT:-3306}
+  DB_NAME: ${DB_NAME:-belegungsplan}
+  DB_USER: ${DB_USER:-webuser}
+  DB_PASSWORD: ${DB_PASSWORD:-userpasswort}
+  MAIL_FROM: ${MAIL_FROM:-buchungssystem@example.test}
+  MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Platz- und Busbelegung - VfL Kaufering}
+  MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
+  MAIL_TRANSPORT: ${MAIL_TRANSPORT:-mail}
+  MAIL_HOST: ${MAIL_HOST:-}
+  MAIL_PORT: ${MAIL_PORT:-}
+  MAIL_USERNAME: ${MAIL_USERNAME:-}
+  MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+  MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-}
+
 services:
   web:
     build:
@@ -11,24 +29,24 @@ services:
       - setup_config:/var/www/app/www/config
       - setup_storage:/var/www/app/www/storage
       - ./docker/php-mail.ini:/usr/local/etc/php/conf.d/mail.ini:ro
-    environment:
-      APP_ENV: ${APP_ENV:-local}
-      APP_URL: ${APP_URL:-http://localhost:8100}
-      DB_HOST: ${DB_HOST:-db}
-      DB_PORT: ${DB_PORT:-3306}
-      DB_NAME: ${DB_NAME:-belegungsplan}
-      DB_USER: ${DB_USER:-webuser}
-      DB_PASSWORD: ${DB_PASSWORD:-userpasswort}
-      MAIL_FROM: ${MAIL_FROM:-buchungssystem@example.test}
-      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Platz- und Busbelegung - VfL Kaufering}
-      MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
-      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-mail}
-      MAIL_HOST: ${MAIL_HOST:-}
-      MAIL_PORT: ${MAIL_PORT:-}
-      MAIL_USERNAME: ${MAIL_USERNAME:-}
-      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
-      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-}
+    environment: *app-environment
     depends_on:
+      mailpit:
+        condition: service_started
+
+  notification-scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do php scripts/scheduler.php; sleep 600; done"]
+    volumes:
+      - setup_config:/var/www/app/www/config
+      - ./docker/php-mail.ini:/usr/local/etc/php/conf.d/mail.ini:ro
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
       mailpit:
         condition: service_started
 

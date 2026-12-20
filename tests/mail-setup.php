@@ -399,8 +399,9 @@ try {
         && str_contains($image[1], 'Content-Disposition: inline')
         && base64_decode($image[2], true) === file_get_contents(dirname(__DIR__) . '/www/assets/images/vfl-fussball-logo-email.png'),
         'The test email must embed the actual logo as an inline PNG.');
-    expect($xpath->query('//a[contains(@style, "background:#e1141b") and contains(@style, "border-radius:999px")]')->length === 1, 'The test email must use the website button style.');
-    expect(str_contains($htmlPart[0], 'Hallo,</p><p style="color:#514c48;margin:0 0 24px">diese Nachricht')
+    expect($xpath->query('//a[contains(@style, "color:#e1141b") and contains(@style, "font-weight:bold")]')->length === 1, 'The test email must use the booking email link style.');
+    expect(str_contains($htmlPart[0], 'Hallo,</p><div style="padding:16px;')
+        && str_contains($htmlPart[0], '>diese Nachricht gehört')
         && str_contains(str_replace("\r\n", "\n", $decodedTestMessage), "Hallo,\n\ndiese Nachricht"),
         'The setup email must continue lowercase after the greeting in both formats.');
     expect($xpath->evaluate('string(//a[@href="https://setup.example.test/"])') === 'Zur Anwendung', 'The test email must link back to the configured application.');

@@ -24,7 +24,7 @@ const bookingTypeColorPickerSource = source.slice(
   source.indexOf('function selectBookingTypeColor('),
   source.indexOf('function initControls()'),
 );
-const showEventSource = source.slice(source.indexOf('function showEvent('), source.indexOf('function createResourceChip('));
+const showEventSource = source.slice(source.indexOf('function showEvent('), source.indexOf('function requestRecurrenceScope('));
 const bookingDisplayTitleSource = source.slice(source.indexOf('function bookingDisplayTitle('), source.indexOf('function renderPrintCabinTable()'));
 const eventCardSource = source.slice(source.indexOf('function eventCard('), source.indexOf('function isRecurring('));
 const bookingCardSource = source.slice(source.indexOf('function isRecurring('), source.indexOf('function showEvent('));
@@ -32,7 +32,7 @@ const printCabinTableSource = source.slice(
   source.indexOf('function renderPrintCabinTable()'),
   source.indexOf('function eventCard('),
 );
-const bookingTitleSource = source.slice(source.indexOf('function syncVehicleTitle('), source.indexOf('function renderResourceChoices('));
+const bookingTitleSource = source.slice(source.indexOf('function prepareBookingTeam('), source.indexOf('function renderResourceChoices('));
 const bookingFeedbackSource = source.slice(source.indexOf('function bookingError('), source.indexOf('async function submitBooking('));
 const recurrenceFieldsSource = source.slice(source.indexOf('function updateRecurrenceFields('), source.indexOf('function bookingError('));
 const submitBookingSource = source.slice(source.indexOf('async function submitBooking('), source.indexOf('async function saveResourceOrder('));
@@ -129,9 +129,10 @@ function setup() {
   const ownCabins = { hidden: true, querySelector: () => ownCabinRows };
   const ownForm = {
     hidden: true,
+    dataset: { teamCount: '2' },
     elements: Object.fromEntries([
       'occurrence_id', 'original_title', 'original_team_name', 'original_private_notes',
-      'combined_title', 'private_notes', 'scope',
+      'original_opponent', 'event_type', 'team_id', 'opponent', 'combined_title', 'private_notes', 'scope',
     ].map(name => [name, { value: '' }])),
     reset() { this.elements.scope.value = 'one'; },
     querySelector: (selector) => (selector === '[data-own-text-cabins]' ? ownCabins : ownScope),
@@ -161,6 +162,10 @@ function setup() {
     state: { resourceType: 'pitch' },
     bookingTypeInfo: bookingTypeLookup,
     isRecurring: event => Boolean(event?.recurrence_rule && event.recurrence_rule.frequency !== 'none'),
+    prepareBookingTeam(form, teamName) { form.elements.team_id.value = teamName; },
+    updateBookingTitleRequirement(form) {
+      form.elements.combined_title.required = form.elements.event_type.value === 'bus' || !form.elements.team_id.value;
+    },
     createCabinLabelRows: (cabins, idPrefix) => cabins.filter(cabin => Number(cabin.id) > 0)
       .map(cabin => ({ id: `${idPrefix}-${cabin.id}`, label: cabin.label })),
     Intl,
@@ -199,6 +204,7 @@ function setupBookingCard() {
   const context = vm.createContext({
     Intl,
     Date,
+    calendarSelection: null,
     state: { resourceType: 'pitch' },
     bookingTypeInfo: bookingTypeLookup,
     document: {
@@ -910,16 +916,16 @@ test('pitch and cabin choices combine suggestions and free text', () => {
   assert.match(choicesSource, /cabin_rows\[\$\{index\}\]\[label\]/);
 });
 
-test('vehicle resource choices use two columns with single selection', () => {
+test('vehicle resource choices use the single vehicle suggestion picker', () => {
   const choicesSource = source.slice(
     source.indexOf('function renderResourceChoices('),
     source.indexOf('function updateBookingFields('),
   );
   assert.match(choicesSource, /group\.classList\.add\('bus-choice-group'\)/);
-  assert.match(choicesSource, /createResourceChip\([\s\S]*?isBus,?\s*\)/);
-  assert.match(choicesSource, /const initiallySelected = editingBooking \|\| editingRequest\s*\?\s*selectedIds\.has\(Number\(resource\.id\)\)\s*:\s*resources\.length === 1;/);
-  assert.match(styles, /\.bus-choice-group\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/s);
-  assert.match(source, /function createResourceChip\(resource, fieldName, initiallySelected = false, singleSelect = false\)/);
+  assert.match(choicesSource, /createSuggestionPicker\(name, suggested\.map\(vehicle => vehicle\.name\)/);
+  assert.match(choicesSource, /name\.readOnly = true/);
+  assert.match(choicesSource, /id\.name = 'resource_ids\[\]'/);
+  assert.match(styles, /\.bus-choice-group\s*\{[^}]*display:\s*block;/s);
 });
 
 test('trainers see request wording for vehicle and pitch booking dialog titles', () => {
@@ -998,7 +1004,8 @@ test('own confirmed booking exposes text editing with the current values and ser
   assert.equal(ui.dialog.querySelector('[data-edit-own-text]').hidden, false);
   assert.equal(form.hidden, true);
   assert.equal(form.elements.occurrence_id.value, pitch.occurrence_id);
-  assert.equal(form.elements.combined_title.value, 'U19 – Training');
+  assert.equal(form.elements.combined_title.value, 'Training');
+  assert.equal(form.elements.team_id.value, 'U19');
   assert.equal(form.elements.original_private_notes.value, pitch.private_notes);
   assert.equal(form.querySelector('[data-own-text-scope]').hidden, false);
   assert.equal(form.querySelector('[data-own-text-cabins]').hidden, true);
@@ -1126,7 +1133,7 @@ test('prefilling an unchanged booking title clears stale required-field validity
 
   const context = vm.createContext({});
   const titleHelpers = vm.runInContext(
-    `${bookingTitleSource}; ({ setCombinedTitle, syncVehicleTitle, validateRequiredNonWhitespace })`,
+    `${bookingTitleSource}; ({ setCombinedTitle, syncBookingText, validateRequiredNonWhitespace })`,
     context,
   );
   const field = {
@@ -1141,6 +1148,7 @@ test('prefilling an unchanged booking title clears stale required-field validity
       combined_title: field,
       title: { value: 'Unchanged team note' },
       team_name: { value: '' },
+      team_id: { value: '' },
     },
   };
 
@@ -1149,7 +1157,7 @@ test('prefilling an unchanged booking title clears stale required-field validity
 
   titleHelpers.setCombinedTitle(form, 'Unchanged team note');
   assert.equal(field.validityMessage, '');
-  titleHelpers.syncVehicleTitle(form);
+  titleHelpers.syncBookingText(form);
   assert.equal(form.elements.title.value, 'Unchanged team note');
 });
 
@@ -1188,7 +1196,9 @@ test('team selection controls the optional note and the opponent stays optional'
   });
   const start = source.indexOf('function updateBookingFields()');
   const end = source.indexOf('function syncGameStartTimeValidity()', start);
-  vm.runInContext(source.slice(start, end), context);
+  const helperStart = source.indexOf('function updateBookingTitleRequirement(');
+  const helperEnd = source.indexOf('function setCombinedTitle(', helperStart);
+  vm.runInContext(`${source.slice(helperStart, helperEnd)}; ${source.slice(start, end)}`, context);
   context.updateBookingFields();
   assert.equal(teamChoice.hidden, false);
   assert.equal(title.required, false);
@@ -1207,7 +1217,11 @@ test('team selection controls the optional note and the opponent stays optional'
   elements.resource_mode.value = 'bus';
   elements.event_type.value = 'bus';
   context.updateBookingFields();
-  assert.equal(teamChoice.hidden, true);
+  assert.equal(teamChoice.hidden, false);
+  assert.equal(title.required, true);
+  assert.equal(titleLabel.textContent, 'Fahrtzweck');
+  team.value = '1';
+  context.updateBookingFields();
   assert.equal(title.required, true);
 });
 
@@ -1274,7 +1288,6 @@ test('switching a new booking to match does not prefill the note', () => {
     updateBookingFields() {},
   });
 
-  vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
   vm.runInContext(source.slice(listenerStart, listenerEnd), context);
   assert.equal(context.bookingForm.elements.combined_title.value, '');
 });
@@ -1302,7 +1315,6 @@ test('switching away from match leaves the default note empty', () => {
     updateBookingFields() {},
   });
 
-  vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
   vm.runInContext(source.slice(listenerStart, listenerEnd), context);
   assert.equal(context.bookingForm.elements.combined_title.value, '');
 });
@@ -1344,13 +1356,12 @@ test('new bookings start with an empty note and preserve edited notes', () => {
         target.elements.combined_title.dataset.initialValue = value;
       },
     });
-    vm.runInContext(bookingTitleSource.slice(bookingTitleSource.indexOf('function defaultBookingTitle(')), context);
     vm.runInContext(source.slice(menuStart, menuEnd), context);
     vm.runInContext(source.slice(listenerStart, listenerEnd), context);
     for (const type of ['training', 'external', 'tournament', 'bus']) {
       button.dataset.eventType = type;
       open();
-      const expected = type === 'bus' && role !== 'trainer' ? 'U17' : '';
+      const expected = '';
       assert.equal(form.elements.combined_title.value, expected, `${role}: opening ${type}`);
       form.elements.event_type.value = 'match';
       change();
@@ -1392,11 +1403,9 @@ test('booking requests are grouped and review opens the editable dialog', () => 
 
 test('booking-access links select the latest request state and preserve deleted targets', () => {
   assert.match(authService, /INTERVAL 5 DAY/);
-  assert.match(bookingService, /Der Anmeldelink ist 5 Tage gültig/);
-  assert.match(bookingService, /5 Tage gültig und mehrfach verwendbar/);
-  assert.match(bookingService, /public function requestLinkDetails\(int \$occurrenceId\): \?array/);
+  assert.match(bookingService, /public function requestLinkDetails\(int \$occurrenceId, array \$actor\): \?array/);
   assert.match(bookingService, /GROUP_CONCAT\(DISTINCT o\.id ORDER BY o\.id SEPARATOR ','\) AS occurrence_ids/);
-  assert.match(bookingService, /notifyApprovers\('deleted', \$firstOccurrenceId, \$details\)/);
+  assert.match(bookingService, /notifyApprovers\(\s*'deleted',\s*\$this->occurrenceDetails\(\$firstOccurrenceId\) === null \? null : \$firstOccurrenceId,\s*\$details/);
   assert.match(views, /data-occurrence-ids=/);
   assert.match(application, /Diese Buchungsanfrage wurde inzwischen gelöscht/);
   assert.match(application, /if \(\$api === 'booking-link-details'/);
@@ -1408,8 +1417,9 @@ test('booking-access links select the latest request state and preserve deleted 
     application.indexOf("if (isset($_GET['api']))", bookingAccessRouteStart),
   );
   assert.match(bookingAccessRoute, /\$target = '\/\?page=dashboard';/);
-  assert.doesNotMatch(bookingAccessRoute, /requests=all/);
-  assert.match(bookingAccessRoute, /\$user,\s*false\s*\)/);
+  assert.match(bookingAccessRoute, /\$includeClosed = \$request\['status'\] !== 'pending'/);
+  assert.match(bookingAccessRoute, /requests=all/);
+  assert.match(bookingAccessRoute, /\$user,\s*\$includeClosed\s*\)/);
   assert.doesNotMatch(bookingAccessRoute, /Diese Buchungsanfrage wurde inzwischen ' \. \$statusLabel/);
   assert.match(source, /async function showLinkedRequest\(occurrenceId\)/);
   assert.match(source, /dataset\.occurrenceIds\?\.split\(','\)/);
@@ -1504,7 +1514,7 @@ test('only staff can attach cabins when approving requests', () => {
 test('cabin choices are available only for staff reviewing pitch requests', () => {
   const renderSource = source.slice(source.indexOf('function renderResourceChoices()'), source.indexOf('function updateBookingFields()'));
   const createElement = () => ({
-    children: [], className: '', classList: { add() {} },
+    children: [], className: '', dataset: {}, classList: { add() {} },
     setAttribute() {},
     append(...children) { this.children.push(...children); },
     replaceChildren() { this.children = []; },
@@ -1519,7 +1529,6 @@ test('cabin choices are available only for staff reviewing pitch requests', () =
     bookingForm, editingBooking: null, editingRequest: null,
     state: { resources: [{ id: 1, type: 'pitch', name: 'Platz' }, { id: 2, type: 'cabin', name: 'Kabine' }] },
     document: { querySelector: () => target, createElement },
-    createResourceChip: (resource, fieldName) => ({ resource, fieldName }),
     sortCabins: resources => [...resources],
     createSuggestionPicker: input => input,
   });
@@ -1684,7 +1693,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
     source.indexOf("  const resourceOptions = [...document.querySelectorAll('[data-calendar-resource]')];"),
   );
   const fields = Object.fromEntries([
-    '[name="id"]', '[name="name"]', '[name="team_name"]', '[name="email"]',
+    '[name="id"]', '[name="name"]', '[name="email"]', '[name="booking_notifications_enabled"]',
     '#user-edit-username', '[name="role"]',
   ].map(key => [key, { value: '', focus() {} }]));
   const options = ['active', 'invited', 'inactive'].map(value => ({ value, hidden: false, disabled: false }));
@@ -1705,7 +1714,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
   const buttons = scenarios.map(({ self, status, password }) => ({
     dataset: { userId: '1', userName: 'Name', userEmail: '',
       userUsername: 'user', userRole: 'admin', userStatus: status, userSelf: self, userHasPassword: password,
-      userTeamIds: '[2,3]' },
+      userTeamIds: '[2,3]', userBookingNotifications: 'false' },
     addEventListener: (_, listener) => listeners.push(listener),
   }));
   const dialog = { showModal() {} };
@@ -1715,10 +1724,14 @@ test('user editor locks unavailable status and the signed-in administrator role'
     querySelector: key => key === '#user-edit-dialog' ? dialog : form,
     querySelectorAll: () => buttons,
   };
-  vm.runInNewContext(snippet, { document });
+  const userTeamPicker = {
+    setSelected: ids => teams.forEach(team => { team.checked = ids.includes(team.value); }),
+  };
+  vm.runInNewContext(snippet, { document, userTeamPicker });
   listeners.forEach((listener, index) => {
     listener();
     assert.deepEqual(teams.map(team => team.checked), [false, true, true]);
+    assert.equal(fields['[name="booking_notifications_enabled"]'].checked, false);
     const scenario = scenarios[index];
     assert.equal(fields['[name="status"]'].disabled, scenario.statusLocked);
     assert.equal(fields['#user-edit-locked-status'].disabled, !scenario.statusLocked);

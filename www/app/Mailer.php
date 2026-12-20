@@ -7,7 +7,7 @@ use PHPMailer\PHPMailer\Exception;
 use PHPMailer\PHPMailer\PHPMailer;
 use RuntimeException;
 
-final class Mailer
+final class Mailer implements MailSender
 {
     public static function header(string $heading, string $icon): string
     {
@@ -38,6 +38,35 @@ final class Mailer
         };
         return '<span role="img" aria-label="' . $label . '" style="font-size:28px;line-height:1">'
             . $symbol . '</span> ';
+    }
+
+    public static function card(string $intro, array $fields = [], string $url = '', string $linkLabel = '', bool $highlightFirst = false, string $heading = ''): string
+    {
+        $html = '<div style="padding:16px;margin:0 0 14px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px">'
+            . ($heading === '' ? '' : '<h2 style="font-size:17px;margin:0 0 10px">' . Security::escape($heading) . '</h2>')
+            . ($intro === '' ? '' : '<p style="margin:0 0 10px">' . nl2br(Security::escape($intro), false) . '</p>');
+        if ($fields !== []) {
+            $html .= '<table role="presentation" cellspacing="0" cellpadding="0" style="font-size:14px;line-height:1.4">';
+            foreach ($fields as $index => [$label, $value]) {
+                $html .= '<tr><td style="padding:2px 14px 2px 0;color:#6f6863;vertical-align:top">'
+                    . Security::escape($label) . '</td><td style="padding:2px 0'
+                    . ($highlightFirst && $index === 0 ? ';font-size:16px;font-weight:bold' : '') . '">'
+                    . nl2br(Security::escape($value), false) . '</td></tr>';
+            }
+            $html .= '</table>';
+        }
+        if ($url !== '') {
+            $html .= '<p style="margin:14px 0 0"><a href="' . Security::escape($url)
+                . '" style="color:#e1141b;font-weight:bold">' . Security::escape($linkLabel) . '</a></p>';
+        }
+        return $html . '</div>';
+    }
+
+    public static function footer(string $description = 'Automatische Benachrichtigung'): string
+    {
+        return '<tr><td style="padding:18px 32px;background:#f5f4f2;color:#6f6863;font-size:12px">'
+            . Security::escape($description) . ' von Platz- und Busbelegung - VfL Kaufering'
+            . '</td></tr></table></td></tr></table></body></html>';
     }
 
     public function __construct(private readonly Config $config)

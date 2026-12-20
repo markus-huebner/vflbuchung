@@ -29,12 +29,16 @@ final class DatabaseSetup
         'booking_resource_assignments',
         'booking_cabin_assignments',
         'booking_change_requests',
+        'booking_notifications',
+        'booking_notification_digest_runs',
         'booking_overrides',
         'app_settings',
     ];
 
     private const DROP_ORDER = [
         'booking_overrides',
+        'booking_notification_digest_runs',
+        'booking_notifications',
         'spielplus_import_keys',
         'booking_change_requests',
         'booking_cabin_assignments',
@@ -106,6 +110,7 @@ final class DatabaseSetup
 
         foreach ([
             ['users', 'is_initial_admin', 'TINYINT(1) NOT NULL DEFAULT 0'],
+            ['users', 'booking_notifications_enabled', 'TINYINT(1) NOT NULL DEFAULT 1'],
             ['users', 'team_name', 'VARCHAR(120) NULL'],
             ['registration_requests', 'team_name', 'VARCHAR(120) NULL'],
             ['resources', 'is_booking_cabin', 'TINYINT(1) NOT NULL DEFAULT 0'],
@@ -195,6 +200,78 @@ final class DatabaseSetup
                     CONSTRAINT fk_change_request_requester FOREIGN KEY (requester_id)
                         REFERENCES users (id) ON DELETE SET NULL
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+            );
+            $this->pdo->exec(
+                "CREATE TABLE IF NOT EXISTS booking_notifications (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    recipient_id BIGINT UNSIGNED NOT NULL,
+                    recipient_email VARCHAR(254) NOT NULL,
+                    recipient_name VARCHAR(241) NOT NULL,
+                    subject VARCHAR(254) NOT NULL,
+                    heading VARCHAR(160) NOT NULL,
+                    icon VARCHAR(20) NOT NULL,
+                    body TEXT NOT NULL,
+                    impact_at DATETIME NOT NULL,
+                    digest_at DATETIME NOT NULL,
+                    target_occurrence_id BIGINT UNSIGNED NULL,
+                    requires_action TINYINT(1) NOT NULL DEFAULT 0,
+                    status ENUM('pending', 'sending', 'sent', 'cancelled') NOT NULL DEFAULT 'pending',
+                    attempts INT UNSIGNED NOT NULL DEFAULT 0,
+                    next_attempt_at DATETIME NOT NULL,
+                    claimed_at DATETIME NULL,
+                    last_error VARCHAR(1000) NULL,
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    sent_at DATETIME NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_booking_notifications_delivery (status, impact_at, next_attempt_at),
+                    KEY idx_booking_notifications_recipient (recipient_id, status, digest_at),
+                    CONSTRAINT fk_booking_notifications_recipient FOREIGN KEY (recipient_id)
+                        REFERENCES users (id) ON DELETE CASCADE,
+                    CONSTRAINT fk_booking_notifications_occurrence FOREIGN KEY (target_occurrence_id)
+                        REFERENCES booking_occurrences (id) ON DELETE SET NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+            );
+            $this->pdo->exec(
+                "CREATE TABLE IF NOT EXISTS booking_notification_digest_runs (
+                    recipient_id BIGINT UNSIGNED NOT NULL,
+                    digest_date DATE NOT NULL,
+                    status ENUM('pending', 'sending', 'sent') NOT NULL DEFAULT 'sending',
+                    claimed_at DATETIME NULL,
+                    next_attempt_at DATETIME NOT NULL,
+                    last_error VARCHAR(1000) NULL,
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    sent_at DATETIME NULL,
+                    PRIMARY KEY (recipient_id, digest_date),
+                    KEY idx_notification_digest_delivery (status, next_attempt_at),
+                    CONSTRAINT fk_notification_digest_recipient FOREIGN KEY (recipient_id)
+                        REFERENCES users (id) ON DELETE CASCADE
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+            );
+            if (!$this->hasColumn('booking_notifications', 'requires_action')) {
+                $this->pdo->exec(
+                    'ALTER TABLE booking_notifications
+                     ADD COLUMN requires_action TINYINT(1) NOT NULL DEFAULT 0 AFTER target_occurrence_id'
+                );
+            }
+            $notificationStatus = $this->pdo->prepare(
+                "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = 'booking_notifications' AND COLUMN_NAME = 'status'"
+            );
+            $notificationStatus->execute();
+            if (!str_contains((string) $notificationStatus->fetchColumn(), "'cancelled'")) {
+                $this->pdo->exec(
+                    "ALTER TABLE booking_notifications
+                     MODIFY status ENUM('pending', 'sending', 'sent', 'cancelled')
+                     NOT NULL DEFAULT 'pending'"
+                );
+            }
+            $this->pdo->exec(
+                "UPDATE booking_notifications SET status = 'cancelled', claimed_at = NULL
+                 WHERE target_occurrence_id IS NULL AND requires_action = 1
+                   AND heading IN ('Neue Änderungsanfrage', 'Änderungsanfrage geändert',
+                                   'Neue Stornierungsanfrage', 'Stornierungsanfrage geändert')
+                   AND status IN ('pending', 'sending')"
             );
         }
 

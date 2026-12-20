@@ -15,6 +15,7 @@ RUN apt-get update \
 
 WORKDIR /var/www/app
 COPY www ./www
+COPY scripts ./scripts
 COPY --from=dependencies /app/vendor ./www/vendor
 COPY docker/apache-vhost.conf /etc/apache2/sites-available/000-default.conf
 RUN mkdir -p /var/www/app/www/storage /var/www/app/www/config \
