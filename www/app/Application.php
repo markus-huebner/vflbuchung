@@ -83,24 +83,26 @@ final class Application
                     'message' => 'Du bist als ' . $user['email'] . ' angemeldet.',
                 ];
                 if ($occurrenceId !== null) {
-                    $request = $this->bookings->requestLinkDetails($occurrenceId, $user);
-                    if ($request === null) {
+                    $booking = $this->bookings->bookingLinkDetails($occurrenceId, $user);
+                    if ($booking === null) {
                         $flash = [
                             'type' => 'warning',
-                            'message' => 'Diese Buchungsanfrage wurde inzwischen gelöscht.',
+                            'message' => 'Der verlinkte Termin ist nicht mehr verfügbar.',
                         ];
                     } else {
-                        $includeClosed = $request['status'] !== 'pending';
-                        $requestPage = $this->bookings->requestPageForOccurrence(
-                            $occurrenceId,
-                            $user,
-                            $includeClosed
-                        );
-                        if ($includeClosed) {
-                            $target .= '&requests=all';
-                        }
-                        if ($requestPage !== null) {
-                            $target .= '&requests_page=' . $requestPage;
+                        if ($booking['is_request']) {
+                            $includeClosed = $booking['status'] !== 'pending';
+                            $requestPage = $this->bookings->requestPageForOccurrence(
+                                $occurrenceId,
+                                $user,
+                                $includeClosed
+                            );
+                            if ($includeClosed) {
+                                $target .= '&requests=all';
+                            }
+                            if ($requestPage !== null) {
+                                $target .= '&requests_page=' . $requestPage;
+                            }
                         }
                         $target .= '&request_id=' . $occurrenceId;
                     }
@@ -520,7 +522,7 @@ final class Application
         if ($api === 'booking-link-details' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             $actor = $this->requireRole(['admin', 'manager', 'trainer']);
             echo json_encode([
-                'request' => $this->bookings->requestLinkDetails(
+                'request' => $this->bookings->bookingLinkDetails(
                     $this->positiveId($_GET['occurrence_id'] ?? null), $actor
                 ),
             ], JSON_THROW_ON_ERROR);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 use App\BookingService;
 use App\Config;
 use App\Database;
+use App\DatabaseSetup;
 use App\Mailer;
 
 require getcwd() . '/www/vendor/autoload.php';
@@ -13,9 +14,22 @@ if (!preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME'))) {
     throw new RuntimeException('Run this test only against a dedicated test database.');
 }
 $pdo = Database::connect($config);
+$setup = new DatabaseSetup($pdo);
+$setup->migrate();
 $service = new BookingService($pdo, new Mailer($config), $config);
 $pdo->exec("INSERT INTO users (username, name, role, status) VALUES ('manager', 'Test Manager', 'manager', 'active')");
 $manager = ['id' => (int) $pdo->lastInsertId(), 'role' => 'manager'];
+$pdo->exec("INSERT INTO users (email, username, name, role, status)
+    VALUES ('trainer@example.test', 'trainer', 'Test Trainer', 'trainer', 'active')");
+$trainerId = (int) $pdo->lastInsertId();
+$pdo->exec("INSERT INTO users (email, username, name, role, status)
+    VALUES ('trainer2@example.test', 'trainer2', 'Second Test Trainer', 'trainer', 'active')");
+$secondTrainerId = (int) $pdo->lastInsertId();
+$pdo->exec("INSERT INTO teams (name) VALUES ('Booking Cancel Team')");
+$teamId = (int) $pdo->lastInsertId();
+$assignTeam = $pdo->prepare('INSERT INTO user_teams (user_id, team_id) VALUES (:user_id, :team_id)');
+$assignTeam->execute(['user_id' => $trainerId, 'team_id' => $teamId]);
+$assignTeam->execute(['user_id' => $secondTrainerId, 'team_id' => $teamId]);
 
 foreach (['pitch', 'pitch', 'cabin'] as $index => $type) {
     $statement = $pdo->prepare(
@@ -30,6 +44,7 @@ $singleBooking = $service->create([
     'resource_mode' => 'pitch',
     'resource_ids' => [$resources[0], $resources[1]],
     'cabin_ids' => [$resources[2]],
+    'team_id' => (string) $teamId,
     'title' => 'Multiple resource booking',
     'starts_at' => '2033-04-01T10:00',
     'ends_at' => '2033-04-01T11:00',
@@ -46,7 +61,19 @@ $singleAssignments = $pdo->prepare(
     'SELECT id FROM booking_resource_assignments WHERE occurrence_id = :occurrence_id ORDER BY id'
 );
 $singleAssignments->execute(['occurrence_id' => $singleBooking['occurrence_id']]);
-$service->cancel((int) $singleAssignments->fetchColumn(), $manager);
+$cancelResult = $service->cancel((int) $singleAssignments->fetchColumn(), $manager);
+if ($cancelResult['mail_errors'] !== []) {
+    throw new RuntimeException('Deleting a booking must queue trainer notifications without errors.');
+}
+$cancelNotification = $pdo->prepare(
+    "SELECT target_occurrence_id FROM booking_notifications
+     WHERE recipient_id = :recipient_id AND heading = 'Buchung storniert'
+     ORDER BY id DESC LIMIT 1"
+);
+$cancelNotification->execute(['recipient_id' => $trainerId]);
+if ($cancelNotification->fetchColumn() !== null) {
+    throw new RuntimeException('A deletion notification must not link to the deleted booking.');
+}
 $remainingBooking = $pdo->prepare(
     'SELECT
         (SELECT COUNT(*) FROM booking_occurrences WHERE id = :occurrence_id) AS occurrences,
@@ -68,6 +95,37 @@ $pendingChangeCount = $pdo->prepare(
 $pendingChangeCount->execute(['id' => $pendingChangeId]);
 if ((int) $pendingChangeCount->fetchColumn() !== 0) {
     throw new RuntimeException('Deleting a booking must remove its pending change request.');
+}
+
+$trainerBooking = $service->create([
+    'event_type' => 'training',
+    'resource_mode' => 'pitch',
+    'resource_ids' => [$resources[0]],
+    'team_id' => (string) $teamId,
+    'title' => 'Trainer booking to cancel',
+    'starts_at' => '2033-06-01T10:00',
+    'ends_at' => '2033-06-01T11:00',
+    'frequency' => 'none',
+], ['id' => $trainerId, 'role' => 'trainer']);
+$service->approve(
+    $service->pendingSeriesAssignmentIds($trainerBooking['occurrence_id'], $manager),
+    $manager
+);
+$ownCancellation = $service->cancelOwnBooking(
+    $trainerBooking['occurrence_id'],
+    ['id' => $trainerId, 'role' => 'trainer']
+);
+if ($ownCancellation['mail_errors'] !== []) {
+    throw new RuntimeException('Trainer cancellation must queue team notifications without errors.');
+}
+$ownCancelNotification = $pdo->prepare(
+    "SELECT target_occurrence_id FROM booking_notifications
+     WHERE recipient_id = :recipient_id AND heading = 'Buchung storniert'
+     ORDER BY id DESC LIMIT 1"
+);
+$ownCancelNotification->execute(['recipient_id' => $secondTrainerId]);
+if ($ownCancelNotification->fetchColumn() !== null) {
+    throw new RuntimeException('Trainer cancellation must not link to the deleted booking.');
 }
 
 $created = $service->create([

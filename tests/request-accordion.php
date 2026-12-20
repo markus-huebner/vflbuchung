@@ -47,6 +47,8 @@ foreach (['trainer', 'manager'] as $role) {
             ), LIBXML_NOERROR | LIBXML_NOWARNING);
             $xpath = new DOMXPath($document);
             $rows = '//article[contains(concat(" ", normalize-space(@class), " "), " request-row ")]';
+            expectAccordion($xpath->query('//aside[@id="request-dashboard"]/p[contains(normalize-space(), "Alle Buchungs- und Änderungsanfragen mit ihrem aktuellen Status.")]')->length === 0,
+                'Do not show the all-requests description above the compact request list.');
             expectAccordion($xpath->query($rows . '/button[@data-request-summary]/span[@role="img"]')->length === ($state === 'withdrawn' ? 1 : 2)
                 && $xpath->query($rows . '/div[@data-request-summary]/span[@role="img"]')->length === ($state === 'withdrawn' ? 1 : 0)
                 && $xpath->query($rows . '/div[contains(@class, "request-row-details")][not(@hidden)]')->length === 2,

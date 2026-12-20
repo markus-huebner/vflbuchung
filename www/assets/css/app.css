@@ -1684,6 +1684,10 @@ dialog::backdrop {
   border-bottom: 1px solid #e7ecf1;
 }
 
+.request-row:has(> .request-summary[data-dashboard-jump]) {
+  cursor: pointer;
+}
+
 .request-row-selected {
   background-color: #fff9e6;
 }
@@ -1691,10 +1695,10 @@ dialog::backdrop {
 .request-summary {
   display: flex;
   align-items: center;
-  gap: .55rem;
+  gap: .4rem;
   min-width: 0;
   width: 100%;
-  padding: .7rem 3rem .7rem .25rem;
+  padding: .65rem 2.75rem .65rem .2rem;
   border: 0;
   background: transparent;
   color: inherit;
@@ -1718,11 +1722,11 @@ dialog::backdrop {
 
 .request-status-icon {
   display: inline-flex;
-  flex: 0 0 1.75rem;
+  flex: 0 0 1.5rem;
   align-items: center;
   justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.5rem;
+  height: 1.5rem;
   border-radius: 50%;
 }
 
@@ -1739,13 +1743,15 @@ dialog::backdrop {
 }
 
 .request-summary-title {
+  line-height: 1.2;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
 .request-summary-date {
   color: #495057;
-  font-size: .85rem;
+  font-size: .8rem;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
@@ -1756,8 +1762,8 @@ dialog::backdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2rem;
+  height: 2rem;
   border: 0;
   border-radius: .25rem;
   background: transparent;
@@ -1777,13 +1783,14 @@ dialog::backdrop {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: .75rem;
-  padding: 0 .5rem .75rem 2.55rem;
+  gap: .35rem .5rem;
+  padding: 0 .4rem .55rem 2.15rem;
 }
 
 .request-row-content {
   min-width: 0;
   flex: 1 1 12rem;
+  line-height: 1.25;
 }
 
 .request-row-content:empty,
@@ -1800,7 +1807,8 @@ dialog::backdrop {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .5rem;
+  gap: .35rem;
+  cursor: default;
 }
 
 .request-row-actions form {

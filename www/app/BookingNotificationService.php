@@ -18,6 +18,11 @@ final class BookingNotificationService
         'Neue Änderungsanfrage', 'Änderungsanfrage geändert',
         'Neue Stornierungsanfrage', 'Stornierungsanfrage geändert',
     ];
+    private const REQUEST_DASHBOARD_HEADINGS = [
+        'Neue Buchungsanfrage', 'Buchungsanfrage geändert',
+        'Neue Änderungsanfrage', 'Änderungsanfrage geändert',
+        'Neue Stornierungsanfrage', 'Stornierungsanfrage geändert',
+    ];
 
     public function __construct(
         private readonly PDO $pdo,
@@ -562,10 +567,12 @@ final class BookingNotificationService
         }
         $auth = $preview ? null : new AuthService($this->pdo);
         foreach ($rows as $row) {
+            $isRequestDashboard = in_array($row['heading'], self::REQUEST_DASHBOARD_HEADINGS, true);
             $linkTarget = in_array($row['heading'], self::CHANGE_REQUEST_HEADINGS, true)
                 ? null : $row['target_occurrence_id'];
-            $url = $preview ? '[Link wird beim Versand erstellt]'
-                : $this->bookingUrl($auth, (int) $row['recipient_id'], $linkTarget);
+            $hasLinkTarget = $isRequestDashboard || $linkTarget !== null;
+            $url = !$hasLinkTarget ? null : ($preview ? '[Link wird beim Versand erstellt]'
+                : $this->bookingUrl($auth, (int) $row['recipient_id'], $linkTarget));
             $body = (string) $row['body'];
             $cardHeading = $single ? '' : (string) $row['heading'];
             $textHeading = $cardHeading;
@@ -607,7 +614,7 @@ final class BookingNotificationService
             foreach ($notice['fields'] as [$label, $value]) {
                 $text .= $label . ': ' . $value . "\n";
             }
-            $text .= "Buchung öffnen:\n{$url}\n\n";
+            $text .= $url === null ? "\n" : "Buchung öffnen:\n{$url}\n\n";
         }
         $html .= '</td></tr>' . Mailer::footer();
 
@@ -681,14 +688,14 @@ final class BookingNotificationService
         return $details;
     }
 
-    private function bookingUrl(AuthService $auth, int $recipientId, mixed $targetOccurrenceId): string
+    private function bookingUrl(AuthService $auth, int $recipientId, mixed $targetOccurrenceId): ?string
     {
         $occurrenceId = $targetOccurrenceId === null ? null : (int) $targetOccurrenceId;
         if ($occurrenceId !== null) {
             $statement = $this->pdo->prepare('SELECT 1 FROM booking_occurrences WHERE id = :id');
             $statement->execute(['id' => $occurrenceId]);
             if ($statement->fetchColumn() === false) {
-                $occurrenceId = null;
+                return null;
             }
         }
         $token = $auth->createBookingAccessToken($recipientId, $occurrenceId);

@@ -94,6 +94,37 @@ $errors = $notify('Kurzfristiger Termin', $future(47));
 if ($errors !== [] || count($mailer->messages) !== 1) {
     throw new RuntimeException('Notifications within 48 hours must be sent immediately.');
 }
+$cancellationMailer = new FakeNotificationMailer();
+$cancellationService = new BookingNotificationService($pdo, $cancellationMailer, $config);
+$cancellationSuffix = bin2hex(random_bytes(5));
+$insertCancellationRecipient = $pdo->prepare(
+    "INSERT INTO users (email, username, name, role, status)
+     VALUES (:email, :username, 'Cancellation Tester', 'trainer', 'active')"
+);
+$insertCancellationRecipient->execute([
+    'email' => "cancellation-{$cancellationSuffix}@example.test",
+    'username' => "cancellation-{$cancellationSuffix}",
+]);
+$cancellationRecipient = [
+    'id' => (int) $pdo->lastInsertId(),
+    'email' => "cancellation-{$cancellationSuffix}@example.test",
+    'name' => 'Cancellation Tester',
+];
+$cancellationErrors = $cancellationService->notify(
+    $cancellationRecipient,
+    'Buchung storniert',
+    'Buchung storniert',
+    'pitch',
+    'Die Buchung wurde storniert.',
+    $future(1)
+);
+$cancellationMail = $cancellationMailer->messages[0] ?? null;
+if ($cancellationErrors !== [] || $cancellationMail === null
+    || str_contains($cancellationMail['html'], 'booking-access')
+    || str_contains($cancellationMail['text'], 'Buchung öffnen:')) {
+    throw new RuntimeException('Cancellation notifications without a live booking must not include a broken link.');
+}
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute(['id' => $cancellationRecipient['id']]);
 $emptyDashboard = Views::dashboard(['role' => 'manager'], [], 'csrf',
     pendingMailCount: $service->pendingMailCount());
 if ($service->pendingMailCount() !== 0 || !str_contains($emptyDashboard, 'disabled>Mails versenden (0)')) {
@@ -381,6 +412,17 @@ $created = $bookingService->create([
     'ends_at' => $start->modify('+90 minutes')->format('Y-m-d\TH:i'),
     'frequency' => 'none',
 ], ['id' => $recipient['id'], 'role' => 'manager']);
+$linkedBooking = $bookingService->bookingLinkDetails(
+    (int) $created['occurrence_id'],
+    ['id' => $trainerId, 'role' => 'trainer']
+);
+if ($linkedBooking === null || $linkedBooking['is_request']
+    || $linkedBooking['status'] !== 'confirmed'
+    || $bookingService->requestLinkDetails((int) $created['occurrence_id'], [
+        'id' => $trainerId, 'role' => 'trainer',
+    ]) !== null) {
+    throw new RuntimeException('Email links must resolve manager-created bookings without treating them as requests.');
+}
 $createdNotice = $pdo->prepare(
     "SELECT heading, body, status FROM booking_notifications
      WHERE recipient_id = :recipient_id AND target_occurrence_id = :occurrence_id"

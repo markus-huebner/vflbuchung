@@ -1403,12 +1403,15 @@ test('booking requests are grouped and review opens the editable dialog', () => 
 
 test('booking-access links select the latest request state and preserve deleted targets', () => {
   assert.match(authService, /INTERVAL 5 DAY/);
+  assert.match(bookingService, /public function bookingLinkDetails\(int \$occurrenceId, array \$actor\): \?array/);
   assert.match(bookingService, /public function requestLinkDetails\(int \$occurrenceId, array \$actor\): \?array/);
+  assert.match(bookingService, /'is_request' => \$details\['requested_by'\] !== null/);
   assert.match(bookingService, /GROUP_CONCAT\(DISTINCT o\.id ORDER BY o\.id SEPARATOR ','\) AS occurrence_ids/);
   assert.match(bookingService, /notifyApprovers\(\s*'deleted',\s*\$this->occurrenceDetails\(\$firstOccurrenceId\) === null \? null : \$firstOccurrenceId,\s*\$details/);
   assert.match(views, /data-occurrence-ids=/);
-  assert.match(application, /Diese Buchungsanfrage wurde inzwischen gelöscht/);
+  assert.match(application, /Der verlinkte Termin ist nicht mehr verfügbar/);
   assert.match(application, /if \(\$api === 'booking-link-details'/);
+  assert.match(application, /'request' => \$this->bookings->bookingLinkDetails\(/);
   const bookingAccessRouteStart = application.indexOf(
     '$occurrenceId = $this->auth->authenticateBookingAccessToken(',
   );
@@ -1417,18 +1420,20 @@ test('booking-access links select the latest request state and preserve deleted 
     application.indexOf("if (isset($_GET['api']))", bookingAccessRouteStart),
   );
   assert.match(bookingAccessRoute, /\$target = '\/\?page=dashboard';/);
-  assert.match(bookingAccessRoute, /\$includeClosed = \$request\['status'\] !== 'pending'/);
+  assert.match(bookingAccessRoute, /bookingLinkDetails\(\$occurrenceId, \$user\)/);
+  assert.match(bookingAccessRoute, /if \(\$booking\['is_request'\]\)/);
+  assert.match(bookingAccessRoute, /\$includeClosed = \$booking\['status'\] !== 'pending'/);
   assert.match(bookingAccessRoute, /requests=all/);
   assert.match(bookingAccessRoute, /\$user,\s*\$includeClosed\s*\)/);
   assert.doesNotMatch(bookingAccessRoute, /Diese Buchungsanfrage wurde inzwischen ' \. \$statusLabel/);
-  assert.match(source, /async function showLinkedRequest\(occurrenceId\)/);
+  assert.match(source, /async function showLinkedBooking\(occurrenceId\)/);
   assert.match(source, /dataset\.occurrenceIds\?\.split\(','\)/);
   assert.match(source, /if \(!result\.request\)/);
-  assert.match(source, /await showLinkedRequest\(requestId\)/);
+  assert.match(source, /await showLinkedBooking\(requestId\)/);
 });
 
 test('linked request status is announced once using the latest state', async () => {
-  const snippet = source.slice(source.indexOf('async function showLinkedRequest('), source.indexOf('async function refreshRequestDashboard('));
+  const snippet = source.slice(source.indexOf('async function showLinkedBooking('), source.indexOf('async function refreshRequestDashboard('));
   for (const [status, message] of [
     ['confirmed', 'genehmigt'], ['rejected', 'abgelehnt'],
     ['withdrawn', 'zurückgezogen'], ['skipped', 'ausgelassen'],
@@ -1446,10 +1451,32 @@ test('linked request status is announced once using the latest state', async () 
       showRequestInCalendar: async () => { displayed = true; },
     });
     vm.runInContext(snippet, context);
-    await context.showLinkedRequest('7');
+    await context.showLinkedBooking('7');
     assert.deepEqual(messages, message === null ? [] : [`Diese Buchungsanfrage wurde inzwischen ${message}.`]);
     assert.equal(displayed, true);
   }
+});
+
+test('ordinary booking email links navigate without a deleted-request warning', async () => {
+    const snippet = source.slice(source.indexOf('async function showLinkedBooking('), source.indexOf('async function refreshRequestDashboard('));
+    const messages = [];
+    let displayed = null;
+    const context = vm.createContext({
+      URLSearchParams,
+      fetch: async () => ({ ok: true, json: async () => ({
+        request: {
+          is_request: false, status: 'confirmed', occurrence_id: 17,
+          resource_type: 'pitch', start: '2038-01-10T10:00:00Z',
+        },
+      }) }),
+      document: { querySelectorAll: () => [] },
+      announce: (text) => messages.push(text),
+      showRequestInCalendar: async (target) => { displayed = target.dataset; },
+    });
+    vm.runInContext(snippet, context);
+    await context.showLinkedBooking('17');
+    assert.deepEqual(messages, []);
+    assert.equal(displayed.occurrenceId, '17');
 });
 
 test('booking request emails include request details and a consistent club layout', () => {

@@ -40,7 +40,7 @@ final class Mailer implements MailSender
             . $symbol . '</span> ';
     }
 
-    public static function card(string $intro, array $fields = [], string $url = '', string $linkLabel = '', bool $highlightFirst = false, string $heading = ''): string
+    public static function card(string $intro, array $fields = [], ?string $url = null, string $linkLabel = '', bool $highlightFirst = false, string $heading = ''): string
     {
         $html = '<div style="padding:16px;margin:0 0 14px;background:#f5f4f2;border:1px solid #dedbd8;border-radius:12px">'
             . ($heading === '' ? '' : '<h2 style="font-size:17px;margin:0 0 10px">' . Security::escape($heading) . '</h2>')
@@ -55,7 +55,7 @@ final class Mailer implements MailSender
             }
             $html .= '</table>';
         }
-        if ($url !== '') {
+        if ($url !== null && $url !== '') {
             $html .= '<p style="margin:14px 0 0"><a href="' . Security::escape($url)
                 . '" style="color:#e1141b;font-weight:bold">' . Security::escape($linkLabel) . '</a></p>';
         }

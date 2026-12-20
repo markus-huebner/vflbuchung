@@ -174,6 +174,24 @@ try {
     })()`);
     assert.ok(reasonGap >= -1 && reasonGap <= 1, `Rejection reason should follow the date on the next line, gap: ${reasonGap}px`);
     assert.equal(await evaluate(`document.querySelectorAll('[data-request-toggle]').length`), 0);
+    const requestRowsHeight = await evaluate(`(() => {
+      const source = document.querySelector('[data-request-key="booking-42"]');
+      const list = document.querySelector('#request-list');
+      const fixture = document.createElement('div');
+      fixture.style.cssText = 'position:absolute;visibility:hidden;width:' + list.clientWidth + 'px';
+      for (let index = 0; index < 10; index++) fixture.append(source.cloneNode(true));
+      document.body.append(fixture);
+      const tenRows = fixture.getBoundingClientRect().height;
+      fixture.lastElementChild.remove();
+      fixture.lastElementChild.remove();
+      const eightRows = fixture.getBoundingClientRect().height;
+      fixture.remove();
+      return { eightRows, tenRows };
+    })()`);
+    assert.ok(requestRowsHeight.eightRows <= 600,
+      `Eight request rows with short hints should fit within 600px, got ${requestRowsHeight.eightRows}px.`);
+    assert.ok(requestRowsHeight.tenRows > 600,
+      `Ten request rows with short hints should take more than 600px, got ${requestRowsHeight.tenRows}px.`);
     await evaluate(`(async () => {
       for (let attempt = 0; attempt < 100; attempt++) {
         if (document.querySelector('.booking-card-highlight')) {
@@ -267,6 +285,19 @@ try {
       })()`);
       assert.equal(selectedByIcon, true, 'The calendar icon must navigate to its request immediately.');
     }
+    const rowClickNavigates = await evaluate(`(async () => {
+      const row = document.querySelector('[data-request-key="booking-${id}"]');
+      const previousEvents = window.testRequests.filter(request => request.api === 'events').length;
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (window.testRequests.filter(request => request.api === 'events').length > previousEvents
+            && document.querySelector('.booking-card-highlight')?.dataset.occurrenceId === '${id}'
+            && row.classList.contains('request-row-selected')) return true;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return false;
+    })()`);
+    assert.equal(rowClickNavigates, true, 'Clicking anywhere on a request row must navigate to its calendar item.');
     if (status === 'rejected') {
       const clearsOnNavigation = await evaluate(`(async () => {
         document.querySelector('#calendar-next').click();

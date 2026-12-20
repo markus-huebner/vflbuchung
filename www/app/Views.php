@@ -1160,7 +1160,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             ? 'Es gibt keine Buchungsanfragen.'
             : ($staff ? 'Es gibt keine offenen Buchungsanfragen.' : 'Du hast keine offenen Buchungsanfragen.');
         $description = $showAllRequests
-            ? 'Alle Buchungs- und Änderungsanfragen mit ihrem aktuellen Status.'
+            ? ''
             : 'Offene Buchungs- und Änderungsanfragen' . ($staff ? ' zur Freigabe.' : '.');
         $requestQueryPrefix = $requestBaseUrl . (str_contains($requestBaseUrl, '?') ? '&' : '?');
         $toggleUrl = $showAllRequests
@@ -1183,7 +1183,9 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 
         return '<aside id="request-dashboard" class="panel-card calendar-dashboard-panel p-3"'
             . ($embedded ? ' data-request-dashboard' : '') . '>
-<h2 class="h4">Buchungsanfragen</h2><p class="text-secondary">' . $description . '</p>
+<h2 class="h4">Buchungsanfragen</h2>' . ($description !== ''
+                ? '<p class="text-secondary">' . $description . '</p>'
+                : '') . '
 ' . self::inlineError($error) . '
 <div class="request-list-controls">' . $requestCreateButton . $manualDigestButton
             . '<a class="btn btn-sm btn-outline-secondary" href="' . Security::escape($toggleUrl) . '">'

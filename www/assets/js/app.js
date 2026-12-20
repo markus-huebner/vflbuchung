@@ -1664,22 +1664,25 @@ async function showRequestInCalendar(button, requestRow = null) {
   }
 }
 
-async function showLinkedRequest(occurrenceId) {
+async function showLinkedBooking(occurrenceId) {
   const params = new URLSearchParams({
     api: 'booking-link-details',
     occurrence_id: occurrenceId,
   });
   const response = await fetch(`/?${params}`, { headers: { Accept: 'application/json' } });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Die Buchungsanfrage konnte nicht geladen werden.');
+  if (!response.ok) throw new Error(result.error || 'Der verlinkte Termin konnte nicht geladen werden.');
   if (!result.request) {
-    announce('Diese Buchungsanfrage wurde inzwischen gelöscht.', 'warning');
+    announce('Der verlinkte Termin ist nicht mehr verfügbar.', 'warning');
     return;
   }
 
-  const requestRow = [...document.querySelectorAll('#request-dashboard .request-row')]
-    .find((row) => row.dataset.occurrenceIds?.split(',').includes(String(occurrenceId))
-      || (result.request.group_id && row.dataset.groupId === String(result.request.group_id)));
+  const isRequest = result.request.is_request !== false;
+  const requestRow = isRequest
+    ? [...document.querySelectorAll('#request-dashboard .request-row')]
+      .find((row) => row.dataset.occurrenceIds?.split(',').includes(String(occurrenceId))
+        || (result.request.group_id && row.dataset.groupId === String(result.request.group_id)))
+    : null;
   if (requestRow) selectRequestRow(requestRow);
   const statusLabels = {
     confirmed: 'genehmigt',
@@ -1687,7 +1690,7 @@ async function showLinkedRequest(occurrenceId) {
     withdrawn: 'zurückgezogen',
     skipped: 'ausgelassen',
   };
-  if (result.request.status !== 'pending') {
+  if (isRequest && result.request.status !== 'pending') {
     const status = statusLabels[result.request.status] || 'geändert';
     announce(`Diese Buchungsanfrage wurde inzwischen ${status}.`, 'warning');
   }
@@ -1921,8 +1924,19 @@ function initControls() {
     onNext: () => { void navigateCalendar(1); },
   });
   document.addEventListener('click', (event) => {
+    if (!event.target.closest('#request-dashboard')) return;
     const button = event.target.closest('#request-dashboard [data-dashboard-jump]');
-    if (button) void showRequestInCalendar(button);
+    if (button) {
+      void showRequestInCalendar(button);
+      return;
+    }
+
+    const row = event.target.closest('#request-dashboard .request-row');
+    if (!row || event.target.closest(
+      'a, button, form, input, select, textarea, summary, .request-row-actions, [contenteditable="true"]',
+    )) return;
+    const summary = row.querySelector(':scope > .request-summary[data-dashboard-jump]');
+    if (summary) void showRequestInCalendar(summary);
   });
   const bookingDates = bookingForm ? initBookingDates(bookingForm) : null;
   recurrencePreview = bookingForm ? initRecurrencePreview(bookingForm) : null;
@@ -2638,7 +2652,7 @@ loadResources()
     await loadCalendar();
     const requestId = new URLSearchParams(window.location.search).get('request_id');
     if (requestId) {
-      await showLinkedRequest(requestId);
+      await showLinkedBooking(requestId);
     }
   })
   .catch((error) => announce(error.message, 'danger'));

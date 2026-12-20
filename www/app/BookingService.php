@@ -677,23 +677,24 @@ final class BookingService
         ];
     }
 
-    public function requestLinkDetails(int $occurrenceId, array $actor): ?array
+    public function bookingLinkDetails(int $occurrenceId, array $actor): ?array
     {
         $staff = in_array($actor['role'] ?? '', ['admin', 'manager'], true);
         if (!$staff && ($actor['role'] ?? '') !== 'trainer') {
-            throw new RuntimeException('Für den Zugriff auf die Buchungsanfrage fehlen die Rechte.');
+            throw new RuntimeException('Für den Zugriff auf die Buchung fehlen die Rechte.');
         }
         $statement = $this->pdo->prepare(
             "SELECT o.id, o.group_id, o.starts_at, o.status,
                     CASE WHEN SUM(a.status = 'pending') > 0 THEN 'pending' ELSE o.status END AS assignment_status,
-                    COALESCE(MIN(rc.code), 'pitch') AS resource_type
+                    COALESCE(MIN(rc.code), 'pitch') AS resource_type,
+                    MAX(g.requested_by) AS requested_by
              FROM booking_occurrences o
              JOIN booking_groups g ON g.id = o.group_id
              LEFT JOIN booking_resource_assignments a ON a.occurrence_id = o.id
              LEFT JOIN resources r ON r.id = a.resource_id
              LEFT JOIN resource_categories rc ON rc.id = r.category_id
-             WHERE o.id = :occurrence_id AND g.requested_by IS NOT NULL"
-                . ($staff ? '' : ' AND g.requested_by = :requester_id') . "
+             WHERE o.id = :occurrence_id"
+                . ($staff ? '' : ' AND (g.requested_by IS NULL OR g.requested_by = :requester_id)') . "
              GROUP BY o.id, o.group_id, o.starts_at, o.status"
         );
         $params = ['occurrence_id' => $occurrenceId];
@@ -714,7 +715,14 @@ final class BookingService
                 ->format(DATE_ATOM),
             'resource_type' => $details['resource_type'],
             'status' => $details['assignment_status'],
+            'is_request' => $details['requested_by'] !== null,
         ];
+    }
+
+    public function requestLinkDetails(int $occurrenceId, array $actor): ?array
+    {
+        $details = $this->bookingLinkDetails($occurrenceId, $actor);
+        return $details !== null && $details['is_request'] ? $details : null;
     }
 
     public function requestPageForOccurrence(
@@ -1257,7 +1265,7 @@ final class BookingService
                     'Die Buchung wurde storniert.'
                 ),
                 (string) $mailDetails['starts_at'],
-                    (int) $mailDetails['id'],
+                null,
                 (int) ($mailDetails['requester_id'] ?? 0)
             ));
         }
@@ -1327,7 +1335,7 @@ final class BookingService
             'Buchung storniert',
             $this->bookingNoticeBody($mailDetails, 'Die Buchung wurde storniert.'),
             (string) $mailDetails['starts_at'],
-            (int) $mailDetails['id'],
+            null,
             (int) $actor['id']
         ));
         return [

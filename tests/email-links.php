@@ -691,8 +691,9 @@ foreach ($messages as $message) {
     expect(str_contains($decoded, 'Bestätigte Buchung storniert')
         && str_contains($decoded, 'eine bestätigte Buchung wurde storniert.')
         && str_contains($decoded, 'Immediate cancellation test')
-        && str_contains($decoded, 'Zum Kalender'),
-        'Approvers must receive an informational email after the booking is cancelled.');
+        && !str_contains($decoded, 'Buchung öffnen:')
+        && !str_contains($decoded, 'booking-access'),
+        'Approvers must receive an informational email without a link to the deleted booking.');
 }
 $exists = $pdo->prepare('SELECT COUNT(*) FROM booking_occurrences WHERE id = :id');
 $exists->execute(['id' => $ownCancellation['occurrence_id']]);
