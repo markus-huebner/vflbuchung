@@ -125,7 +125,7 @@ final class Mailer implements MailSender
             $mail->AltBody = $text;
             if (str_contains($html, 'cid:vfl-fussball-logo')) {
                 $mail->addEmbeddedImage(
-                    dirname(__DIR__) . '/htdocs/assets/images/vfl-fussball-logo-email.png',
+                    dirname(__DIR__) . '/assets/images/vfl-fussball-logo-email.png',
                     'vfl-fussball-logo',
                     'vfl-fussball-logo.png',
                     'base64',

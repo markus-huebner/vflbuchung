@@ -17,9 +17,11 @@ WORKDIR /var/www/app
 COPY www ./www
 COPY --from=dependencies /app/vendor ./www/vendor
 COPY docker/apache-vhost.conf /etc/apache2/sites-available/000-default.conf
-RUN mkdir -p /var/www/app/www/storage /var/www/app/www/config /var/www/app/www/htdocs \
+RUN mkdir -p /var/www/app/www/storage /var/www/app/www/config \
     && printf 'Require all denied\n' > /var/www/app/www/storage/.htaccess \
     && printf 'Require all denied\n' > /var/www/app/www/vendor/.htaccess \
+    && printf 'This file must not be accessible over HTTP.\n' > /var/www/app/www/storage/web-access-check.txt \
+    && printf 'This file must not be accessible over HTTP.\n' > /var/www/app/www/vendor/web-access-check.txt \
     && chown www-data:www-data /var/www/app/www/config \
     && chmod 0700 /var/www/app/www/config \
     && chown www-data:www-data /var/www/app/www/storage \

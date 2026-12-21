@@ -6,7 +6,7 @@ import { marked } from 'marked';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceDirectory = join(root, 'docs', 'bedienungsanleitung');
-const outputDirectory = join(root, 'www', 'htdocs', 'anleitung');
+const outputDirectory = join(root, 'www', 'anleitung');
 const imageSource = join(sourceDirectory, 'bilder');
 const imageVersions = new Map();
 const manuals = [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDays, monthDays, shiftMonth } from '../www/htdocs/assets/js/date-picker.mjs';
+import { addDays, monthDays, shiftMonth } from '../www/assets/js/date-picker.mjs';
 
 test('the month grid has six Monday-first weeks and contains the full month', () => {
   const days = monthDays('2026-10-24');

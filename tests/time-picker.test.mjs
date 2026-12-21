@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { QUARTER_HOUR_TIMES, initTimePicker } from '../www/htdocs/assets/js/time-picker.mjs';
+import { QUARTER_HOUR_TIMES, initTimePicker } from '../www/assets/js/time-picker.mjs';
 
 class Element extends EventTarget {
   constructor() {

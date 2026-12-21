@@ -10,6 +10,7 @@
 /www/config/.env.example
 /www/storage/*
 !/www/storage/.htaccess
+!/www/storage/web-access-check.txt
 /.env
 /.env.example
 /.env.production.example

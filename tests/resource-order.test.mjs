@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../www/htdocs/assets/js/app.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
 const ordering = source.slice(source.indexOf('async function saveResourceOrder('), source.indexOf('function selectRequestRow('));
 
 function fixture({ fail = false, firstGroup = 'pitch' } = {}) {

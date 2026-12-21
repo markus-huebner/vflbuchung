@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 
-const source = readFileSync(new URL('../www/htdocs/assets/js/app.js', import.meta.url), 'utf8');
-const styles = readFileSync(new URL('../www/htdocs/assets/css/app.css', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
+const styles = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
 const functions = source.slice(source.indexOf('function isRecurring('), source.indexOf('function calendarResources()'))
   + source.slice(source.indexOf('function fitCabinText('), source.indexOf('function renderResourceDay('));
 const profile = await mkdtemp(join(tmpdir(), 'vfl-cabin-card-'));

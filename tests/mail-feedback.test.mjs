@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { initMailFeedback, isMailForm } from '../www/htdocs/assets/js/mail-feedback.mjs';
+import { initMailFeedback, isMailForm } from '../www/assets/js/mail-feedback.mjs';
 
 test('mail feedback shows waiting, prevents cancellation, and acknowledges success', () => {
   const fields = Object.fromEntries([
@@ -39,7 +39,7 @@ test('mail feedback shows waiting, prevents cancellation, and acknowledges succe
 });
 
 test('waiting indicator animates and respects reduced-motion preferences', () => {
-  const css = readFileSync(new URL('../www/htdocs/assets/css/app.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
   const views = readFileSync(new URL('../www/app/Views.php', import.meta.url), 'utf8');
   assert.match(views, /data-mail-feedback-spinner aria-hidden="true" hidden/);
   assert.match(css, /animation:\s*mail-feedback-spin\s+\.8s\s+linear\s+infinite/);

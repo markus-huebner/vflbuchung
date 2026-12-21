@@ -505,7 +505,7 @@ $capture = static function (callable $send): array {
         expect(preg_match('/Content-Type:\s*image\/png[^\r\n]*\r?\n(.*?\r?\n)\r?\n(.*?)(?=\r?\n--[^\r\n]+)/is', $message, $image) === 1
             && str_contains($image[1], 'Content-ID: <vfl-fussball-logo>')
             && str_contains($image[1], 'Content-Disposition: inline')
-            && base64_decode($image[2], true) === file_get_contents(dirname(__DIR__) . '/www/htdocs/assets/images/vfl-fussball-logo-email.png'),
+            && base64_decode($image[2], true) === file_get_contents(dirname(__DIR__) . '/www/assets/images/vfl-fussball-logo-email.png'),
             'Every notification must embed the actual logo as an inline PNG.');
         return $message;
     }, $paths);

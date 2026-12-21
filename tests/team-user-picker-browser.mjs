@@ -15,8 +15,8 @@ for ($i = 1; $i <= 50; $i++) {
 echo App\\Views::teams([], $users, [], 'csrf');
 `;
 const html = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r', php], { encoding: 'utf8' });
-const css = readFileSync('www/htdocs/assets/build/app.css', 'utf8');
-const module = Buffer.from(readFileSync('www/htdocs/assets/js/team-user-picker.mjs', 'utf8')).toString('base64');
+const css = readFileSync('www/assets/build/app.css', 'utf8');
+const module = Buffer.from(readFileSync('www/assets/js/team-user-picker.mjs', 'utf8')).toString('base64');
 const profile = await mkdtemp(join(tmpdir(), 'vfl-team-picker-'));
 const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,

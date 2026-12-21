@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initSystemSettings } from '../www/htdocs/assets/js/system-settings.mjs';
+import { initSystemSettings } from '../www/assets/js/system-settings.mjs';
 
 test('dialog tests retain unsaved input, report errors, and save independently', async () => {
   const originalFormData = globalThis.FormData;

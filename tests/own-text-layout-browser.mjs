@@ -11,7 +11,7 @@ try {
     'compose', 'exec', '-T', 'web', 'php', '-r',
     "require 'www/vendor/autoload.php'; echo App\\Views::calendar(['role'=>'trainer'], 'test', []);",
   ], { encoding: 'utf8' });
-  const css = readFileSync(new URL('../www/htdocs/assets/build/app.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../www/assets/build/app.css', import.meta.url), 'utf8');
   const html = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
     <style>${css}</style>${markup}<pre id="result"></pre>
     <script>

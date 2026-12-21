@@ -12,8 +12,8 @@ $teams = [['id' => 1, 'name' => 'U19', 'is_active' => 1], ['id' => 2, 'name' => 
 echo App\\Views::calendar(['id' => 7, 'role' => 'trainer', 'teams' => $teams, 'assigned_teams' => $teams], 'csrf', []);
 `;
 const html = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r', php], { encoding: 'utf8' });
-const css = readFileSync('www/htdocs/assets/build/app.css', 'utf8');
-const bundle = readFileSync('www/htdocs/assets/build/app.js', 'utf8');
+const css = readFileSync('www/assets/build/app.css', 'utf8');
+const bundle = readFileSync('www/assets/build/app.js', 'utf8');
 const profile = await mkdtemp(join(tmpdir(), 'vfl-own-text-'));
 const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,

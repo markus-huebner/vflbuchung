@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const css = readFileSync(new URL('../www/htdocs/assets/css/app.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
 const profile = await mkdtemp(join(tmpdir(), 'vfl-feedback-width-'));
 const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
