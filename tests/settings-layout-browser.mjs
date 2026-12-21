@@ -30,7 +30,7 @@ echo json_encode([
 ], JSON_THROW_ON_ERROR);
 `;
 const fixtures = JSON.parse(execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r', php], { encoding: 'utf8' }));
-const css = readFileSync('www/assets/build/app.css', 'utf8');
+const css = readFileSync('www/htdocs/assets/build/app.css', 'utf8');
 const profile = await mkdtemp(join(tmpdir(), 'vfl-settings-layout-'));
 const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
@@ -237,7 +237,7 @@ try {
   await command('Page.setDocumentContent', {
     frameId: frameTree.frame.id, html: fixtures.layout.replace('</head>', `<style>${css}</style></head>`),
   });
-  const passwordModule = readFileSync('www/assets/js/password-dialogs.mjs', 'utf8');
+  const passwordModule = readFileSync('www/htdocs/assets/js/password-dialogs.mjs', 'utf8');
   await evaluate(`import('data:text/javascript;base64,${Buffer.from(passwordModule).toString('base64')}').then(module => module.initPasswordDialogs())`);
   const adminDialog = await evaluate(`(() => {
     document.querySelectorAll('[data-user-password]')[1].click();
@@ -279,7 +279,7 @@ try {
   await evaluate("document.querySelector('#own-profile-dialog [name=name]').value = 'Nicht gespeichert'; document.querySelector('#own-profile-dialog').close()");
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(await evaluate("document.querySelector('#own-profile-dialog [name=name]').value"), 'Anna Beispiel');
-  const searchModule = readFileSync('www/assets/js/user-search.mjs', 'utf8');
+  const searchModule = readFileSync('www/htdocs/assets/js/user-search.mjs', 'utf8');
   for (const width of [320, 1200]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 700 });
     await command('Page.setDocumentContent', {

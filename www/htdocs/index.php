@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require __DIR__ . '/app/bootstrap.php';
+require dirname(__DIR__) . '/app/bootstrap.php';
 
 if ($config->isSetupRequired()) {
     (new App\SetupWizard($config, null, true))->run();

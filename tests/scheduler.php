@@ -2,28 +2,28 @@
 declare(strict_types=1);
 
 $fixture = sys_get_temp_dir() . '/vfl-scheduler-test-' . bin2hex(random_bytes(8));
-mkdir($fixture . '/scripts', 0700, true);
+mkdir($fixture . '/www/scripts', 0700, true);
 mkdir($fixture . '/www/config', 0700, true);
-$scheduler = file_get_contents(dirname(__DIR__) . '/scripts/scheduler.php');
+$scheduler = file_get_contents(dirname(__DIR__) . '/www/scripts/scheduler.php');
 $scheduler = str_replace('$timeLimitSeconds = 3600;', '$timeLimitSeconds = 1;', $scheduler, $replacements);
 if ($replacements !== 1) {
     throw new RuntimeException('Scheduler time limit could not be shortened for the test.');
 }
-file_put_contents($fixture . '/scripts/scheduler.php', $scheduler);
+file_put_contents($fixture . '/www/scripts/scheduler.php', $scheduler);
 file_put_contents(
-    $fixture . '/scripts/booking-notifications.php',
+    $fixture . '/www/scripts/booking-notifications.php',
     '<?php echo "Aufgabe ausgeführt\n"; if (getenv("SCHEDULER_TEST_HANG")) {'
     . ' proc_open([PHP_BINARY, __DIR__ . "/child.php"], [STDIN, STDOUT, STDERR], $pipes); sleep(30); }'
     . ' exit((int) getenv("SCHEDULER_TEST_EXIT"));'
 );
 file_put_contents(
-    $fixture . '/scripts/child.php',
+    $fixture . '/www/scripts/child.php',
     '<?php sleep(3); file_put_contents(__DIR__ . "/child-survived", "alive");'
 );
 
 $run = static function () use ($fixture): array {
     $process = proc_open(
-        [PHP_BINARY, $fixture . '/scripts/scheduler.php'],
+        [PHP_BINARY, $fixture . '/www/scripts/scheduler.php'],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes
     );
@@ -72,7 +72,7 @@ try {
         throw new RuntimeException('Scheduler must terminate a hanging task at the configured deadline.');
     }
     sleep(3);
-    if (file_exists($fixture . '/scripts/child-survived')) {
+    if (file_exists($fixture . '/www/scripts/child-survived')) {
         throw new RuntimeException('Scheduler must also terminate the task process group.');
     }
 
@@ -83,14 +83,14 @@ try {
 } finally {
     putenv('SCHEDULER_TEST_EXIT');
     putenv('SCHEDULER_TEST_HANG');
-    unlink($fixture . '/scripts/scheduler.php');
-    unlink($fixture . '/scripts/booking-notifications.php');
-    unlink($fixture . '/scripts/child.php');
-    if (file_exists($fixture . '/scripts/child-survived')) {
-        unlink($fixture . '/scripts/child-survived');
+    unlink($fixture . '/www/scripts/scheduler.php');
+    unlink($fixture . '/www/scripts/booking-notifications.php');
+    unlink($fixture . '/www/scripts/child.php');
+    if (file_exists($fixture . '/www/scripts/child-survived')) {
+        unlink($fixture . '/www/scripts/child-survived');
     }
     unlink($fixture . '/www/config/scheduler.lock');
-    rmdir($fixture . '/scripts');
+    rmdir($fixture . '/www/scripts');
     rmdir($fixture . '/www/config');
     rmdir($fixture . '/www');
     rmdir($fixture);

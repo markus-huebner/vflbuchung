@@ -30,8 +30,8 @@ const digestDashboard = execFileSync('docker', ['compose', 'exec', '-T', 'web', 
 const emptyDigestDashboard = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r',
   `require '/var/www/app/www/vendor/autoload.php'; echo App\\Views::dashboard(['role' => 'manager'], [], 'csrf', embedded: true);`,
 ], { encoding: 'utf8' });
-const css = readFileSync('www/assets/build/app.css', 'utf8');
-const bundle = readFileSync('www/assets/build/app.js', 'utf8');
+const css = readFileSync('www/htdocs/assets/build/app.css', 'utf8');
+const bundle = readFileSync('www/htdocs/assets/build/app.js', 'utf8');
 const profile = await mkdtemp(join(tmpdir(), 'vfl-booking-team-'));
 const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,

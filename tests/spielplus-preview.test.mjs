@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initSpielplusPreview } from '../www/assets/js/spielplus-preview.mjs';
+import { initSpielplusPreview } from '../www/htdocs/assets/js/spielplus-preview.mjs';
 
 test('dialog saves selections persistently, updates preview and discards cancelled edits', async () => {
   const callbacks = {};

@@ -15,10 +15,9 @@ RUN apt-get update \
 
 WORKDIR /var/www/app
 COPY www ./www
-COPY scripts ./scripts
 COPY --from=dependencies /app/vendor ./www/vendor
 COPY docker/apache-vhost.conf /etc/apache2/sites-available/000-default.conf
-RUN mkdir -p /var/www/app/www/storage /var/www/app/www/config \
+RUN mkdir -p /var/www/app/www/storage /var/www/app/www/config /var/www/app/www/htdocs \
     && printf 'Require all denied\n' > /var/www/app/www/storage/.htaccess \
     && printf 'Require all denied\n' > /var/www/app/www/vendor/.htaccess \
     && chown www-data:www-data /var/www/app/www/config \

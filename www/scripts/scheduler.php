@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-$lock = fopen(dirname(__DIR__) . '/www/config/scheduler.lock', 'c');
+$lock = fopen(dirname(__DIR__) . '/config/scheduler.lock', 'c');
 if ($lock === false) {
     fwrite(STDERR, "Scheduler-Sperrdatei konnte nicht geöffnet werden.\n");
     exit(1);

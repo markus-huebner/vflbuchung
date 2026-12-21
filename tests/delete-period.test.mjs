@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initDeletePeriod } from '../www/assets/js/delete-period.mjs';
+import { initDeletePeriod } from '../www/htdocs/assets/js/delete-period.mjs';
 
 function setup({ selection = 'Offene Anfragen', selectionValue = 'pending' } = {}) {
   const element = () => Object.assign(new EventTarget(), {

@@ -99,7 +99,7 @@ $end = new DateTimeImmutable('2041-01-04T00:00:00+01:00');
 $class = new ReflectionClass(CabinCalendarPdf::class);
 foreach (['FONT_PATH' => 'DejaVuSans.ttf', 'BOLD_FONT_PATH' => 'DejaVuSans-Bold.ttf'] as $constant => $file) {
     $font = $class->getConstant($constant);
-    checkPdf(realpath($font) === realpath(getcwd() . '/www/assets/fonts/' . $file) && is_readable($font),
+    checkPdf(realpath($font) === realpath(getcwd() . '/www/htdocs/assets/fonts/' . $file) && is_readable($font),
         'The PDF font must be readable from the project directory: ' . $file);
 }
 $four = array_map(static fn(int $hour): array => eventFor($hour), [8, 9, 10, 11]);

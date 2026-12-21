@@ -5,7 +5,7 @@ import {
   initCalendarScrollChaining,
   initCalendarSwipeNavigation,
   shiftCalendarDate,
-} from '../www/assets/js/calendar-navigation.mjs';
+} from '../www/htdocs/assets/js/calendar-navigation.mjs';
 
 test('calendar dates show two-letter German weekdays and preserve the date format', () => {
   const expected = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];

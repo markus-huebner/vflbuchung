@@ -397,7 +397,7 @@ try {
     expect(preg_match('/Content-Type:\s*image\/png[^\r\n]*\r?\n(.*?\r?\n)\r?\n(.*?)(?=\r?\n--[^\r\n]+)/is', $testMessage, $image) === 1
         && str_contains($image[1], 'Content-ID: <vfl-fussball-logo>')
         && str_contains($image[1], 'Content-Disposition: inline')
-        && base64_decode($image[2], true) === file_get_contents(dirname(__DIR__) . '/www/assets/images/vfl-fussball-logo-email.png'),
+        && base64_decode($image[2], true) === file_get_contents(dirname(__DIR__) . '/www/htdocs/assets/images/vfl-fussball-logo-email.png'),
         'The test email must embed the actual logo as an inline PNG.');
     expect($xpath->query('//a[contains(@style, "color:#e1141b") and contains(@style, "font-weight:bold")]')->length === 1, 'The test email must use the booking email link style.');
     expect(str_contains($htmlPart[0], 'Hallo,</p><div style="padding:16px;')

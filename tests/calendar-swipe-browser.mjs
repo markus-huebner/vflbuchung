@@ -57,8 +57,8 @@ try {
     width: 390, height: 600, deviceScaleFactor: 1, mobile: true,
   });
   await command('Emulation.setTouchEmulationEnabled', { enabled: true });
-  const css = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
-  const navigation = readFileSync(new URL('../www/assets/js/calendar-navigation.mjs', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../www/htdocs/assets/css/app.css', import.meta.url), 'utf8');
+  const navigation = readFileSync(new URL('../www/htdocs/assets/js/calendar-navigation.mjs', import.meta.url), 'utf8');
   await evaluate(`(() => {
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const style = document.createElement('style');

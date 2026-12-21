@@ -7,7 +7,7 @@ use App\Database;
 use App\DatabaseSetup;
 use App\Mailer;
 
-require dirname(__DIR__) . '/www/vendor/autoload.php';
+require dirname(__DIR__) . '/vendor/autoload.php';
 
 $config = Config::fromEnvironment();
 $pdo = Database::connect($config);

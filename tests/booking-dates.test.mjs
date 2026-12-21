@@ -4,7 +4,7 @@ import {
   bookingDefaultDuration,
   defaultGameStartTime,
   initBookingDates,
-} from '../www/assets/js/booking-dates.mjs';
+} from '../www/htdocs/assets/js/booking-dates.mjs';
 
 class Field extends EventTarget {
   constructor(value = '') {

@@ -28,7 +28,7 @@ Die [Online-Anleitungen](docs/bedienungsanleitung/README.md) sind in drei eigene
 
 Die lokale Oberfläche läuft auf Port `8100`; phpMyAdmin ist unter `http://localhost:8101` und Mailpit unter `http://localhost:8103` erreichbar. MySQL ist auf Host-Port `8102` erreichbar. E-Mails werden lokal abgefangen und nicht an echte Empfänger versendet. Der Container `notification-scheduler` startet den zentralen Scheduler nach jedem Lauf erneut mit zehn Minuten Abstand; dieser verarbeitet auch die täglichen Sammelmails ab 16:00 Uhr.
 
-In Installationen ohne Docker den zentralen Scheduler alle zehn Minuten per Cronjob starten, beispielsweise `*/10 * * * * cd /pfad/zum/projekt && php scripts/scheduler.php`. Er verarbeitet derzeit Buchungsbenachrichtigungen, darunter zeitkritische Mitteilungen und fällige Sammelmails. Der ausführende Benutzer benötigt Schreibzugriff auf `www/config`; dort verhindert `scheduler.lock` überlappende Scheduler-Läufe. Der Scheduler benötigt GNU `timeout` aus Coreutils im `PATH`: Nach insgesamt einer Stunde beendet es die laufende Aufgabe und ihre Prozessgruppe zwangsweise. Der Abbruch wird protokolliert und die Sperre freigegeben; beim nächsten Lauf werden liegen gebliebene Benachrichtigungen erneut verarbeitet. Bei einem Abbruch während der Mailübergabe sind doppelte Zustellungen nicht ausgeschlossen. Vorhandene Cronjobs für `booking-notifications.php` durch den Scheduler-Aufruf ersetzen, nicht zusätzlich betreiben. Aufgabenfehler werden protokolliert und mit einem Exitcode ungleich null gemeldet.
+In Installationen ohne Docker den zentralen Scheduler alle zehn Minuten per Cronjob starten, beispielsweise `*/10 * * * * php /pfad/zur/installation/www/scripts/scheduler.php`. Er verarbeitet derzeit Buchungsbenachrichtigungen, darunter zeitkritische Mitteilungen und fällige Sammelmails. Der ausführende Benutzer benötigt Schreibzugriff auf `www/config`; dort verhindert `scheduler.lock` überlappende Scheduler-Läufe. Der Scheduler benötigt GNU `timeout` aus Coreutils im `PATH`: Nach insgesamt einer Stunde beendet es die laufende Aufgabe und ihre Prozessgruppe zwangsweise. Der Abbruch wird protokolliert und die Sperre freigegeben; beim nächsten Lauf werden liegen gebliebene Benachrichtigungen erneut verarbeitet. Bei einem Abbruch während der Mailübergabe sind doppelte Zustellungen nicht ausgeschlossen. Vorhandene Cronjobs für `booking-notifications.php` durch den Scheduler-Aufruf ersetzen, nicht zusätzlich betreiben. Aufgabenfehler werden protokolliert und mit einem Exitcode ungleich null gemeldet.
 
 ### Direktlinks zu den Belegungsansichten
 
@@ -42,7 +42,7 @@ Für eine andere Installation `http://localhost:8100` durch deren Anwendungsadre
 
 Angemeldete Benutzer können die Kabinenbelegung als PDF im Standard- oder Turnierformat herunterladen. Die Turnierausgabe druckt pro Tag und belegter Kabine bis zu vier Belegungen je A4-Seite: Im Kopf stehen das Logo links und „Kabinenbelegung“ rechts, darunter das Datum mittig ohne farbigen Hintergrund. Hinweistext, Uhrzeit und Kabinentext stehen mittig untereinander; die Uhrzeit erscheint deutlich kleiner als die beiden Texte. Weitere oder besonders lange Belegungen erhalten zusätzliche Seiten. Der angezeigte Tages- oder Wochenzeitraum wird übernommen.
 
-Der PDF-Export erzeugt durchsuchbare Texte mit eingebetteter DejaVu-Schrift über die projektlokale Bibliothek mPDF. Er benötigt PHP-GD mit FreeType-, PNG- und JPEG-Unterstützung sowie ein für PHP beschreibbares Verzeichnis `www/storage` für den Schriftcache. Die frei lizenzierten DejaVu-Schriften liegen einschließlich Lizenzhinweis in `www/assets/fonts` und müssen zusammen mit `www/vendor` bei einer Installation mit übertragen sowie für PHP lesbar sein; eine systemweite Schriftinstallation ist nicht erforderlich.
+Der PDF-Export erzeugt durchsuchbare Texte mit eingebetteter DejaVu-Schrift über die projektlokale Bibliothek mPDF. Er benötigt PHP-GD mit FreeType-, PNG- und JPEG-Unterstützung sowie ein für PHP beschreibbares Verzeichnis `www/storage` für den Schriftcache. Die frei lizenzierten DejaVu-Schriften liegen einschließlich Lizenzhinweis in `www/htdocs/assets/fonts` und müssen zusammen mit `www/vendor` bei einer Installation mit übertragen sowie für PHP lesbar sein; eine systemweite Schriftinstallation ist nicht erforderlich.
 
 Für den PDF-Regressionstest `tests/cabin-calendar-pdf.php` werden zusätzlich die Poppler-Werkzeuge `pdfinfo`, `pdffonts`, `pdftotext` und `pdftoppm` benötigt. Sie sind nur zum Testen, nicht zum Betrieb erforderlich.
 
@@ -132,7 +132,7 @@ Auf Handy und Desktop stehen dieselben beiden Kalendermenüs zur Verfügung: **+
 
 ### Übliche Webserver
 
-Der Webserver muss auf `www/` als DocumentRoot zeigen. Alle Laufzeitdateien einschließlich `app/`, `config/`, `database/` und `vendor/` liegen innerhalb von `www/`; `.htaccess` sperrt den direkten Zugriff auf diese Verzeichnisse. In der Produktion liegt die aktive `.env`-Datei unter `www/config/.env`. Die Beispiele `.env.example` und `.env.production.example` liegen im Projektstamm und gehören nicht nach `www/config/`.
+Der Webserver muss auf `www/htdocs/` als DocumentRoot zeigen. Dort liegen nur der öffentliche Einstiegspunkt, statische Dateien und die Online-Anleitungen. Anwendungscode, Cronjob-Skripte, Konfiguration, Datenbankdateien und Abhängigkeiten liegen außerhalb des Webroots in `www/app/`, `www/scripts/`, `www/config/`, `www/database/` und `www/vendor/`. In der Produktion liegt die aktive `.env`-Datei unter `www/config/.env`. Die Beispiele `.env.example` und `.env.production.example` liegen im Projektstamm und gehören nicht nach `www/config/`.
 
 Die Anwendung liest die aktive `.env` aus `www/config/.env`. Fehlen erforderliche Angaben, startet der Einrichtungsassistent. Er erfasst Anwendungsumgebung (`APP_ENV`), URL, Mailversand, Absender, optionale Reply-To-Adresse sowie die Datenbankverbindung und speichert die geprüften Einstellungen dort. Das Verzeichnis `www/config/` muss dafür vom PHP-Prozess beschreibbar sein. Für den Versand wird PHPMailer projektlokal unter `www/vendor` verwendet. Bei `MAIL_TRANSPORT=mail` übergibt PHPMailer Nachrichten an PHP `mail()`; der Hoster muss dafür einen funktionierenden Maildienst bereitstellen. Bei `MAIL_TRANSPORT=smtp` oder `smtp-auth` verbindet sich PHPMailer direkt mit dem konfigurierten SMTP-Server.
 
@@ -155,11 +155,11 @@ npm ci
 npm run build
 ```
 
-Erzeuge die Abhängigkeiten mit `composer install --working-dir=www --no-dev --optimize-autoloader` und lade anschließend den Inhalt von `www/` einschließlich `www/assets/build/` und `www/vendor/` in das DocumentRoot hoch. Lege die aktive Produktionskonfiguration als `www/config/.env` ab. Die Beispiel-Dateien bleiben im Repository-Stamm und werden nicht nach `www/config/` kopiert.
+Erzeuge die Abhängigkeiten mit `composer install --working-dir=www --no-dev --optimize-autoloader`. Lade den Inhalt von `www/htdocs/` in das DocumentRoot und die übrigen Laufzeitverzeichnisse (`app/`, `config/`, `database/`, `scripts/`, `storage/` und `vendor/`) als Geschwister des DocumentRoot hoch. Lege die aktive Produktionskonfiguration als `www/config/.env` ab. Die Beispiel-Dateien bleiben im Repository-Stamm und werden nicht nach `www/config/` kopiert.
 
 ### InfinityFree (kostenloses Hosting)
 
-Bei InfinityFree ist `htdocs/` das festgelegte Webverzeichnis. Das Paket enthält alle Laufzeitdateien und die aktive `.env` unter `htdocs/config/.env`; der direkte HTTP-Zugriff auf `config/` ist gesperrt. Starte den Assistenten bevorzugt in Git Bash aus dem Projektverzeichnis. In WSL müssen Node/npm, Composer und die Frontend-Abhängigkeiten ebenfalls in der WSL-Umgebung verfügbar sein:
+Bei InfinityFree ist `htdocs/` das festgelegte Webverzeichnis. Das Paket bildet `htdocs/` als öffentlichen Webroot ab und legt Anwendungscode, Konfiguration, Datenbankdateien, Cronjob-Skripte und Abhängigkeiten daneben ab. Die aktive `.env` liegt dann unter `config/.env`, außerhalb des Webroots. Starte den Assistenten bevorzugt in Git Bash aus dem Projektverzeichnis. In WSL müssen Node/npm, Composer und die Frontend-Abhängigkeiten ebenfalls in der WSL-Umgebung verfügbar sein:
 
 ```bash
 bash scripts/deploy-infinityfree.sh
@@ -167,7 +167,7 @@ bash scripts/deploy-infinityfree.sh
 
 Er führt durch Datenbankeinrichtung, Upload und phpMyAdmin-Import. Zugangsdaten werden lokal erfasst; FTP-Zugangsdaten gehören ausschließlich in FileZilla. Teile sie nicht im Chat und lade die lokale Datei `.infinityfree-deploy/.deploy-state` niemals hoch.
 
-Für InfinityFree muss die Website über HTTPS erreichbar sein. Die kostenlose Hosting-Datenbank lässt keine Verbindungen von deinem lokalen Rechner zu; importiere `www/database/install.sql` und danach `www/database/seed_resources.sql` über phpMyAdmin. Prüfe vorab, ob dein Hosting-Tarif PHP `mail()` und die gewählte Absenderadresse erlaubt. Ohne funktionierenden PHP-Mailversand stehen Einladungen und Passwort-Reset per E-Mail nicht zur Verfügung.
+Für InfinityFree muss die Website über HTTPS erreichbar sein. Die kostenlose Hosting-Datenbank lässt keine Verbindungen von deinem lokalen Rechner zu; importiere `database/install.sql` und danach `database/seed_resources.sql` aus dem Paket über phpMyAdmin. Prüfe vorab, ob dein Hosting-Tarif PHP `mail()` und die gewählte Absenderadresse erlaubt. Ohne funktionierenden PHP-Mailversand stehen Einladungen und Passwort-Reset per E-Mail nicht zur Verfügung.
 
 ## Datenbankinstallation
 

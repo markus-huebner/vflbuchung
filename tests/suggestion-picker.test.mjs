@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSuggestionPicker } from '../www/assets/js/suggestion-picker.mjs';
+import { createSuggestionPicker } from '../www/htdocs/assets/js/suggestion-picker.mjs';
 
 class Element extends EventTarget {
   constructor(document) {

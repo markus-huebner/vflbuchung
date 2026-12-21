@@ -669,7 +669,7 @@ try {
     }
     console.log(`${role}: separate plus/calendar menus, radio switching, booking choices and phone/desktop widths passed.`);
   }
-  const appSource = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
+  const appSource = readFileSync(new URL('../www/htdocs/assets/js/app.js', import.meta.url), 'utf8');
   const daySource = appSource.slice(appSource.indexOf('function calendarResources('), appSource.indexOf('function renderResourceWeek('));
   for (const width of [320, 390, 1200]) {
     await resize(width);

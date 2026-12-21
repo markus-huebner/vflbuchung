@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initRecurrencePreview } from '../www/assets/js/recurrence-preview.mjs';
+import { initRecurrencePreview } from '../www/htdocs/assets/js/recurrence-preview.mjs';
 
 function fixture() {
   const form = new EventTarget();

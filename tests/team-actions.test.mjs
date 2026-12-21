@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 test('team actions populate dialogs with the selected team and its assignments', () => {
-  const source = readFileSync('www/assets/js/app.js', 'utf8');
+  const source = readFileSync('www/htdocs/assets/js/app.js', 'utf8');
   const snippet = source.slice(
     source.indexOf("  const teamEditDialog = document.querySelector('#team-edit-dialog');"),
     source.indexOf("  const deleteUserDialog = document.querySelector('#delete-user-dialog');"),
@@ -53,7 +53,7 @@ test('team actions populate dialogs with the selected team and its assignments',
 });
 
 test('a failed edit reopens the dialog with the submitted values', () => {
-  const source = readFileSync('www/assets/js/app.js', 'utf8');
+  const source = readFileSync('www/htdocs/assets/js/app.js', 'utf8');
   const snippet = source.slice(
     source.indexOf("  const teamEditDialog = document.querySelector('#team-edit-dialog');"),
     source.indexOf("  const teamDeleteDialog = document.querySelector('#team-delete-dialog');"),

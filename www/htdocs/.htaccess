@@ -10,5 +10,5 @@ Options -Indexes
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^(app|config|database|vendor|storage)(/|$) - [F,L]
+    RewriteRule ^(app|config|database|scripts|vendor|storage)(/|$) - [F,L]
 </IfModule>

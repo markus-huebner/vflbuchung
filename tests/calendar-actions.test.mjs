@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initCalendarActionsMenu } from '../www/assets/js/calendar-actions.mjs';
+import { initCalendarActionsMenu } from '../www/htdocs/assets/js/calendar-actions.mjs';
 
 class Element extends EventTarget {
   constructor(doc) {

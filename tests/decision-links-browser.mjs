@@ -56,8 +56,8 @@ $change = ['id' => 17, 'occurrence_id' => 41, 'requester_id' => 7, 'kind' => 'ch
   'proposed_type_name' => 'Training', 'resource_names' => ['Platz 1']];
 echo App\\Views::dashboard(['id' => 8, 'role' => 'manager'], $requests, 'csrf', embedded: true, changeRequests: [$change]);
 `], { encoding: 'utf8' });
-const css = readFileSync('www/assets/build/app.css', 'utf8');
-const bundle = readFileSync('www/assets/build/app.js', 'utf8');
+const css = readFileSync('www/htdocs/assets/build/app.css', 'utf8');
+const bundle = readFileSync('www/htdocs/assets/build/app.js', 'utf8');
 const profile = await mkdtemp(join(tmpdir(), 'vfl-decision-links-'));
 const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,

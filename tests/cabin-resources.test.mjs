@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calendarCabins, calendarPitches, sortCabins } from '../www/assets/js/cabin-resources.mjs';
+import { calendarCabins, calendarPitches, sortCabins } from '../www/htdocs/assets/js/cabin-resources.mjs';
 
 const cabins = [
   { id: 1, name: 'Kabine 10', type: 'cabin', is_standard_cabin: true },

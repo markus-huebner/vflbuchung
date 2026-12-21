@@ -9,10 +9,10 @@ import {
   dayHourRange,
   eventDaySegment,
   layoutDayEvents,
-} from '../www/assets/js/calendar-layout.mjs';
+} from '../www/htdocs/assets/js/calendar-layout.mjs';
 
-const calendarCss = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
-const calendarJs = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
+const calendarCss = readFileSync(new URL('../www/htdocs/assets/css/app.css', import.meta.url), 'utf8');
+const calendarJs = readFileSync(new URL('../www/htdocs/assets/js/app.js', import.meta.url), 'utf8');
 const views = readFileSync(new URL('../www/app/Views.php', import.meta.url), 'utf8');
 
 function event(id, start, end, status = 'confirmed') {

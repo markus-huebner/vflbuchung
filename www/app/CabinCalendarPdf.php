@@ -23,8 +23,8 @@ final class CabinCalendarPdf
     private const FONT_SCALE = 2.0833333333;
     private const MM_PER_PIXEL = 210 / self::PAGE_WIDTH;
     private const POINTS_PER_PIXEL = 595.28 / self::PAGE_WIDTH;
-    private const FONT_PATH = __DIR__ . '/../assets/fonts/DejaVuSans.ttf';
-    private const BOLD_FONT_PATH = __DIR__ . '/../assets/fonts/DejaVuSans-Bold.ttf';
+    private const FONT_PATH = __DIR__ . '/../htdocs/assets/fonts/DejaVuSans.ttf';
+    private const BOLD_FONT_PATH = __DIR__ . '/../htdocs/assets/fonts/DejaVuSans-Bold.ttf';
     private const TOURNAMENT_MAX_BOOKINGS = 4;
     private const TOURNAMENT_DATE_TOP = 300;
     private const TOURNAMENT_MIN_FONT_SIZE = 40;
@@ -47,7 +47,7 @@ final class CabinCalendarPdf
             throw new RuntimeException('Die Schriftart für den PDF-Export ist nicht verfügbar.');
         }
 
-        $logoPath = dirname(__DIR__) . '/assets/images/vfl-fussball-logo-print.png';
+        $logoPath = dirname(__DIR__) . '/htdocs/assets/images/vfl-fussball-logo-print.png';
         if (!is_file($logoPath)) {
             throw new RuntimeException('Das Logo für den PDF-Export ist nicht verfügbar.');
         }
@@ -401,7 +401,7 @@ final class CabinCalendarPdf
         $page = new Mpdf([
             'format' => 'A4',
             'tempDir' => dirname(__DIR__) . '/storage/mpdf',
-            'fontDir' => [dirname(__DIR__) . '/assets/fonts'],
+            'fontDir' => [dirname(__DIR__) . '/htdocs/assets/fonts'],
             'fontdata' => ['projectdejavu' => [
                 'R' => 'DejaVuSans.ttf',
                 'B' => 'DejaVuSans-Bold.ttf',

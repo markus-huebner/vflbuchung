@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { calendarCabins, calendarPitches, sortCabins } from '../www/assets/js/cabin-resources.mjs';
-import { createSuggestionPicker } from '../www/assets/js/suggestion-picker.mjs';
+import { calendarCabins, calendarPitches, sortCabins } from '../www/htdocs/assets/js/cabin-resources.mjs';
+import { createSuggestionPicker } from '../www/htdocs/assets/js/suggestion-picker.mjs';
 
-const source = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
-const styles = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../www/htdocs/assets/js/app.js', import.meta.url), 'utf8');
+const styles = readFileSync(new URL('../www/htdocs/assets/css/app.css', import.meta.url), 'utf8');
 const views = readFileSync(new URL('../www/app/Views.php', import.meta.url), 'utf8');
 const application = readFileSync(new URL('../www/app/Application.php', import.meta.url), 'utf8');
 const cabinPdf = readFileSync(new URL('../www/app/CabinCalendarPdf.php', import.meta.url), 'utf8');
@@ -1883,7 +1883,7 @@ test('cabin calendar downloads a PDF with the cabin print layout', () => {
   assert.ok(views.includes('data-calendar-print-days'));
   assert.doesNotMatch(views.slice(views.indexOf('data-calendar-print-view'), views.indexOf('</section>', views.indexOf('data-calendar-print-view'))), /<table/);
   assert.match(views, /class="calendar-print-heading"><img class="calendar-print-logo" src="\/assets\/images\/vfl-fussball-logo-print\.png"[^>]*><span>Kabinenbelegung<\/span><\/h1>/);
-  assert.ok(readFileSync(new URL('../www/assets/images/vfl-fussball-logo-print.png', import.meta.url)).byteLength > 0);
+  assert.ok(readFileSync(new URL('../www/htdocs/assets/images/vfl-fussball-logo-print.png', import.meta.url)).byteLength > 0);
   assert.match(source, /printButton\.hidden = state\.resourceType !== 'cabin'/);
   assert.match(source, /state\.resourceType === 'cabin' && Boolean\(printButton\)/);
   assert.match(source, /data-calendar-print[\s\S]*?pdf: 'cabin-calendar'[\s\S]*?start: start\.toISOString\(\)[\s\S]*?end: end\.toISOString\(\)/);
