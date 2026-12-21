@@ -41,6 +41,9 @@ checkTeamView(str_contains(Views::teams([], [], [], 'csrf-token'), 'Es sind noch
 $create = Views::teams([], $users, [], 'csrf-token', 'create');
 checkTeamView(str_contains($create, 'id="team-create-dialog"') && str_contains($create, 'data-open-on-load')
     && str_contains($create, 'name="user_ids[]"'), 'Creation must use a dialog and allow assigning people.');
+checkTeamView(str_contains($create, 'name="continue" value="1">Anlegen &amp; weitere</button>')
+    && str_contains($create, '>Anlegen und schließen</button>'),
+    'Team creation must offer a quick continue action and a separate close action.');
 checkTeamView(str_contains($create, 'name="is_active" value="1" checked'), 'New teams must default to active.');
 checkTeamView(substr_count($create, 'data-team-user-picker') === 2
     && substr_count($create, 'data-team-user-search') === 2

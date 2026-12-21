@@ -2006,6 +2006,14 @@ function initControls() {
   });
   if (teamCreateDialog?.hasAttribute('data-open-on-load')) {
     teamCreateDialog.showModal();
+    teamCreateDialog.querySelector('[name="name"]')?.focus();
+    teamCreateDialog.addEventListener('close', () => {
+      if (!teamCreateDialog.hasAttribute('data-open-on-load')) return;
+      const url = new URL(window.location.href);
+      url.searchParams.delete('form');
+      window.history.replaceState(window.history.state, '', url);
+      teamCreateDialog.removeAttribute('data-open-on-load');
+    });
   }
   const teamEditDialog = document.querySelector('#team-edit-dialog');
   const teamEditForm = document.querySelector('#team-edit-form');

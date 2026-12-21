@@ -1314,7 +1314,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . (($createInput['is_active'] ?? true) ? ' checked' : '') . '><label class="form-check-label" for="team-create-active">Aktiv</label></div>'
             . self::teamUserChoices($users, 'team-create-user', $createInput['user_ids'] ?? [])
             . '</div><div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
-            . '<button type="submit" class="btn btn-success">Anlegen</button></div></form></dialog>'
+            . '<button type="submit" class="btn btn-success" name="continue" value="1">Anlegen &amp; weitere</button>'
+            . '<button type="submit" class="btn btn-outline-success">Anlegen und schließen</button></div></form></dialog>'
             . '<dialog id="team-edit-dialog" aria-labelledby="team-edit-title"'
             . ($editInput !== [] ? ' data-restore="' . Security::escape(json_encode($editInput, JSON_THROW_ON_ERROR)) . '"' : '')
             . '><form method="post" action="/?action=team-save" id="team-edit-form">'

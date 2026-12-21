@@ -934,7 +934,9 @@ final class Application
                 }
                 unset($_SESSION['_team_input']);
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Mannschaft wurde gespeichert.'];
-                $this->redirect('/?page=teams');
+                $this->redirect($teamId === '' && ($_POST['continue'] ?? '') === '1'
+                    ? '/?page=teams&form=create'
+                    : '/?page=teams');
 
             case 'team-delete':
                 $this->requireRole(['admin', 'manager']);
