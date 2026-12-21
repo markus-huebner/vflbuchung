@@ -964,11 +964,15 @@ $beforeVehicleDigest = count($mailer->messages);
 $service->sendDigestNow();
 $vehicleMessages = array_slice($mailer->messages, $beforeVehicleDigest);
 $vehicleHtml = implode("\n", array_column($vehicleMessages, 'html'));
+$vehicleText = implode("\n", array_column($vehicleMessages, 'text'));
 if (!str_contains($vehicleHtml, 'Kategorie</td><td style="padding:2px 0;font-size:16px;font-weight:bold">Fahrzeugbuchung / ' . $teamName)
     || !str_contains($vehicleHtml, 'Fahrtzweck</td><td')
     || !str_contains($vehicleHtml, 'Fahrt zum Spiel')
-    || !str_contains($vehicleHtml, 'Änderungen</td><td')) {
-    throw new RuntimeException('Vehicle and changed-booking notifications must use the shared compact table.');
+    || !str_contains($vehicleHtml, 'Änderungen</td><td')
+    || !str_contains($vehicleText, 'Fahrtzweck: Neue Fahrt')
+    || !str_contains($vehicleText, 'Fahrtzweck: Aktualisierte Fahrt → Neue Fahrt')
+    || str_contains($vehicleText, "Bisher:\n")) {
+    throw new RuntimeException('Changed-booking emails must clearly identify the changed vehicle details.');
 }
 $accountMailer = new FakeNotificationMailer();
 $accountUsers = new UserService($pdo, $accountMailer, $config);

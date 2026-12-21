@@ -2230,14 +2230,17 @@ final class BookingService
             && $this->notificationDetailsChanged($beforeDetails, $details)) {
             $beforeStart = new DateTimeImmutable((string) $beforeDetails['starts_at'], new DateTimeZone('Europe/Berlin'));
             $afterStart = new DateTimeImmutable((string) $details['starts_at'], new DateTimeZone('Europe/Berlin'));
-            $body = "Bisher:\n"
-                . $this->requestEmailDetails($beforeDetails, false)['text']
-                . "\n\nJetzt:\n" . $this->requestEmailDetails($details, false)['text'];
+            $changeSummary = $this->bookingChangeSummary([['before' => $beforeDetails, 'after' => $details]]);
             $details['previous_team_name'] = $beforeDetails['team_name'] ?? '';
             $mailErrors = array_merge($mailErrors, $this->notifyTeamTrainers(
                 $details,
                 'Buchung geändert',
-                $this->bookingNoticeBody($details, 'Deine Änderungsanfrage wurde freigegeben.', false, [['Änderungen', $body]]),
+                $this->bookingNoticeBody(
+                    $details,
+                    'Deine Änderungsanfrage wurde freigegeben. Geändert haben sich (alt → neu):',
+                    false,
+                    [['Änderungen', $changeSummary]]
+                ),
                 min($beforeStart, $afterStart)->format('Y-m-d H:i:s'),
                 isset($details['id']) ? (int) $details['id'] : null,
                 (int) ($details['requester_id'] ?? 0)
@@ -2716,20 +2719,7 @@ final class BookingService
                 }
             }
             if ($changes !== []) {
-                $body = '';
-                foreach ($changes as $change) {
-                    if ($change['before'] !== null && $change['after'] !== null) {
-                        $body .= "Termin geändert:\nBisher:\n"
-                            . $this->requestEmailDetails($change['before'], false)['text']
-                            . "\nJetzt:\n" . $this->requestEmailDetails($change['after'], false)['text'] . "\n\n";
-                    } elseif ($change['before'] !== null) {
-                        $body .= "Termin entfällt:\n"
-                            . $this->requestEmailDetails($change['before'], false)['text'] . "\n\n";
-                    } else {
-                        $body .= "Neuer Termin:\n"
-                            . $this->requestEmailDetails($change['after'], false)['text'] . "\n\n";
-                    }
-                }
+                $changeSummary = $this->bookingChangeSummary($changes);
                 $notificationAfter = $changes[0]['after'] ?? $notificationBefore;
                 $notificationAfter['previous_team_name'] = $notificationBefore['team_name'];
                 $notificationDelivery = [
@@ -2737,11 +2727,11 @@ final class BookingService
                     'heading' => 'Buchung geändert',
                     'body' => $this->bookingNoticeBody(
                         $notificationAfter,
-                        'Die Buchung wurde geändert.',
+                        'Die Buchung wurde geändert. Geändert haben sich (alt → neu):',
                         false,
-                        [['Änderungen', rtrim($body)]]
+                        [['Änderungen', $changeSummary]]
                     ),
-                    'requester_body' => $this->requesterChangeSummary($changes),
+                    'requester_body' => $changeSummary,
                     'impact_at' => min(array_filter(
                         $impactTimes,
                         static fn(string $start): bool => $start !== ''
@@ -3466,7 +3456,7 @@ final class BookingService
         return false;
     }
 
-    private function requesterChangeSummary(array $changes): string
+    private function bookingChangeSummary(array $changes): string
     {
         $lines = [];
         $recurrenceChange = null;
@@ -4021,7 +4011,7 @@ final class BookingService
             $icon,
             $this->bookingNoticeBody(
                 $details,
-                "Deine {$requestName} wurde freigegeben. Dabei wurden folgende Angaben geändert:",
+                "Deine {$requestName} wurde freigegeben. Änderungen sind mit alt → neu gekennzeichnet:",
                 ($details['requester_status'] ?? '') === 'active',
                 [['Änderungen', (string) ($change['requester_body'] ?? $change['body'])]]
             ),
