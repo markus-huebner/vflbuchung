@@ -620,6 +620,10 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
     );
     $accountXPath = new DOMXPath($accountDocument);
     check(
+        $accountXPath->query('//nav//a[@href="/?page=system-settings"]')->length === ($role === 'admin' ? 1 : 0),
+        'Only admins may see the system settings link.'
+    );
+    check(
         $accountXPath->query('//nav//details[@id="settings-menu"]//button[@data-delete-period-open]')->length === (in_array($role, ['admin', 'manager'], true) ? 1 : 0)
             && $accountXPath->query('//dialog[@id="delete-period-dialog"]//form[@id="delete-period-form"]')->length === (in_array($role, ['admin', 'manager'], true) ? 1 : 0),
         'Admins and managers may access the permitted period deletion options from the settings menu.'
@@ -627,13 +631,13 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
     if ($role === 'manager') {
         check(
             $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@name="all_dates" and @type="radio"]')->length === 2
-                && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@name="selection"]/option')->length === 1
-                && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@name="selection"]/option[@value="spielplus"]')->length === 1
+                && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@name="selection"]/option')->length === 3
+                && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@name="selection"]/option[@value="all" or @value="manual" or @value="spielplus"]')->length === 3
                 && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@data-delete-period-range]//*[@name="from"]')->length === 1
                 && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@id="delete-period-selection"]/following::input[@id="delete-period-all-dates"]')->length === 1
                 && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@id="delete-period-all-dates"]/following::input[@id="delete-period-date-range"]')->length === 1
                 && $accountXPath->query('//dialog[@id="delete-period-dialog"]//*[@id="delete-period-date-range"]/following::*[@data-delete-period-range]')->length === 1,
-            'Managers may select SpielPlus games and choose all matching dates or a date range.'
+            'Managers may select every booking type and choose all matching dates or a date range.'
         );
     }
     if ($role === null) {

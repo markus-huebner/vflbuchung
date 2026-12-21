@@ -649,7 +649,7 @@ if (count($remainingAfterDelete) !== 1
     throw new RuntimeException('Deleting the first series occurrence must retain a notice for the remaining request.');
 }
 $deleteDay = $start->modify('+22 days')->format('Y-m-d');
-$bookingService->deleteInPeriod($deleteDay, $deleteDay, 'pending', ['id' => $recipient['id'], 'role' => 'admin']);
+$bookingService->deleteInPeriod($deleteDay, $deleteDay, 'manual', ['id' => $recipient['id'], 'role' => 'admin']);
 $queuedSeries->execute([$splitSeries['group_id'], $recipient['id']]);
 if ($queuedSeries->fetchAll(PDO::FETCH_ASSOC) !== []) {
     throw new RuntimeException('Bulk deletion of the last open occurrence must cancel its action notification.');

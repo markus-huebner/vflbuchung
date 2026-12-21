@@ -22,12 +22,16 @@ import { initPasswordDialogs } from './password-dialogs.mjs';
 import { initProfileTeamPicker } from './profile-team-picker.mjs';
 import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
 import { initSpielplusPreview } from './spielplus-preview.mjs';
+import { initSystemSettings } from './system-settings.mjs';
 
 initSpielplusPreview(document);
 
+const app = window.VereinApp || {};
+const bookingSettings = app.bookingSettings || {};
+const calendarSettings = app.calendarSettings || {};
 const state = {
   date: new Date(),
-  view: 'day',
+  view: calendarSettings.view || 'day',
   resourceType: 'pitch',
   resources: [],
   events: [],
@@ -48,7 +52,6 @@ if (availableResourceTypes.includes(linkedResourceType)) {
   state.resourceType = savedResourceType;
 }
 
-const app = window.VereinApp || {};
 const mailFeedback = initMailFeedback(document, window);
 const bookingTypesByCode = new Map((app.bookingTypes || []).map((type) => [type.code, type]));
 
@@ -587,7 +590,9 @@ function renderResourceDay(hourHeight = DAY_HOUR_HEIGHT) {
   const axisHeading = document.createElement('div');
   axisHeading.className = 'resource-time-axis-heading';
   axis.append(axisHeading);
-  const { firstHour, lastHour } = dayHourRange(state.events, state.date);
+  const { firstHour, lastHour } = dayHourRange(
+    state.events, state.date, calendarSettings.start_hour, calendarSettings.end_hour,
+  );
   const hourCount = lastHour - firstHour;
   const layouts = resources.map(resource => {
     const events = state.events
@@ -1263,6 +1268,7 @@ function updateBookingFields() {
     if (isMatch && !gameStartTime.value) {
       gameStartTime.value = defaultGameStartTime(
         bookingForm.querySelector('[data-booking-time="start"]').value,
+        bookingSettings.game_offset ?? 30,
       );
     }
     syncGameStartTimeValidity();
@@ -1942,7 +1948,7 @@ function initControls() {
   recurrencePreview = bookingForm ? initRecurrencePreview(bookingForm) : null;
   if (bookingForm) initRequiredNonWhitespace(bookingForm);
   const datePicker = initDatePicker();
-  initTimePicker();
+  initTimePicker(document, bookingSettings.time_step ?? 15);
   document.querySelector('#calendar-date-picker')?.addEventListener('click', (event) => {
     datePicker.open({
       value: localDate(state.date),
@@ -2201,11 +2207,12 @@ function initControls() {
       bookingForm.elements.resource_mode.value = button.dataset.resourceMode;
       setCombinedTitle(bookingForm, '');
       const start = new Date();
-      start.setMinutes(Math.ceil(start.getMinutes() / 15) * 15, 0, 0);
+      const step = bookingSettings.time_step ?? 15;
+      start.setMinutes(Math.ceil(start.getMinutes() / step) * step, 0, 0);
       bookingDates.setRange(
         `${localDate(state.date)}T${berlinDateTimeInput(start).split('T')[1]}`,
         undefined,
-        bookingDefaultDuration(button.dataset.eventType),
+        bookingDefaultDuration(button.dataset.eventType, bookingSettings, app.bookingDurations),
       );
       updateBookingFields();
       renderResourceChoices();
@@ -2285,7 +2292,7 @@ function initControls() {
   });
   bookingForm?.querySelector('#event-type-select')?.addEventListener('change', () => {
     if (!editingBooking && !editingRequest) {
-      bookingDates?.setDefaultDuration(bookingDefaultDuration(bookingForm.elements.event_type.value));
+      bookingDates?.setDefaultDuration(bookingDefaultDuration(bookingForm.elements.event_type.value, bookingSettings, app.bookingDurations));
       const titleField = bookingForm.elements.combined_title;
       if (!titleField.value.trim() || titleField.value === titleField.dataset.initialValue) {
         setCombinedTitle(bookingForm, '');
@@ -2646,6 +2653,7 @@ function initControls() {
 
 initControls();
 initDeletePeriod();
+initSystemSettings();
 initCalendarViewportResize();
 loadResources()
   .then(async () => {

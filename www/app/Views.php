@@ -45,8 +45,12 @@ final class Views
                     . ($user['role'] === 'admin' ? '<a href="/?page=booking-types">Buchungsarten</a>' : '')
                     . '</section>'
                     . ($user['role'] === 'admin'
-                        ? '<section aria-labelledby="settings-system"><h2 id="settings-system">System</h2>'
-                            . '<a href="/?page=database-migrations">Datenbank</a></section>'
+                        ? '<section aria-labelledby="settings-config"><h2 id="settings-config">Einstellungen</h2>'
+                            . '<a href="/?page=functional-settings&amp;group=booking">Buchungen und SpielPlus</a>'
+                            . '<a href="/?page=functional-settings&amp;group=notifications">Benachrichtigungen</a>'
+                            . '<a href="/?page=functional-settings&amp;group=calendar">Kalender</a></section>'
+                            . '<section aria-labelledby="settings-system"><h2 id="settings-system">System</h2>'
+                            . '<a href="/?page=system-settings">Systemeinstellungen</a></section>'
                         : '')
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
@@ -99,7 +103,7 @@ final class Views
 ' . ($user !== null ? self::profile($user, $csrfToken) : '') . '
 ' . ($user !== null ? self::passwordDialog($csrfToken, true) : '') . '
 ' . (in_array(($user['role'] ?? ''), ['admin', 'manager'], true)
-    ? self::deletePeriodDialog($csrfToken, (string) $user['role'])
+    ? self::deletePeriodDialog($csrfToken)
     : '') . '
 </body>
 </html>';
@@ -528,15 +532,11 @@ final class Views
 ' . $printDialog . $bookingDialog . $detailsDialog . self::recurrenceScopeDialog();
     }
 
-    private static function deletePeriodDialog(string $csrf, string $role): string
+    private static function deletePeriodDialog(string $csrf): string
     {
-        $isAdmin = $role === 'admin';
-        $scopeOptions = $isAdmin
-            ? '<option value="all">Alle Termine (inkl. offener und abgeschlossener Anfragen)</option>'
-                . '<option value="confirmed">Bestätigte Buchungen</option>'
-                . '<option value="pending">Offene Anfragen</option>'
-                . '<option value="spielplus">Importierte SpielPlus-Spiele</option>'
-            : '<option value="spielplus">Importierte SpielPlus-Spiele</option>';
+        $scopeOptions = '<option value="all">Alle Termine</option>'
+                . '<option value="manual">Manuell angelegte Termine</option>'
+                . '<option value="spielplus">Importierte SpielPlus-Spiele</option>';
         return '<dialog id="delete-period-dialog" aria-labelledby="delete-period-title">
 <form id="delete-period-form" method="post" action="/?action=booking-delete-period">
   <div class="dialog-header"><h2 class="h5 mb-0" id="delete-period-title">Termine löschen</h2></div>
@@ -556,7 +556,7 @@ final class Views
           <div class="col-sm-6"><label class="form-label" for="delete-period-until">Bis</label><input class="form-control" id="delete-period-until" name="until" type="date" required></div>
         </div>
       </div>
-      <p class="form-text mt-2">Die Auswahl für SpielPlus erfasst nur Spiele, die seit Einführung dieser Auswahl importiert wurden. Frühere Importe können nicht automatisch erkannt werden.</p>
+      <p class="form-text mt-2">Die Auswahl gilt auch für offene und abgeschlossene Anfragen.</p>
       <p class="text-danger mt-3 mb-0">Die Löschung ist dauerhaft. Es werden keine E-Mails versendet.</p>
     </div>
     <p class="mb-0" data-delete-period-confirmation hidden aria-live="polite"></p>
@@ -639,12 +639,12 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
           <input class="form-control time-picker-input" id="game-start-time" name="game_start_time" type="text"
             inputmode="text" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" placeholder="HH:MM"
             data-booking-time="game" data-game-start-time disabled>
-          <button class="time-picker-trigger" type="button" aria-label="Viertelstündliche Uhrzeiten auswählen"
+          <button class="time-picker-trigger" type="button" aria-label="Uhrzeit auswählen"
             aria-haspopup="menu" aria-expanded="false" aria-controls="game-start-time-menu" data-time-picker-trigger>
             <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           </button>
           <div class="time-picker-menu" id="game-start-time-menu" role="menu"
-            aria-label="Viertelstündliche Uhrzeiten" hidden></div>
+            aria-label="Uhrzeiten" hidden></div>
         </div>
       </div>
       <div class="col-12">
@@ -714,11 +714,11 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . ' pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" placeholder="HH:MM"'
                 . ' data-booking-time="' . $field['part'] . '" value="'
                 . Security::escape(substr($field['value'], 11, 5)) . '" required>'
-                . '<button class="time-picker-trigger" type="button" aria-label="Viertelstündliche Uhrzeiten auswählen"'
+                . '<button class="time-picker-trigger" type="button" aria-label="Uhrzeit auswählen"'
                 . ' aria-haspopup="menu" aria-expanded="false" aria-controls="' . $id . '-menu" data-time-picker-trigger>'
                 . '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
                 . '</button><div class="time-picker-menu" id="' . $id . '-menu" role="menu"'
-                . ' aria-label="Viertelstündliche Uhrzeiten" hidden></div></div></div>'
+                . ' aria-label="Uhrzeiten" hidden></div></div></div>'
                 . '<input type="hidden" name="' . $field['name'] . '" value="'
                 . Security::escape($field['value']) . '">';
         }
@@ -1734,7 +1734,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             )) . '</ul>';
 
         return '<section class="panel-card p-4">'
-            . '<h1 class="h3">Datenbankmigrationen</h1>'
+            . '<h2 class="h4">Datenbankupdates</h2>'
             . '<p>Bereits ausgeführt: ' . (int) ($status['applied_count'] ?? 0)
             . ' · Ausstehend: ' . count($pending) . '</p>'
             . $pendingList
@@ -1743,6 +1743,163 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<button class="btn btn-success" type="submit">Migrationen ausführen</button>'
             . '</form></section>';
+    }
+
+    public static function functionalSettings(
+        string $group, array $values, string $csrf, array $customTypes = [], array $durations = []
+    ): string
+    {
+        $groups = [
+            'booking' => [
+                'Buchungen und SpielPlus',
+                'duration_default' => ['Standarddauer (Minuten)', 1, 10080],
+                'duration_match' => ['Dauer der Spiel-Platzbelegung (Minuten)', 1, 10080],
+                'duration_turnier' => ['Turnierdauer (Minuten)', 1, 10080],
+                'duration_bus' => ['Fahrtdauer (Minuten)', 1, 10080],
+                'game_offset' => ['Spielbeginn nach Belegungsbeginn (Minuten)', 0, 1439],
+                'time_step' => ['Zeitraster der Auswahl (Minuten)', 5, 60],
+                'import_young' => ['SpielPlus: Spieldauer E–G-Junioren (Minuten)', 1, 720],
+                'import_other' => ['SpielPlus: Spieldauer A–D-Junioren und Erwachsene (Minuten)', 1, 720],
+                'import_warmup' => ['SpielPlus: Vorlaufzeit (Minuten)', 0, 720],
+            ],
+            'notifications' => [
+                'Benachrichtigungen',
+                'digest_time' => ['Sammelmail ab', 'time'],
+                'urgency_hours' => ['Dringlichkeitsfrist (Stunden)', 1, 720],
+            ],
+            'calendar' => [
+                'Kalender',
+                'view' => ['Standardansicht', 'view'],
+                'start_hour' => ['Beginn des Standardzeitraums (Stunde)', 0, 23],
+                'end_hour' => ['Ende des Standardzeitraums (Stunde)', 1, 24],
+            ],
+        ];
+        $fields = $groups[$group];
+        $title = array_shift($fields);
+        $html = '<section class="panel-card p-4"><h1 class="h3">' . Security::escape($title)
+            . '</h1><form method="post" action="/?action=functional-settings-save">'
+            . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . '<input type="hidden" name="group" value="' . Security::escape($group) . '">';
+        if ($group === 'notifications') {
+            $html .= '<p>Die Uhrzeit gilt für neu vorgemerkte Sammelmails. Die Dringlichkeitsfrist gilt auch für bereits vorgemerkte Nachrichten.</p>';
+        } elseif ($group === 'calendar') {
+            $html .= '<p>Termine außerhalb des Standardzeitraums bleiben sichtbar.</p>';
+        } else {
+            $html .= '<p>Die Vorgaben gelten für Buchungen und Buchungsanfragen. Gespeicherte SpielPlus-Mannschaftsvorgaben bleiben erhalten.</p>';
+        }
+        foreach ($fields as $key => $field) {
+            [$label, $min] = $field;
+            $max = $field[2] ?? null;
+            $value = (string) $values[$key];
+            $html .= '<div class="mb-3"><label class="form-label" for="setting-' . $key . '">'
+                . Security::escape($label) . '</label>';
+            if ($key === 'view' || $key === 'time_step') {
+                $options = $key === 'view' ? ['day' => 'Tag', 'week' => 'Woche']
+                    : ['5' => '5', '10' => '10', '15' => '15', '30' => '30', '60' => '60'];
+                $html .= '<select class="form-select" id="setting-' . $key . '" name="' . $key . '">';
+                foreach ($options as $option => $text) {
+                    $html .= '<option value="' . $option . '"' . ((string) $option === $value ? ' selected' : '')
+                        . '>' . Security::escape($text) . '</option>';
+                }
+                $html .= '</select>';
+            } else {
+                $type = $key === 'digest_time' ? 'time' : 'number';
+                $limits = $type === 'number' ? ' min="' . $min . '" max="' . $max . '" step="1"' : '';
+                $html .= '<input class="form-control" id="setting-' . $key . '" name="' . $key . '" type="'
+                    . $type . '"' . $limits . ' value="' . Security::escape($value) . '" required>';
+            }
+            $html .= '</div>';
+        }
+        foreach ($customTypes as $code => $name) {
+            $html .= '<div class="mb-3"><label class="form-label">Dauer für '
+                . Security::escape($name) . ' (Minuten)'
+                . '<input class="form-control" type="number" min="1" max="10080" step="1" name="durations['
+                . Security::escape((string) $code) . ']" value="'
+                . Security::escape((string) ($durations[$code] ?? '')) . '" placeholder="Standarddauer"></label></div>';
+        }
+        return $html . '<button class="btn btn-primary" type="submit">Speichern</button></form></section>';
+    }
+
+    public static function systemSettings(Config $config, array $migrationStatus, string $csrf, array $input = []): string
+    {
+        if (!array_key_exists('MAIL_TRANSPORT', $input)
+            && $config->has('MAIL_TRANSPORT') && $config->get('MAIL_TRANSPORT') === 'smtp'
+            && $config->has('MAIL_USERNAME') && $config->get('MAIL_USERNAME') !== '') {
+            $input['MAIL_TRANSPORT'] = 'smtp-auth';
+        }
+        $value = static function (string $key) use ($config, $input): string {
+            if (isset($input[$key]) && is_string($input[$key])) {
+                return $input[$key];
+            }
+            return $config->has($key) ? $config->get($key) : '';
+        };
+        $field = static function (string $key, string $label, string $type = 'text', bool $required = true) use ($value): string {
+            $password = $type === 'password';
+            return '<div class="mb-3"><label class="form-label" for="setting-' . $key . '">' . $label . '</label>'
+                . '<input class="form-control" id="setting-' . $key . '" name="' . $key . '" type="' . $type . '"'
+                . ($password ? ' autocomplete="new-password"' : ' value="' . Security::escape($value($key)) . '"')
+                . ($required ? ' required' : '') . '>'
+                . ($password ? '<div class="form-text">Leer lassen, um das bisherige Passwort beizubehalten. Bei geändertem Benutzernamen neu eingeben.</div>' : '')
+                . '</div>';
+        };
+        $select = static function (string $key, string $label, array $options, string $fallback = '') use ($value): string {
+            $selected = $value($key) !== '' ? $value($key) : $fallback;
+            $html = '<div class="mb-3"><label class="form-label" for="setting-' . $key . '">' . $label
+                . '</label><select class="form-select" id="setting-' . $key . '" name="' . $key . '">';
+            foreach ($options as $option => $text) {
+                $html .= '<option value="' . Security::escape($option) . '"'
+                    . ($selected === $option ? ' selected' : '') . '>' . Security::escape($text) . '</option>';
+            }
+            return $html . '</select></div>';
+        };
+        $databaseDialog = '<dialog id="system-database-dialog" aria-labelledby="system-database-title">'
+            . '<form method="post" action="/?api=system-settings-database-save" data-system-settings-form data-test-url="/?api=system-settings-database-test">'
+            . '<div class="dialog-header"><h2 class="h5 mb-0" id="system-database-title">Datenbankverbindung</h2></div>'
+            . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . $field('DB_HOST', 'Datenbank-Host')
+            . $field('DB_PORT', 'Datenbank-Port', 'number')
+            . $field('DB_NAME', 'Datenbankname')
+            . $field('DB_USER', 'Datenbankbenutzer')
+            . $field('DB_PASSWORD', 'Datenbankpasswort', 'password', false)
+            . '<p>Die Verbindung wird beim Speichern erneut geprüft.</p>'
+            . '<div data-system-settings-result role="status" aria-live="polite" hidden></div></div>'
+            . '<div class="dialog-footer"><button class="btn btn-outline-secondary" type="button" data-system-settings-close>Abbrechen</button>'
+            . '<button class="btn btn-outline-primary" type="button" data-system-settings-test>Verbindung testen</button>'
+            . '<button class="btn btn-success" type="submit">Speichern</button></div></form></dialog>';
+        $mailDialog = '<dialog id="system-mail-dialog" aria-labelledby="system-mail-title">'
+            . '<form method="post" action="/?api=system-settings-mail-save" data-system-settings-form data-test-url="/?api=system-settings-mail-test">'
+            . '<div class="dialog-header"><h2 class="h5 mb-0" id="system-mail-title">E-Mail-Einstellungen</h2></div>'
+            . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . $select('MAIL_TRANSPORT', 'Versandart', ['mail' => 'PHP mail()', 'smtp' => 'SMTP ohne Authentifizierung', 'smtp-auth' => 'SMTP mit Authentifizierung'], 'mail')
+            . $field('MAIL_HOST', 'SMTP-Host', 'text', false)
+            . $field('MAIL_PORT', 'SMTP-Port', 'number', false)
+            . $select('MAIL_ENCRYPTION', 'SMTP-Verschlüsselung', ['' => 'Nicht gesetzt', 'none' => 'Keine', 'tls' => 'STARTTLS', 'ssl' => 'SSL/TLS'])
+            . $field('MAIL_USERNAME', 'SMTP-Benutzername', 'text', false)
+            . $field('MAIL_PASSWORD', 'SMTP-Passwort', 'password', false)
+            . $field('MAIL_FROM', 'Absender-E-Mail', 'email')
+            . $field('MAIL_FROM_NAME', 'Absendername')
+            . $field('MAIL_REPLY_TO', 'Reply-To-E-Mail-Adresse', 'email', false)
+            . '<div class="mb-3"><label class="form-label" for="setting-mail-test-recipient">Empfänger der Test-E-Mail</label>'
+            . '<input class="form-control" id="setting-mail-test-recipient" name="MAIL_TEST_RECIPIENT" type="text" inputmode="email" autocomplete="email">'
+            . '<div class="form-text">Nur für den Test; wird nicht gespeichert.</div></div>'
+            . '<div data-system-settings-result role="status" aria-live="polite" hidden></div></div>'
+            . '<div class="dialog-footer"><button class="btn btn-outline-secondary" type="button" data-system-settings-close>Abbrechen</button>'
+            . '<button class="btn btn-outline-primary" type="button" data-system-settings-test>Test-E-Mail senden</button>'
+            . '<button class="btn btn-success" type="submit">Speichern</button></div></form></dialog>';
+
+        return '<section class="panel-card p-4 mb-4"><h1 class="h3">Systemeinstellungen</h1>'
+            . '<form method="post" action="/?action=system-settings-save">'
+            . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . '<h2 class="h4">Anwendung</h2>'
+            . $select('APP_ENV', 'Anwendungsumgebung', ['debug' => 'debug', 'production' => 'production'])
+            . $field('APP_URL', 'Anwendungs-URL', 'url')
+            . '<button class="btn btn-success" type="submit">Anwendungseinstellungen speichern</button>'
+            . '</form></section>'
+            . '<section class="panel-card p-4 mb-4"><h2 class="h4">Verbindungen</h2>'
+            . '<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-primary" type="button" data-system-settings-open="system-database-dialog">Datenbankverbindung bearbeiten</button>'
+            . '<button class="btn btn-outline-primary" type="button" data-system-settings-open="system-mail-dialog">E-Mail-Einstellungen bearbeiten</button></div></section>'
+            . self::databaseMigrations($migrationStatus, $csrf)
+            . $databaseDialog . $mailDialog;
     }
 
     public static function setup(

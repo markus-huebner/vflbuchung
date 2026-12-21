@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initDeletePeriod } from '../www/htdocs/assets/js/delete-period.mjs';
 
-function setup({ selection = 'Offene Anfragen', selectionValue = 'pending' } = {}) {
+function setup({ selection = 'Manuell angelegte Termine', selectionValue = 'manual' } = {}) {
   const element = () => Object.assign(new EventTarget(), {
     value: '', hidden: false, textContent: '', validationMessage: '',
     setCustomValidity(message) { this.validationMessage = message; },
@@ -64,7 +64,7 @@ test('period deletion requires two explicit confirmations after selection', () =
   assert.equal(ui.menu.open, false);
   assert.equal(ui.dialog.open, true);
   assert.equal(ui.send(), true);
-  assert.match(ui.confirmation.textContent, /Erste Bestätigung.*Offene Anfragen.*01\.01\.2030.*31\.01\.2030/);
+  assert.match(ui.confirmation.textContent, /Erste Bestätigung.*Manuell angelegte Termine.*01\.01\.2030.*31\.01\.2030/);
   assert.equal(ui.form.elements.confirmed.value, '');
   assert.equal(ui.send(), true);
   assert.match(ui.confirmation.textContent, /Letzte Bestätigung.*unwiderruflich/);
@@ -141,7 +141,7 @@ test('all dates of the selected type keep the date range visible but disable its
 
 test('all dates with the all-appointments selection clearly confirms database-wide deletion', () => {
   const ui = setup({
-    selection: 'Alle Termine (inkl. offener und abgeschlossener Anfragen)',
+    selection: 'Alle Termine',
     selectionValue: 'all',
   });
   ui.form.elements.all_dates.value = '1';

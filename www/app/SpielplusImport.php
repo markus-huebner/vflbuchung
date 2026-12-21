@@ -333,11 +333,15 @@ final class SpielplusImport
     public function mappings(array $rows): array
     {
         $teams = [];
+        $settings = (new FunctionalSettings($this->pdo))->get('booking');
         foreach ($rows as $row) {
             if (self::isLocalGame($row) && $row['Heimmannschaft'] !== '') {
                 $key = self::teamKey($row['Heimmannschaft'], $row['Mannschaftsart']);
+                $defaultDuration = self::duration($row['Mannschaftsart']);
+                $duration = $defaultDuration === null ? null
+                    : ($defaultDuration === 90 ? $settings['import_young'] : $settings['import_other']);
                 $teams[$key] = ['team' => $row['Heimmannschaft'], 'age' => $row['Mannschaftsart'],
-                    'ids' => [], 'warmup' => 60, 'duration' => self::duration($row['Mannschaftsart']),
+                    'ids' => [], 'warmup' => $settings['import_warmup'], 'duration' => $duration,
                     'internal_name' => mb_substr($row['Heimmannschaft'], 0, 180)];
             }
         }

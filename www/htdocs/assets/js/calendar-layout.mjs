@@ -14,9 +14,9 @@ function minutesOfDay(value) {
   return Number(parts.hour) * 60 + Number(parts.minute);
 }
 
-export function dayHourRange(events, date) {
-  let firstHour = DEFAULT_DAY_START_HOUR;
-  let lastHour = DEFAULT_DAY_END_HOUR;
+export function dayHourRange(events, date, startHour = DEFAULT_DAY_START_HOUR, endHour = DEFAULT_DAY_END_HOUR) {
+  let firstHour = startHour;
+  let lastHour = endHour;
   for (const event of events) {
     const segment = eventDaySegment(event, date);
     if (!segment) continue;

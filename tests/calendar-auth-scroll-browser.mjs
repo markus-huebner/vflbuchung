@@ -11,7 +11,7 @@ const php = input => execFileSync('docker', ['compose', 'exec', '-T', '--user', 
 const session = php(`<?php
 require '/var/www/app/www/vendor/autoload.php';
 $config = App\\Config::fromEnvironment();
-if ($config->get('APP_ENV') !== 'local') { throw new RuntimeException('Run this browser check only in the local development environment.'); }
+if ($config->get('APP_ENV') !== 'debug') { throw new RuntimeException('Run this browser check only in the debug environment.'); }
 $pdo = App\\Database::connect($config);
 $user = $pdo->query("SELECT id FROM users WHERE status = 'active' AND role IN ('admin', 'manager', 'trainer') ORDER BY id LIMIT 1")->fetchColumn();
 if ($user === false) { throw new RuntimeException('An active calendar account is required for this read-only check.'); }

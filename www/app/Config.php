@@ -11,6 +11,9 @@ final class Config
 
     private function __construct(array $values, private readonly bool $environmentFileExists)
     {
+        if (($values['APP_ENV'] ?? null) === 'local') {
+            $values['APP_ENV'] = 'debug';
+        }
         $this->values = $values;
     }
 
@@ -117,7 +120,7 @@ final class Config
                 return true;
             }
         }
-        if (!in_array($this->get('APP_ENV'), ['local', 'production'], true)) {
+        if (!in_array($this->get('APP_ENV'), ['debug', 'production'], true)) {
             return true;
         }
         $port = filter_var($this->get('DB_PORT'), FILTER_VALIDATE_INT);
@@ -141,8 +144,8 @@ final class Config
         return $this->values[$key];
     }
 
-    public function isLocal(): bool
+    public function isDebug(): bool
     {
-        return $this->has('APP_ENV') && $this->get('APP_ENV') === 'local';
+        return $this->has('APP_ENV') && $this->get('APP_ENV') === 'debug';
     }
 }

@@ -33,6 +33,15 @@ function noCoveredEntries(entries) {
   }
 }
 
+test('configured day range expands to include events outside it', () => {
+  const date = new Date('2026-10-24T12:00:00+02:00');
+  assert.deepEqual(dayHourRange([], date, 8, 18), { firstHour: 8, lastHour: 18 });
+  assert.deepEqual(
+    dayHourRange([event(1, '07:30', '08:30'), event(2, '17:00', '19:30')], date, 8, 18),
+    { firstHour: 7, lastHour: 20 },
+  );
+});
+
 test('resource booking cards remain absolutely positioned in the time grid', () => {
   const rule = calendarCss.match(/\.resource-event\.booking-card\s*\{([^}]+)\}/);
   assert.ok(rule, 'resource booking cards need a selector specific enough to override booking-card positioning');
@@ -277,7 +286,7 @@ test('vehicle calendar uses the shared resource day and week layouts', () => {
 test('resource calendars default to 10:00–21:00 and expand to include every appointment', () => {
   assert.equal(DEFAULT_DAY_START_HOUR, 10);
   assert.equal(DEFAULT_DAY_END_HOUR, 21);
-  assert.match(calendarJs, /dayHourRange\(state\.events,\s*state\.date\)/);
+  assert.match(calendarJs, /dayHourRange\(\s*state\.events,\s*state\.date,\s*calendarSettings\.start_hour,\s*calendarSettings\.end_hour/);
   assert.doesNotMatch(calendarJs, /showFullDay|full-day-toggle/);
   assert.doesNotMatch(views, /Ganzen Tag anzeigen|full-day-toggle/);
   assert.deepEqual(dayHourRange([], new Date('2026-10-24T12:00:00+02:00')), {
@@ -396,7 +405,7 @@ test('calendar resource selection persists in the current window session', () =>
 });
 
 test('anonymous calendar selection ignores cabin links and saved cabin views', () => {
-  const init = calendarJs.slice(calendarJs.indexOf('const state = {'), calendarJs.indexOf('const app = window.VereinApp'));
+  const init = calendarJs.slice(calendarJs.indexOf('const state = {'), calendarJs.indexOf('const mailFeedback ='));
   for (const [linked, saved, cabinAvailable, expected] of [
     ['cabin', 'cabin', false, 'pitch'],
     ['', 'cabin', false, 'pitch'],
@@ -405,7 +414,7 @@ test('anonymous calendar selection ignores cabin links and saved cabin views', (
     ['', 'cabin', true, 'cabin'],
   ]) {
     const context = {
-      Date, URLSearchParams,
+      Date, URLSearchParams, calendarSettings: {},
       window: { location: { search: linked ? `?calendar=${linked}` : '' } },
       document: { querySelector: () => cabinAvailable ? {} : null },
       sessionStorage: { getItem: () => saved, setItem() {} },

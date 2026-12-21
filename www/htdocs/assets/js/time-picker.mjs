@@ -3,15 +3,19 @@ export const QUARTER_HOUR_TIMES = Object.freeze(Array.from({ length: 52 }, (_, i
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 }));
 
-export function initTimePicker(root = document) {
+export function initTimePicker(root = document, step = 15) {
   const document = root.nodeType === 9 ? root : root.ownerDocument;
+  const times = step === 15 ? QUARTER_HOUR_TIMES : Array.from({ length: Math.ceil(13 * 60 / step) }, (_, index) => {
+    const minutes = 8 * 60 + index * step;
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  });
   const pickers = Array.from(root.querySelectorAll('[data-time-picker]')).map((wrapper) => {
     const input = wrapper.querySelector('[data-booking-time]');
     const trigger = wrapper.querySelector('[data-time-picker-trigger]');
     const menu = wrapper.querySelector('[role="menu"]');
     if (!input || !trigger || !menu) return null;
 
-    const options = QUARTER_HOUR_TIMES.map((time) => {
+    const options = times.map((time) => {
       const option = document.createElement('button');
       option.type = 'button';
       option.className = 'time-picker-option';

@@ -35,7 +35,7 @@ Mit **Speichern** sendest du die Anfrage ab. Sie erscheint in deiner Übersicht 
 
 Im Belegungsplan stehen bei Spielen Mannschaft und Gegner, sofern angegeben, durch „/“ getrennt. Der Hinweis erscheint in der nächsten Zeile.
 
-Du erhältst E-Mail-Benachrichtigungen zu Freigaben und Ablehnungen deiner Anfragen sowie zu neuen und geänderten Terminen deiner Mannschaft, auch wenn ein Verwalter oder Admin sie angelegt oder geändert hat. Änderungen an Termin oder Platz werden spätestens dann sofort gemeldet, wenn der Termin innerhalb der nächsten 48 Stunden liegt. Bei weiter entfernten Terminen kommen nicht zeitkritische Meldungen in einer täglichen Sammelmail um 16:00 Uhr.
+Du erhältst E-Mail-Benachrichtigungen zu Freigaben und Ablehnungen deiner Anfragen sowie zu neuen und geänderten Terminen deiner Mannschaft, auch wenn ein Verwalter oder Admin sie angelegt oder geändert hat. Änderungen an Termin oder Platz werden standardmäßig spätestens dann sofort gemeldet, wenn der Termin innerhalb der nächsten 48 Stunden liegt. Bei weiter entfernten Terminen kommen nicht zeitkritische Meldungen standardmäßig in einer täglichen Sammelmail ab 16:00 Uhr. Admins können diese Vorgaben ändern.
 
 Unter **Mein Profil** kannst du E-Mail-Benachrichtigungen zu Buchungen abschalten. Bereits vorgemerkte Buchungsmails werden dabei verworfen und nach erneutem Aktivieren nicht nachgesendet. Einladungen und Passwort-Reset sind davon nicht betroffen.
 

@@ -103,7 +103,7 @@ if ($scenario === '--capture') {
 
 if ($scenario !== '') {
     $values = [
-        'APP_ENV' => 'local',
+        'APP_ENV' => 'debug',
         'APP_URL' => 'https://setup.example.test',
         'DB_HOST' => '127.0.0.1',
         'DB_PORT' => '1',
@@ -157,7 +157,7 @@ if ($scenario !== '') {
         Security::startSession();
         $_SESSION['_setup_database_verified'] = true;
         $_SESSION['_database_connection_setup'] = array_replace($values, [
-            'APP_ENV' => 'local',
+            'APP_ENV' => 'debug',
             'APP_URL' => 'https://setup.example.test',
             'MAIL_TRANSPORT' => 'smtp-auth',
             'MAIL_HOST' => '127.0.0.1',
@@ -167,7 +167,7 @@ if ($scenario !== '') {
             'MAIL_ENCRYPTION' => 'none',
         ]);
         $_POST = [
-            'APP_ENV' => 'local',
+            'APP_ENV' => 'debug',
             'APP_URL' => 'https://setup.example.test',
             'MAIL_TRANSPORT' => 'smtp-auth',
             'MAIL_HOST' => '127.0.0.1',

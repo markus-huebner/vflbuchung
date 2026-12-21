@@ -221,9 +221,12 @@ if [[ "$APP_URL" != https://* || "$APP_URL" == *[[:space:]]* ]]; then
   return 1
 fi
 write_env APP_URL "$APP_URL"
-ask APP_ENV "Application environment (local or production; use production for this host):"
-if [[ "$APP_ENV" != local && "$APP_ENV" != production ]]; then
-  warn "APP_ENV must be local or production."
+ask APP_ENV "Application environment (debug or production; use production for this host):"
+if [[ "$APP_ENV" == local ]]; then
+  APP_ENV=debug
+fi
+if [[ "$APP_ENV" != debug && "$APP_ENV" != production ]]; then
+  warn "APP_ENV must be debug or production."
   return 1
 fi
 write_env APP_ENV "$APP_ENV"

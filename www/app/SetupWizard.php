@@ -123,7 +123,9 @@ final class SetupWizard
         $values = $this->validateApplicationValues($submittedValues);
         $_SESSION[self::DRAFT_KEY] = array_merge($_SESSION[self::DRAFT_KEY], $values);
         try {
-            $this->testMailDelivery($values);
+            $recipient = mb_strtolower((string) $_SESSION[self::TEST_RECIPIENT_KEY]);
+            $_SESSION[self::TEST_RECIPIENT_KEY] = $recipient;
+            $this->testMailDelivery($values, $recipient);
         } catch (RuntimeException $exception) {
             if ($values['MAIL_TRANSPORT'] === 'smtp-auth'
                 && str_contains($exception->getMessage(), 'SMTP-Anmeldung wurde abgelehnt')) {
@@ -192,10 +194,13 @@ final class SetupWizard
         ];
     }
 
-    private function validateApplicationValues(array $values): array
+    public function validateApplicationValues(array $values): array
     {
-        if (!in_array($values['APP_ENV'], ['local', 'production'], true)) {
-            throw new RuntimeException('Die Anwendungsumgebung muss local oder production sein.');
+        if ($values['APP_ENV'] === 'local') {
+            $values['APP_ENV'] = 'debug';
+        }
+        if (!in_array($values['APP_ENV'], ['debug', 'production'], true)) {
+            throw new RuntimeException('Die Anwendungsumgebung muss debug oder production sein.');
         }
 
         $url = $values['APP_URL'];
@@ -284,7 +289,7 @@ final class SetupWizard
         ];
     }
 
-    private function validateDatabaseValues(array $values): array
+    public function validateDatabaseValues(array $values): array
     {
         $host = $values['DB_HOST'];
         if ($host === '' || strlen($host) > 255 || !preg_match('/\A[a-zA-Z0-9._:\[\]-]+\z/', $host)) {
@@ -314,7 +319,7 @@ final class SetupWizard
         ];
     }
 
-    private function testConnection(array $values): void
+    public function testConnection(array $values): void
     {
         try {
             $pdo = Database::connect($this->config->withOverrides($values));
@@ -327,13 +332,12 @@ final class SetupWizard
         }
     }
 
-    private function testMailDelivery(array $values): void
+    public function testMailDelivery(array $values, string $recipient, bool $setup = true): void
     {
-        $recipient = mb_strtolower((string) ($_SESSION[self::TEST_RECIPIENT_KEY] ?? ''));
+        $recipient = mb_strtolower(trim($recipient));
         if (!filter_var($recipient, FILTER_VALIDATE_EMAIL) || strlen($recipient) > 254) {
             throw new RuntimeException('Bitte gib eine gültige E-Mail-Adresse für die Test-E-Mail ein.');
         }
-        $_SESSION[self::TEST_RECIPIENT_KEY] = $recipient;
         $url = rtrim($values['APP_URL'], '/') . '/';
         $details = [
             'Absender' => $values['MAIL_FROM_NAME'] . ' <' . $values['MAIL_FROM'] . '>',
@@ -358,17 +362,23 @@ final class SetupWizard
             $fields[] = [$label, $value];
             $textRows .= "{$label}: {$value}\n";
         }
-        $fields[] = ['Hinweis', 'Kehre zur Anwendung zurück und schließe die Einrichtung ab. Mit dieser Test-E-Mail wird keine Buchung angelegt.'];
+        $intro = $setup
+            ? 'diese Nachricht gehört zur Einrichtung von Platz- und Busbelegung - VfL Kaufering. Wenn du sie lesen kannst, ist die Test-E-Mail bei dir angekommen.'
+            : 'diese Nachricht testet den Mailversand von Platz- und Busbelegung - VfL Kaufering. Wenn du sie lesen kannst, ist die Test-E-Mail bei dir angekommen.';
+        $hint = $setup
+            ? 'Kehre zur Anwendung zurück und schließe die Einrichtung ab. Mit dieser Test-E-Mail wird keine Buchung angelegt.'
+            : 'Kehre zur Anwendung zurück und prüfe deine Einstellungen. Mit dieser Test-E-Mail wird keine Buchung angelegt.';
+        $fields[] = ['Hinweis', $hint];
         $html = Mailer::header('Deine Test-E-Mail ist da!', 'setup')
             . '<tr><td style="padding:28px 32px"><p style="font-size:16px;margin:0 0 20px">Hallo,</p>'
             . Mailer::card(
-                'diese Nachricht gehört zur Einrichtung von Platz- und Busbelegung - VfL Kaufering. Wenn du sie lesen kannst, ist die Test-E-Mail bei dir angekommen.',
+                $intro,
                 $fields, $url, 'Zur Anwendung', true, 'Deine Mail-Einstellungen'
             )
             . '</td></tr>' . Mailer::footer('Automatische Test-E-Mail');
-        $text = "Hallo,\n\ndiese Nachricht gehört zur Einrichtung von Platz- und Busbelegung - VfL Kaufering. Wenn du sie lesen kannst, ist die Test-E-Mail bei dir angekommen.\n\n"
+        $text = "Hallo,\n\n{$intro}\n\n"
             . "Deine Mail-Einstellungen\n{$textRows}\n"
-            . "Kehre zur Anwendung zurück und schließe die Einrichtung ab. Mit dieser Test-E-Mail wird keine Buchung angelegt.\n\n"
+            . "{$hint}\n\n"
             . "Zur Anwendung: {$url}\n\nAutomatische Test-E-Mail von Platz- und Busbelegung - VfL Kaufering";
         (new Mailer($this->config->withOverrides($values)))->send(
             $recipient,
@@ -417,7 +427,7 @@ final class SetupWizard
                 . $errorHtml . '
 <form method="post" action="/?action=database-connection-app">
   <input type="hidden" name="_csrf" value="' . Security::escape($this->csrf) . '">
-  <div class="mb-3"><label class="form-label" for="setup-app-env">Anwendungsumgebung</label><select class="form-select" id="setup-app-env" name="APP_ENV" required><option value="">Bitte wählen</option><option value="local"' . ($value('APP_ENV') === 'local' ? ' selected' : '') . '>local</option><option value="production"' . ($value('APP_ENV') === 'production' ? ' selected' : '') . '>production</option></select></div>
+  <div class="mb-3"><label class="form-label" for="setup-app-env">Anwendungsumgebung</label><select class="form-select" id="setup-app-env" name="APP_ENV" required><option value="">Bitte wählen</option><option value="debug"' . (in_array($value('APP_ENV'), ['debug', 'local'], true) ? ' selected' : '') . '>debug</option><option value="production"' . ($value('APP_ENV') === 'production' ? ' selected' : '') . '>production</option></select></div>
   <div class="mb-3"><label class="form-label" for="setup-app-url">Anwendungs-URL</label><input class="form-control" id="setup-app-url" type="url" name="APP_URL" value="' . Security::escape($value('APP_URL')) . '" maxlength="500" required></div>
   <div class="mb-3"><label class="form-label" for="setup-mail-transport">Versandart</label><select class="form-select" id="setup-mail-transport" name="MAIL_TRANSPORT" required><option value="">Bitte wählen</option><option value="mail"' . ($mailTransport === 'mail' ? ' selected' : '') . '>PHP mail()</option><option value="smtp"' . ($mailTransport === 'smtp' ? ' selected' : '') . '>SMTP (ohne Authentifizierung)</option><option value="smtp-auth"' . ($mailTransport === 'smtp-auth' ? ' selected' : '') . '>SMTP mit Authentifizierung</option></select></div>
   <fieldset class="border rounded p-3 mb-3" id="setup-smtp-fields"' . ($smtpEnabled ? '' : ' hidden') . '><legend class="float-none w-auto px-2 fs-6">SMTP-Einstellungen</legend>

@@ -1,17 +1,18 @@
 const DEFAULT_DURATION = 90 * 60 * 1000;
 
-export function bookingDefaultDuration(eventType) {
+export function bookingDefaultDuration(eventType, settings = {}, durations = {}) {
+  if (Object.hasOwn(durations, eventType)) return durations[eventType] * 60 * 1000;
   return ({
-    match: 150 * 60 * 1000,
-    turnier: 4 * 60 * 60 * 1000,
-    bus: 5 * 60 * 60 * 1000,
-  })[eventType] ?? DEFAULT_DURATION;
+    match: (settings.duration_match ?? 150) * 60 * 1000,
+    turnier: (settings.duration_turnier ?? 240) * 60 * 1000,
+    bus: (settings.duration_bus ?? 300) * 60 * 1000,
+  })[eventType] ?? (settings.duration_default ?? 90) * 60 * 1000;
 }
 
-export function defaultGameStartTime(startTime) {
+export function defaultGameStartTime(startTime, offset = 30) {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startTime)) return '';
   const [hours, minutes] = startTime.split(':').map(Number);
-  const totalMinutes = (hours * 60 + minutes + 30) % (24 * 60);
+  const totalMinutes = (hours * 60 + minutes + offset) % (24 * 60);
   return `${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`;
 }
 

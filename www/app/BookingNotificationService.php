@@ -11,7 +11,6 @@ use Throwable;
 final class BookingNotificationService
 {
     private const TIME_ZONE = 'Europe/Berlin';
-    private const URGENCY_HOURS = 48;
     private const MATCH_REQUEST_PREFIX = "match-request-v1\n";
     private const NOTICE_PREFIX = "booking-notice-v1\n";
     private const CHANGE_REQUEST_HEADINGS = [
@@ -23,6 +22,7 @@ final class BookingNotificationService
         'Neue Änderungsanfrage', 'Änderungsanfrage geändert',
         'Neue Stornierungsanfrage', 'Stornierungsanfrage geändert',
     ];
+    private ?array $deliverySettings = null;
 
     public function __construct(
         private readonly PDO $pdo,
@@ -227,7 +227,7 @@ final class BookingNotificationService
         $ready = $row['status'] === 'sending' ? $now
             : max($now, new DateTimeImmutable((string) $row['next_attempt_at'], $zone));
         $impact = new DateTimeImmutable((string) $row['impact_at'], $zone);
-        $urgent = max($ready, $impact->setTimestamp($impact->getTimestamp() - self::URGENCY_HOURS * 3600));
+        $urgent = max($ready, $impact->setTimestamp($impact->getTimestamp() - $this->deliverySettings()['urgency_hours'] * 3600));
         $digest = max($ready, new DateTimeImmutable((string) $row['digest_at'], $zone));
         if ($row['digest_run_status'] === 'sent' || $row['digest_run_sent_at'] !== null) {
             $digest = max($digest, $now->setTime(0, 0)->modify('+1 day'));
@@ -705,8 +705,9 @@ final class BookingNotificationService
 
     private function nextDigestAt(DateTimeImmutable $now): DateTimeImmutable
     {
-        $todayAtFour = $now->setTime(16, 0);
-        return $now < $todayAtFour ? $todayAtFour : $todayAtFour->modify('+1 day');
+        [$hour, $minute] = array_map('intval', explode(':', $this->deliverySettings()['digest_time']));
+        $today = $now->setTime($hour, $minute);
+        return $now < $today ? $today : $today->modify('+1 day');
     }
 
     private function now(): DateTimeImmutable
@@ -716,7 +717,12 @@ final class BookingNotificationService
 
     private function urgencyThreshold(DateTimeImmutable $now): DateTimeImmutable
     {
-        return $now->setTimestamp($now->getTimestamp() + self::URGENCY_HOURS * 3600);
+        return $now->setTimestamp($now->getTimestamp() + $this->deliverySettings()['urgency_hours'] * 3600);
+    }
+
+    private function deliverySettings(): array
+    {
+        return $this->deliverySettings ??= (new FunctionalSettings($this->pdo))->get('notifications');
     }
 
     private function mergeResults(array $first, array $second): array

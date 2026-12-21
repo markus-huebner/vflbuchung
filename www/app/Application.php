@@ -217,7 +217,9 @@ final class Application
                 'team-save' => trim((string) ($_POST['id'] ?? '')) === '' ? '/?page=teams&form=create' : '/?page=teams',
                 'team-active', 'team-delete' => '/?page=teams',
                 'booking-type-save', 'booking-type-status', 'booking-type-remove' => '/?page=booking-types',
-                'database-migrate' => '/?page=database-migrations',
+                'database-migrate', 'system-settings-save' => '/?page=system-settings',
+                'functional-settings-save' => '/?page=functional-settings&group='
+                    . rawurlencode((string) ($_POST['group'] ?? 'booking')),
                 'spielplus-preview', 'spielplus-import' => '/?page=spielplus',
                 'booking-approve', 'booking-reject', 'booking-delete', 'booking-change-delete', 'request-edit' => '/?page=dashboard',
                 default => '/',
@@ -284,6 +286,37 @@ final class Application
     {
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
+
+        if (in_array($api, ['system-settings-database-test', 'system-settings-database-save',
+            'system-settings-mail-test', 'system-settings-mail-save'], true)
+            && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            Security::verifyCsrf($_POST['_csrf'] ?? null);
+            $this->requireRole(['admin']);
+            $settings = new SystemSettings($this->config);
+            if ($api === 'system-settings-database-test') {
+                $settings->testDatabase($_POST);
+                $message = 'Die Datenbankverbindung wurde erfolgreich geprüft. Die Einstellungen wurden nicht gespeichert.';
+            } elseif ($api === 'system-settings-mail-test') {
+                $recipient = $_POST['MAIL_TEST_RECIPIENT'] ?? '';
+                if (!is_string($recipient)) {
+                    throw new RuntimeException('Bitte gib eine gültige E-Mail-Adresse für die Test-E-Mail ein.');
+                }
+                $settings->testMail($_POST, $recipient);
+                $message = 'Die Test-E-Mail wurde übergeben. Bitte prüfe den Posteingang; die Einstellungen wurden nicht gespeichert.';
+            } else {
+                $group = $api === 'system-settings-database-save' ? 'database' : 'mail';
+                $savedValues = $settings->save($group, $_POST);
+                $message = $group === 'database'
+                    ? 'Die Datenbankeinstellungen wurden gespeichert.'
+                    : 'Die E-Mail-Einstellungen wurden gespeichert.';
+            }
+            echo json_encode([
+                'success' => true,
+                'message' => $message,
+                'values' => $savedValues ?? null,
+            ], JSON_THROW_ON_ERROR);
+            return;
+        }
 
         if ($api === 'spielplus-team-create' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             Security::verifyCsrf($_POST['_csrf'] ?? null);
@@ -559,6 +592,15 @@ final class Application
         Security::verifyCsrf($_POST['_csrf'] ?? null);
 
         switch ($action) {
+            case 'functional-settings-save':
+                $this->requireRole(['admin']);
+                $group = (string) ($_POST['group'] ?? '');
+                $_SESSION['_functional_settings_input'] = $_POST;
+                (new FunctionalSettings($this->pdo))->save($group, $_POST);
+                unset($_SESSION['_functional_settings_input']);
+                $_SESSION['_flash'] = ['type' => 'info', 'message' => 'Die Einstellungen wurden gespeichert.'];
+                $this->redirect('/?page=functional-settings&group=' . rawurlencode($group));
+
             case 'database-migrate':
                 $this->requireRole(['admin']);
                 $pendingCount = $this->databaseSetup->migrationStatus()['pending_count'];
@@ -574,7 +616,18 @@ final class Application
                         ? 'Das Datenbankschema ist aktuell.'
                         : $appliedCount . ' ausstehende Datenbankmigration(en) wurden ausgeführt.',
                 ];
-                $this->redirect('/?page=database-migrations');
+                $this->redirect('/?page=system-settings');
+
+            case 'system-settings-save':
+                $this->requireRole(['admin']);
+                $settings = new SystemSettings($this->config);
+                $input = $_POST;
+                unset($input['DB_PASSWORD'], $input['MAIL_PASSWORD'], $input['_csrf']);
+                $_SESSION['_system_settings_input'] = $input;
+                $settings->save('application', $_POST);
+                unset($_SESSION['_system_settings_input']);
+                $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Systemeinstellungen wurden gespeichert.'];
+                $this->redirect('/?page=system-settings');
 
             case 'spielplus-preview':
                 $this->requireRole(['admin', 'manager']);
@@ -1038,7 +1091,7 @@ final class Application
                 $result = $this->bookings->deleteInPeriod(
                     (string) ($_POST['from'] ?? ''),
                     (string) ($_POST['until'] ?? ''),
-                    $allDates ? 'all' : (string) ($_POST['selection'] ?? ''),
+                    (string) ($_POST['selection'] ?? ''),
                     $actor,
                     $allDates
                 );
@@ -1214,6 +1267,9 @@ final class Application
                 $clientData = [
                     'showAllRequests' => $includeClosedRequests,
                     'bookingTypes' => $bookingTypes,
+                    'bookingSettings' => (new FunctionalSettings($this->pdo))->get('booking'),
+                    'bookingDurations' => (new FunctionalSettings($this->pdo))->bookingDurations(),
+                    'calendarSettings' => (new FunctionalSettings($this->pdo))->get('calendar'),
                     'resources' => array_values(array_map(
                         static fn(array $resource): array => [
                             'id' => (int) $resource['id'],
@@ -1351,7 +1407,43 @@ final class Application
 
             case 'database-migrations':
                 $this->requireRole(['admin']);
-                $content = Views::databaseMigrations($this->databaseSetup->migrationStatus(), $this->csrf);
+                $this->redirect('/?page=system-settings');
+
+            case 'system-settings':
+                $this->requireRole(['admin']);
+                $settingsInput = $_SESSION['_system_settings_input'] ?? [];
+                unset($_SESSION['_system_settings_input']);
+                $content = Views::systemSettings(
+                    $this->config,
+                    $this->databaseSetup->migrationStatus(),
+                    $this->csrf,
+                    is_array($settingsInput) ? $settingsInput : []
+                );
+                break;
+
+            case 'functional-settings':
+                $this->requireRole(['admin']);
+                $group = (string) ($_GET['group'] ?? 'booking');
+                $values = (new FunctionalSettings($this->pdo))->get($group);
+                $input = $_SESSION['_functional_settings_input'] ?? [];
+                unset($_SESSION['_functional_settings_input']);
+                if (is_array($input) && ($input['group'] ?? '') === $group) {
+                    $values = array_replace($values, array_filter(
+                        array_intersect_key($input, $values),
+                        static fn($value): bool => is_string($value)
+                    ));
+                }
+                $functionalSettings = new FunctionalSettings($this->pdo);
+                $durations = $group === 'booking' ? $functionalSettings->bookingDurations() : [];
+                if (($input['group'] ?? '') === $group && is_array($input['durations'] ?? null)) {
+                    $durations = array_replace($durations, array_filter(
+                        $input['durations'], static fn($value): bool => is_string($value)
+                    ));
+                }
+                $content = Views::functionalSettings(
+                    $group, $values, $this->csrf,
+                    $group === 'booking' ? $functionalSettings->customBookingTypes() : [], $durations
+                );
                 break;
 
             default:
@@ -1514,7 +1606,8 @@ final class Application
             'resources' => 'Ressourcen',
             'teams' => 'Mannschaften',
             'booking-types' => 'Buchungsarten',
-            'database-migrations' => 'Datenbankmigrationen',
+            'database-migrations', 'system-settings' => 'Systemeinstellungen',
+            'functional-settings' => 'Einstellungen',
             'spielplus' => 'SpielPlus-Import',
             default => 'Belegungsplan',
         };

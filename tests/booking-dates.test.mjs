@@ -81,6 +81,16 @@ test('default game start is 30 minutes after booking start', () => {
   assert.equal(defaultGameStartTime(''), '');
 });
 
+test('configured booking durations and kickoff apply to new bookings', () => {
+  const settings = { duration_default: 75, duration_match: 120, duration_turnier: 180, duration_bus: 240 };
+  assert.equal(bookingDefaultDuration('training', settings), 75 * 60 * 1000);
+  assert.equal(bookingDefaultDuration('match', settings), 120 * 60 * 1000);
+  assert.equal(bookingDefaultDuration('turnier', settings), 180 * 60 * 1000);
+  assert.equal(bookingDefaultDuration('bus', settings), 240 * 60 * 1000);
+  assert.equal(bookingDefaultDuration('external', settings, { external: 105 }), 105 * 60 * 1000);
+  assert.equal(defaultGameStartTime('23:45', 20), '00:05');
+});
+
 test('changing a new booking type applies its default duration', () => {
   const { fields, form, dates } = fixture();
   dates.setRange('2026-10-24T15:00');

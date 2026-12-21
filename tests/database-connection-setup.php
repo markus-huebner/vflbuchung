@@ -56,7 +56,7 @@ foreach (EnvironmentFile::KEYS as $key) {
 try {
     $emptyConfig = Config::fromEnvironment($configPath, $environmentFilePath);
     expect($emptyConfig->isSetupRequired(), 'Missing configuration must require setup.');
-    expect(!$emptyConfig->isLocal(), 'An unspecified environment must not imply local mode.');
+    expect(!$emptyConfig->isDebug(), 'An unspecified environment must not imply debug mode.');
     foreach (EnvironmentFile::KEYS as $key) {
         expect(!$emptyConfig->has($key), 'An unspecified setting received a default: ' . $key);
         try {
@@ -74,6 +74,15 @@ try {
     }
     $runtimeConfiguration->save($values);
     expect($runtimeConfiguration->load() === $values, 'Runtime settings did not round-trip.');
+    $runtimeConfiguration->save(array_replace($values, ['APP_ENV' => 'local']));
+    $legacyConfig = Config::fromEnvironment($configPath, $environmentFilePath);
+    expect($legacyConfig->get('APP_ENV') === 'debug' && $legacyConfig->isDebug()
+        && !$legacyConfig->isSetupRequired(), 'Legacy local runtime settings must continue in debug mode.');
+    expect($legacyConfig->withOverrides(['APP_ENV' => 'production'])->isDebug() === false,
+        'Production must not enable debug mode.');
+    expect($legacyConfig->withOverrides(['APP_ENV' => 'local'])->get('APP_ENV') === 'debug',
+        'Legacy local overrides must resolve to debug.');
+    $runtimeConfiguration->save($values);
     $runtimeConfiguration->save(array_replace($values, ['MAIL_REPLY_TO' => 'antwort@example.test']));
     expect($runtimeConfiguration->load()['MAIL_REPLY_TO'] === 'antwort@example.test', 'Reply-To was not persisted.');
     $runtimeConfiguration->save(array_diff_key($values, ['MAIL_REPLY_TO' => true]));
@@ -94,6 +103,15 @@ try {
     expect($config->get('APP_URL') === $values['APP_URL'], 'Saved URL did not override the environment.');
     expect($config->get('DB_NAME') === $values['DB_NAME'], 'Saved database name did not override the environment.');
 
+    EnvironmentFile::write($environmentFilePath, array_replace($values, ['APP_ENV' => 'local']));
+    $legacyFile = Config::fromEnvironment($directory . '/missing-runtime.env', $environmentFilePath);
+    expect($legacyFile->get('APP_ENV') === 'debug' && $legacyFile->isDebug(),
+        'Legacy local environment files must resolve to debug.');
+    putenv('APP_ENV=local');
+    $legacyEnvironment = Config::fromEnvironment($directory . '/missing-runtime.env', $directory . '/missing.env');
+    expect($legacyEnvironment->get('APP_ENV') === 'debug' && $legacyEnvironment->isDebug(),
+        'Legacy local process environment values must resolve to debug.');
+    putenv('APP_ENV');
     EnvironmentFile::write($environmentFilePath, $values);
     file_put_contents($environmentFilePath,
         "APP_URL=https://dotenv.example.test\nDB_PASSWORD='p'\\''a#ss'\nMAIL_FROM=mail@example.test # comment\n",
@@ -181,11 +199,13 @@ try {
     $applicationValues = array_diff_key($values, array_flip(['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD']));
     expect($validate->invoke($wizard, $applicationValues) === $applicationValues, 'Mail settings were changed.');
     $mailValues = array_replace($applicationValues, [
-        'APP_ENV' => 'local',
+        'APP_ENV' => 'debug',
         'MAIL_TRANSPORT' => 'mail',
         'MAIL_REPLY_TO' => 'antwort@example.test',
     ]);
     expect($validate->invoke($wizard, $mailValues) === $mailValues, 'Explicit mail settings were changed.');
+    expect($validate->invoke($wizard, array_replace($mailValues, ['APP_ENV' => 'local']))['APP_ENV'] === 'debug',
+        'Legacy setup drafts must be normalized to debug.');
     expect(
         $validate->invoke($wizard, array_replace($mailValues, ['MAIL_REPLY_TO' => '  ANTWORT@example.test  ']))['MAIL_REPLY_TO']
             === 'antwort@example.test',
@@ -232,6 +252,11 @@ try {
         && str_contains($emptyHtml, 'SMTP mit Authentifizierung'),
         'The setup form must distinguish authenticated and unauthenticated SMTP.');
     $form = new ReflectionMethod(SetupWizard::class, 'form');
+    $_SESSION['_database_connection_setup'] = array_replace($mailValues, ['APP_ENV' => 'local']);
+    $legacyForm = $form->invoke($wizard, '', 'application');
+    expect(str_contains($legacyForm, '<option value="debug" selected>debug</option>')
+        && !str_contains($legacyForm, '<option value="local"'),
+        'Legacy setup drafts must select debug in the renamed environment field.');
     $_SESSION['_database_connection_setup'] = array_replace($mailValues, [
         'MAIL_TRANSPORT' => 'smtp-auth',
         'MAIL_HOST' => 'smtp.example.test',

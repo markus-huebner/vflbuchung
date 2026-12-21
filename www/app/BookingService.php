@@ -1074,10 +1074,10 @@ final class BookingService
     public function deleteInPeriod(string $from, string $until, string $selection, array $actor, bool $allDates = false): array
     {
         $role = $actor['role'] ?? '';
-        if ($role !== 'admin' && !($role === 'manager' && $selection === 'spielplus')) {
+        if (!in_array($role, ['admin', 'manager'], true)) {
             throw new RuntimeException('Für das Löschen fehlen die Rechte.');
         }
-        if (!in_array($selection, ['all', 'confirmed', 'pending', 'spielplus'], true)) {
+        if (!in_array($selection, ['all', 'manual', 'spielplus'], true)) {
             throw new RuntimeException('Die Auswahl der zu löschenden Termine ist ungültig.');
         }
         $parameters = [];
@@ -1100,11 +1100,11 @@ final class BookingService
             ];
             $range = 'o.starts_at >= :start AND o.starts_at < :end';
         }
-        $status = in_array($selection, ['all', 'spielplus'], true) ? '' : ' AND a.status = :status';
-        $source = $selection === 'spielplus' ? ' AND o.is_spielplus_import = 1' : '';
-        if (!in_array($selection, ['all', 'spielplus'], true)) {
-            $parameters['status'] = $selection;
-        }
+        $source = match ($selection) {
+            'spielplus' => ' AND o.is_spielplus_import = 1',
+            'manual' => ' AND o.is_spielplus_import = 0',
+            default => '',
+        };
         $this->pdo->beginTransaction();
         try {
             $groups = $this->pdo->prepare(
@@ -1121,19 +1121,16 @@ final class BookingService
             $assignments = $this->pdo->prepare(
                 "SELECT a.id, a.occurrence_id FROM booking_resource_assignments a
                  JOIN booking_occurrences o ON o.id = a.occurrence_id
-                 WHERE {$range}{$status}{$source} ORDER BY o.id, a.id FOR UPDATE"
+                 WHERE {$range}{$source} ORDER BY o.id, a.id FOR UPDATE"
             );
             $assignments->execute($parameters);
             $rows = $assignments->fetchAll();
             $assignmentIds = array_map('intval', array_column($rows, 'id'));
-            $occurrenceIds = array_values(array_unique(array_map('intval', array_column($rows, 'occurrence_id'))));
-            if (in_array($selection, ['all', 'spielplus'], true)) {
-                $occurrences = $this->pdo->prepare(
-                    "SELECT o.id FROM booking_occurrences o WHERE {$range}{$source} ORDER BY o.id FOR UPDATE"
-                );
-                $occurrences->execute($parameters);
-                $occurrenceIds = array_map('intval', $occurrences->fetchAll(PDO::FETCH_COLUMN));
-            }
+            $occurrences = $this->pdo->prepare(
+                "SELECT o.id FROM booking_occurrences o WHERE {$range}{$source} ORDER BY o.id FOR UPDATE"
+            );
+            $occurrences->execute($parameters);
+            $occurrenceIds = array_map('intval', $occurrences->fetchAll(PDO::FETCH_COLUMN));
             $deletedOccurrences = 0;
             foreach (array_chunk($assignmentIds, 500) as $ids) {
                 $this->deleteOverrideReferences($ids);

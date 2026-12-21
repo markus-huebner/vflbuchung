@@ -61,7 +61,7 @@ In der JetBrains-IDE unter **PHP → Servers** einen Server `vflbuchung-debug` m
 
 Nach Änderungen an PHP-Dateien zuerst `docker compose build web` und anschließend den obigen `up --build`-Befehl erneut ausführen. Zum Beenden nur der Debug-Instanz `docker compose -f docker-compose.yml -f docker-compose.debug.yml stop web-debug` verwenden.
 
-Die Entwicklungsumgebung auf `8100` erhält lokale Anwendungsvorgaben standardmäßig aus `docker-compose.yml`: `APP_ENV=local`, URL `http://localhost:8100` und Datenbank `db:3306` mit `belegungsplan`/`webuser`. Mailpit verlangt für SMTP-Befehle eine Anmeldung mit lokalem Testkonto `mailpit` / `mailpit-local-password`; Klartextauthentifizierung ist nur im lokalen Docker-Netzwerk für Tests aktiviert. PHP `mail()` leitet Nachrichten über `msmtp` mit diesem Konto an Mailpit auf Port `1025` weiter. Alternativ wählst du im Setup `SMTP mit Authentifizierung`, Host `mailpit`, Port `1025`, Verschlüsselung `Keine` und dieselben Testzugangsdaten. Produktionspasswörter gehören nicht in Git. Per `.env` entsprechen den Setup-Optionen `MAIL_TRANSPORT=smtp` beziehungsweise `MAIL_TRANSPORT=smtp-auth`; beide benötigen `MAIL_HOST` und `MAIL_PORT`, die authentifizierte Variante zusätzlich `MAIL_USERNAME`, `MAIL_PASSWORD` und `MAIL_ENCRYPTION` (`tls`, `ssl` oder `none`). Der Einrichtungsassistent schlägt für andere SMTP-Server Port `25` ohne Anmeldung, `587` mit STARTTLS oder `465` mit SSL/TLS vor. SMTP-Host und Port können je nach Mailanbieter abweichen; verwende dessen Angaben. Nach Änderungen an Compose-Umgebungsvariablen muss der Webcontainer neu erstellt werden.
+Die Entwicklungsumgebung auf `8100` erhält lokale Anwendungsvorgaben standardmäßig aus `docker-compose.yml`: `APP_ENV=debug`, URL `http://localhost:8100` und Datenbank `db:3306` mit `belegungsplan`/`webuser`. Mailpit verlangt für SMTP-Befehle eine Anmeldung mit lokalem Testkonto `mailpit` / `mailpit-local-password`; Klartextauthentifizierung ist nur im lokalen Docker-Netzwerk für Tests aktiviert. PHP `mail()` leitet Nachrichten über `msmtp` mit diesem Konto an Mailpit auf Port `1025` weiter. Alternativ wählst du im Setup `SMTP mit Authentifizierung`, Host `mailpit`, Port `1025`, Verschlüsselung `Keine` und dieselben Testzugangsdaten. Produktionspasswörter gehören nicht in Git. Per `.env` entsprechen den Setup-Optionen `MAIL_TRANSPORT=smtp` beziehungsweise `MAIL_TRANSPORT=smtp-auth`; beide benötigen `MAIL_HOST` und `MAIL_PORT`, die authentifizierte Variante zusätzlich `MAIL_USERNAME`, `MAIL_PASSWORD` und `MAIL_ENCRYPTION` (`tls`, `ssl` oder `none`). Der Einrichtungsassistent schlägt für andere SMTP-Server Port `25` ohne Anmeldung, `587` mit STARTTLS oder `465` mit SSL/TLS vor. SMTP-Host und Port können je nach Mailanbieter abweichen; verwende dessen Angaben. Nach Änderungen an Compose-Umgebungsvariablen muss der Webcontainer neu erstellt werden.
 
 Die separate Umgebung unter `D:\projects\vflbuchung_www` läuft auf `http://localhost:8200` als Hoster-Nachbildung: Ihr Webcontainer bekommt keine `APP_*`-, `DB_*`- oder `MAIL_*`-Variablen aus Docker Compose. Das Host-Verzeichnis `D:\projects\vflbuchung_www\www\config` ist direkt eingebunden; die Anwendung liest und der Einrichtungsassistent schreibt dort die Datei `.env`. Änderungen an dieser Datei werden beim nächsten Request eingelesen. Die Anwendung wird ansonsten aus dem Image statt über Quellcode-Bind-Mounts bereitgestellt. Codeänderungen dort erfordern `docker compose up --build -d web`. MySQL (`8202`), phpMyAdmin (`8201`) und Mailpit (`8203`) bleiben getrennte Hilfsdienste; Schema und Ressourcen werden bei neuen Datenbank-Volumes nicht automatisch importiert. Bestehende Datenbanken bleiben unverändert.
 
@@ -136,17 +136,21 @@ Der Webserver muss auf `www/htdocs/` als DocumentRoot zeigen. Dort liegen nur de
 
 Die Anwendung liest die aktive `.env` aus `www/config/.env`. Fehlen erforderliche Angaben, startet der Einrichtungsassistent. Er erfasst Anwendungsumgebung (`APP_ENV`), URL, Mailversand, Absender, optionale Reply-To-Adresse sowie die Datenbankverbindung und speichert die geprüften Einstellungen dort. Das Verzeichnis `www/config/` muss dafür vom PHP-Prozess beschreibbar sein. Für den Versand wird PHPMailer projektlokal unter `www/vendor` verwendet. Bei `MAIL_TRANSPORT=mail` übergibt PHPMailer Nachrichten an PHP `mail()`; der Hoster muss dafür einen funktionierenden Maildienst bereitstellen. Bei `MAIL_TRANSPORT=smtp` oder `smtp-auth` verbindet sich PHPMailer direkt mit dem konfigurierten SMTP-Server.
 
+Admins können unter **Einstellungen → Systemeinstellungen** diese Werte bearbeiten und Datenbankupdates ausführen. Datenbank- und Mailkonfiguration werden in getrennten Dialogen gespeichert. Vor dem Speichern lässt sich die Datenbankverbindung testen beziehungsweise eine Test-E-Mail an eine angegebene Adresse senden; die Tests speichern keine Einstellungen. Beim Speichern wird die Datenbankverbindung erneut geprüft. Passwörter werden nicht angezeigt; leer gelassene Passwortfelder behalten das bisherige Passwort bei unverändertem Benutzernamen. Bei Änderungen der Datenbank oder URL sorgfältig prüfen, dass das Ziel zur Installation gehört. Vor Datenbankupdates eine Sicherung erstellen.
+
 Nur die lokale Entwicklungsumgebung auf `8100` ergänzt fehlende Werte durch Docker-Compose-Vorgaben; die `.env` im Projektstamm kann diese überschreiben (Vorlage: `.env.example`). Die Anwendung selbst und das Dockerfile enthalten keine Konfigurationsvorgaben. Auf `8200` und beim Webhoster werden alle Anwendungseinstellungen ausdrücklich im Assistenten oder in `www/config/.env` gesetzt. Gespeicherte Assistenten-Einstellungen haben Vorrang vor Prozessvariablen, danach folgen `www/config/.env` und die optionale `www/config/hosting.php`. Eine Produktionsumgebung ohne `www/config/.env` startet ebenfalls den Assistenten.
 
 | Variable | Beschreibung |
 | --- | --- |
-| `APP_ENV` | `production` auf dem Hoster; `local` lokal |
+| `APP_ENV` | `production` auf dem Hoster; `debug` für die Entwicklung |
 | `APP_URL` | Öffentliche Basis-URL, z. B. `https://verein.example` |
 | `DB_HOST`, `DB_PORT` | Datenbankserver und Port |
 | `DB_NAME` | Explizit festzulegender Datenbankname |
 | `DB_USER`, `DB_PASSWORD` | Zugangsdaten eines eingeschränkten Datenbankbenutzers |
 | `MAIL_FROM`, `MAIL_FROM_NAME` | Absenderadresse und Anzeigename |
 | `MAIL_REPLY_TO` | Optionale Antwortadresse (Reply-To); leer oder nicht gesetzt: Antworten gehen an die Absenderadresse |
+
+`debug` zeigt PHP-Fehler im Browser an und darf nicht für öffentlich erreichbare Produktionsinstallationen verwendet werden. Bestehende Konfigurationen mit `APP_ENV=local` werden aus Kompatibilitätsgründen wie `debug` behandelt; beim nächsten Speichern der Systemeinstellungen wird `debug` übernommen.
 
 Vor dem Upload der Anwendung können Frontend-Dateien lokal erzeugt werden:
 
@@ -255,7 +259,7 @@ Den vertikalen Übergang zu den Buchungsanfragen zusätzlich in der tatsächlich
 node .\tests\calendar-auth-scroll-browser.mjs
 ```
 
-Dieser Test benötigt die laufende, aktuell gebaute Docker-Umgebung auf `8100`, Google Chrome, `APP_ENV=local` und ein vorhandenes aktives Kalenderkonto. Er erzeugt nur eine temporäre PHP-Sitzung, die anschließend entfernt wird; Konten und Buchungen werden nicht verändert.
+Dieser Test benötigt die laufende, aktuell gebaute Docker-Umgebung auf `8100`, Google Chrome, `APP_ENV=debug` und ein vorhandenes aktives Kalenderkonto. Er erzeugt nur eine temporäre PHP-Sitzung, die anschließend entfernt wird; Konten und Buchungen werden nicht verändert.
 
 Nach `docker compose build web` prüft der Integrationstest vollständige Buchungsänderungen einschließlich Serien, Ressourcen, Doppelbuchungen und öffentlich sichtbaren Anfragen. Er legt eine eigene temporäre Testdatenbank an und entfernt sie anschließend; die vorhandene Datenbank bleibt unverändert:
 

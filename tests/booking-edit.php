@@ -990,18 +990,13 @@ $periodBus = createBooking('2038-03-28', [
     'event_type' => 'bus', 'resource_mode' => 'bus', 'resource_ids' => [$resources['bus'][0]],
 ])[0];
 fails(fn() => $service->deleteInPeriod('2038-03-28', '2038-03-29', 'all', $actors['trainer']), 'Rechte');
-fails(fn() => $service->deleteInPeriod('2038-03-28', '2038-03-29', 'all', $manager), 'Rechte');
 fails(fn() => $service->deleteInPeriod('2038-03-29', '2038-03-28', 'all', $admin), 'Bis-Datum');
 fails(fn() => $service->deleteInPeriod('2038-02-30', '2038-03-28', 'all', $admin), 'gültig');
 fails(fn() => $service->deleteInPeriod('2038-03-28', '2038-03-29', 'invalid', $admin), 'Auswahl');
-$deleted = $service->deleteInPeriod('2038-03-28', '2038-03-28', 'pending', $admin);
-check($deleted['affected'] === 1 && $deleted['deleted'] === 0 && $deleted['assignments'] === 1,
-    'Pending-only deletion must preserve confirmed resources of a mixed occurrence.');
-check($service->editableOccurrence($periodRequest, $admin)['resource_ids'] === [$resources['pitch'][2]],
-    'The confirmed place must remain after deleting pending places.');
-$deleted = $service->deleteInPeriod('2038-03-28', '2038-03-29', 'confirmed', $admin);
-check($deleted['affected'] === 4 && $deleted['deleted'] === 4,
-    'Confirmed period deletion must include both dates and vehicles.');
+$deleted = $service->deleteInPeriod('2038-03-28', '2038-03-29', 'manual', $manager);
+check($deleted['affected'] === 4 && $deleted['deleted'] === 4 && $deleted['assignments'] === 7,
+    'Manual period deletion must include both dates, vehicles and all assignments of mixed requests.');
+fails(fn() => $service->editableOccurrence($periodRequest, $admin), 'nicht gefunden');
 check($service->editableOccurrence($periodSeries[0], $admin)['cabin_ids'] === [$resources['cabin'][0]]
     && $service->editableOccurrence($periodSeries[3], $admin)['cabin_ids'] === [$resources['cabin'][0]],
     'Period deletion must preserve outside series occurrences and their cabins.');
