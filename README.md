@@ -28,7 +28,13 @@ Die [Online-Anleitungen](docs/bedienungsanleitung/README.md) sind in drei eigene
 
 Die lokale Oberfläche läuft auf Port `8100`; phpMyAdmin ist unter `http://localhost:8101` und Mailpit unter `http://localhost:8103` erreichbar. MySQL ist auf Host-Port `8102` erreichbar. E-Mails werden lokal abgefangen und nicht an echte Empfänger versendet. Der Container `notification-scheduler` startet den zentralen Scheduler nach jedem Lauf erneut mit zehn Minuten Abstand; dieser verarbeitet auch die täglichen Sammelmails ab 16:00 Uhr.
 
-In Installationen ohne Docker den zentralen Scheduler alle zehn Minuten per Cronjob starten, beispielsweise `*/10 * * * * php /pfad/zur/installation/www/scripts/scheduler.php`. Er verarbeitet derzeit Buchungsbenachrichtigungen, darunter zeitkritische Mitteilungen und fällige Sammelmails. Der ausführende Benutzer benötigt Schreibzugriff auf `www/config`; dort verhindert `scheduler.lock` überlappende Scheduler-Läufe. Der Scheduler benötigt GNU `timeout` aus Coreutils im `PATH`: Nach insgesamt einer Stunde beendet es die laufende Aufgabe und ihre Prozessgruppe zwangsweise. Der Abbruch wird protokolliert und die Sperre freigegeben; beim nächsten Lauf werden liegen gebliebene Benachrichtigungen erneut verarbeitet. Bei einem Abbruch während der Mailübergabe sind doppelte Zustellungen nicht ausgeschlossen. Vorhandene Cronjobs für `booking-notifications.php` durch den Scheduler-Aufruf ersetzen, nicht zusätzlich betreiben. Aufgabenfehler werden protokolliert und mit einem Exitcode ungleich null gemeldet.
+In Installationen ohne Docker den zentralen Scheduler alle fünf Minuten per Cronjob starten. Den Crontab mit `crontab -e` bearbeiten und beispielsweise für eine gehostete Installation eintragen:
+
+```cron
+*/5 * * * * /usr/bin/php /home/BENUTZER/htdocs/scripts/scheduler.php >> /home/BENUTZER/scheduler.log 2>&1
+```
+
+`/usr/bin/php` und die Pfade sind an den Hoster anzupassen; bei einer lokalen Installation verweist das Skript beispielsweise auf `/pfad/zur/installation/www/scripts/scheduler.php`. Der Cronjob-Benutzer benötigt Schreibzugriff auf `www/config`; dort verhindert `scheduler.lock` überlappende Scheduler-Läufe. Der Scheduler benötigt GNU `timeout` aus Coreutils im `PATH`: Nach insgesamt einer Stunde beendet es die laufende Aufgabe und ihre Prozessgruppe zwangsweise. Der Abbruch wird protokolliert und die Sperre freigegeben; beim nächsten Lauf werden liegen gebliebene Benachrichtigungen erneut verarbeitet. Bei einem Abbruch während der Mailübergabe sind doppelte Zustellungen nicht ausgeschlossen. Vorhandene Cronjobs für `booking-notifications.php` durch den Scheduler-Aufruf ersetzen, nicht zusätzlich betreiben. Aufgabenfehler werden protokolliert und mit einem Exitcode ungleich null gemeldet.
 
 ### Direktlinks zu den Belegungsansichten
 
