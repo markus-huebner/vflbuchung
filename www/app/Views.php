@@ -54,6 +54,7 @@ final class Views
                         : '')
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
+                    . '<a href="/?page=booking-mails">Buchungsmails</a>'
                     . '<button type="button" data-delete-period-open>Termine löschen</button>'
                     . '</section>'
                     . '</div></details>';
@@ -68,7 +69,8 @@ final class Views
         if ($flash !== null && ($flash['message'] ?? '') !== '' && ($flash['mail_success'] ?? false)) {
             $flashHtml = '<div class="alert alert-success" role="status" data-mail-feedback-success>'
                 . Security::escape($flash['message']) . '</div>';
-        } elseif ($flash !== null && ($flash['message'] ?? '') !== '' && ($flash['type'] ?? 'info') !== 'success') {
+        } elseif ($flash !== null && ($flash['message'] ?? '') !== ''
+            && (($flash['type'] ?? 'info') !== 'success' || ($flash['show_inline'] ?? false))) {
             $flashHtml = '<div class="alert alert-' . Security::escape($flash['type'] ?? 'info') . '" role="status">'
                 . Security::escape($flash['message']) . '</div>';
         }
@@ -895,6 +897,61 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '<button class="btn btn-outline-danger" type="submit">Ablehnen</button></form></div></td></tr>';
         }
         return $content . '</tbody></table></div></section>';
+    }
+
+    public static function bookingMails(array $queued, array $history, int $queuedPage = 1): string
+    {
+        $pageSize = 25;
+        $queuedCount = count($queued);
+        $queuedPageCount = max(1, (int) ceil($queuedCount / $pageSize));
+        $queuedPage = max(1, min($queuedPage, $queuedPageCount));
+        $queued = array_slice($queued, ($queuedPage - 1) * $pageSize, $pageSize);
+        $renderMail = static function (array $mail, string $status): string {
+            $recipient = trim((string) $mail['recipient_name']);
+            if ($recipient !== '') {
+                $recipient .= ' · ';
+            }
+            $recipient .= (string) $mail['recipient_email'];
+            return '<details class="border rounded p-3 mb-2"><summary><strong>'
+                . Security::escape((string) $mail['subject']) . '</strong><br><span class="text-secondary">'
+                . Security::escape($recipient . ' · ' . $status) . '</span></summary>'
+                . '<pre class="mt-3 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere">'
+                . Security::escape((string) $mail['body']) . '</pre></details>';
+        };
+        $queuedHtml = '';
+        foreach ($queued as $mail) {
+            $status = (string) $mail['status'];
+            if ($mail['scheduled_at'] !== '') {
+                $status .= ' · frühestens ' . $mail['scheduled_at'];
+            }
+            $queuedHtml .= $renderMail($mail, $status);
+        }
+        $sentHtml = '';
+        foreach ($history['items'] as $mail) {
+            $sentAt = new \DateTimeImmutable((string) $mail['sent_at'], new \DateTimeZone('Europe/Berlin'));
+            $sentHtml .= $renderMail($mail, 'Versendet am ' . $sentAt->format('d.m.Y, H:i'));
+        }
+        $page = (int) $history['page'];
+        $pages = (int) $history['page_count'];
+        $queuedPagination = $queuedPageCount <= 1 ? '' : '<nav class="request-pagination" aria-label="Seitennavigation zu versendende Mails">'
+            . ($queuedPage > 1 ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . ($queuedPage - 1) . '&amp;mail_page=' . $page . '">Zurück</a>' : '')
+            . '<span>Seite ' . $queuedPage . ' von ' . $queuedPageCount . '</span>'
+            . ($queuedPage < $queuedPageCount ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . ($queuedPage + 1) . '&amp;mail_page=' . $page . '">Weiter</a>' : '')
+            . '</nav>';
+        $pagination = $pages <= 1 ? '' : '<nav class="request-pagination" aria-label="Seitennavigation versandte Mails">'
+            . ($page > 1 ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . $queuedPage . '&amp;mail_page=' . ($page - 1) . '">Zurück</a>' : '')
+            . '<span>Seite ' . $page . ' von ' . $pages . '</span>'
+            . ($page < $pages ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . $queuedPage . '&amp;mail_page=' . ($page + 1) . '">Weiter</a>' : '')
+            . '</nav>';
+        return '<h1 class="h3 mb-3">Buchungsmails</h1>'
+            . '<section class="panel-card p-3 mb-3"><h2 class="h5">Zu versenden</h2>'
+            . '<p class="text-secondary">Die Vorschau kann sich bis zum Versand noch ändern.</p>'
+            . ($queuedHtml !== '' ? $queuedHtml : '<p class="mb-0">Keine Buchungsmails vorgemerkt.</p>')
+            . $queuedPagination . '</section>'
+            . '<section class="panel-card p-3"><h2 class="h5">Versendet</h2>'
+            . '<p class="text-secondary">Angezeigt werden seit Einführung dieser Übersicht versendete Mails. Persönliche Links werden nicht gespeichert.</p>'
+            . ($sentHtml !== '' ? $sentHtml : '<p class="mb-0">Keine versendeten Buchungsmails vorhanden.</p>')
+            . $pagination . '</section>';
     }
 
     public static function dashboard(
@@ -1767,6 +1824,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 'Benachrichtigungen',
                 'digest_time' => ['Sammelmail ab', 'time'],
                 'urgency_hours' => ['Dringlichkeitsfrist (Stunden)', 1, 720],
+                'retention_days' => ['Aufbewahrung versandter Buchungsmails (Tage)', 1, 3650],
             ],
             'calendar' => [
                 'Kalender',
@@ -1782,7 +1840,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<input type="hidden" name="group" value="' . Security::escape($group) . '">';
         if ($group === 'notifications') {
-            $html .= '<p>Die Uhrzeit gilt für neu vorgemerkte Sammelmails. Die Dringlichkeitsfrist gilt auch für bereits vorgemerkte Nachrichten.</p>';
+            $html .= '<p>Die Uhrzeit gilt für neu vorgemerkte Sammelmails. Die Dringlichkeitsfrist gilt auch für bereits vorgemerkte Nachrichten. Versandte Buchungsmails werden nach Ablauf der Aufbewahrungsfrist vom Scheduler gelöscht.</p>';
         } elseif ($group === 'calendar') {
             $html .= '<p>Termine außerhalb des Standardzeitraums bleiben sichtbar.</p>';
         } else {

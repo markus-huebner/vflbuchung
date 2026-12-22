@@ -1170,7 +1170,7 @@ final class BookingService
         foreach ($queuedByGroup as $groupId => $queued) {
             $mailErrors = array_merge(
                 $mailErrors,
-                $this->refreshPendingRequestNotifications([$groupId], $queued, false)
+                $this->refreshPendingRequestNotifications([$groupId], $queued)
             );
         }
         return [
@@ -3573,7 +3573,7 @@ final class BookingService
     private function pendingRequestNotifications(int $groupId): array
     {
         $statement = $this->pdo->prepare(
-            "SELECT n.id, n.recipient_id, n.digest_at, n.next_attempt_at FROM booking_notifications n
+            "SELECT n.id, n.recipient_id, n.digest_at, n.next_attempt_at, n.force_delivery FROM booking_notifications n
              JOIN booking_occurrences o ON o.id = n.target_occurrence_id
              WHERE o.group_id = :group_id AND n.requires_action = 1
                AND n.heading IN ('Neue Buchungsanfrage', 'Buchungsanfrage geändert')
@@ -3583,7 +3583,7 @@ final class BookingService
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    private function refreshPendingRequestNotifications(array $groupIds, array $queued, bool $dispatchImmediately = true): array
+    private function refreshPendingRequestNotifications(array $groupIds, array $queued): array
     {
         if ($queued === []) {
             return [];
@@ -3597,11 +3597,15 @@ final class BookingService
                 $schedules[$recipientId] = [
                     'digest_at' => $notice['digest_at'],
                     'next_attempt_at' => $notice['next_attempt_at'],
+                    'force_delivery' => (int) $notice['force_delivery'],
                 ];
             } else {
                 $schedules[$recipientId]['digest_at'] = min($schedules[$recipientId]['digest_at'], $notice['digest_at']);
                 $schedules[$recipientId]['next_attempt_at'] = min(
                     $schedules[$recipientId]['next_attempt_at'], $notice['next_attempt_at']
+                );
+                $schedules[$recipientId]['force_delivery'] = max(
+                    $schedules[$recipientId]['force_delivery'], (int) $notice['force_delivery']
                 );
             }
         }
@@ -3680,7 +3684,7 @@ final class BookingService
                 $details['recurrence_rule'] = null;
             }
             $errors = array_merge($errors, $this->notifyApprovers(
-                'updated', $occurrenceIds[0], $details, $recipients, false, $schedules, $dispatchImmediately
+                'updated', $occurrenceIds[0], $details, $recipients, false, $schedules
             ));
         }
         return $errors;
@@ -3748,7 +3752,7 @@ final class BookingService
                 ));
             } catch (Throwable $exception) {
                 error_log('Trainer booking notification failed: ' . $exception->getMessage());
-                $errors[] = $recipient['email'] . ': Die Benachrichtigung konnte nicht versendet werden.';
+                $errors[] = $recipient['email'] . ': Die Benachrichtigung konnte nicht vorgemerkt werden.';
             }
         }
         return $errors;
@@ -3831,8 +3835,7 @@ final class BookingService
         ?array $details = null,
         ?array $recipientIds = null,
         bool $cancelExisting = true,
-        array $deliverySchedules = [],
-        bool $dispatchImmediately = true
+        array $deliverySchedules = []
     ): array {
         if (!in_array($action, ['created', 'updated', 'deleted', 'cancelled'], true)) {
             throw new RuntimeException('Der Benachrichtigungsanlass ist ungültig.');
@@ -3912,12 +3915,11 @@ final class BookingService
                     (string) ($details['impact_at'] ?? $details['starts_at']),
                     $targetOccurrenceId,
                     in_array($action, ['created', 'updated'], true),
-                    $deliverySchedules[(int) $recipient['id']] ?? null,
-                    $dispatchImmediately
+                    $deliverySchedules[(int) $recipient['id']] ?? null
                 ));
             } catch (Throwable $exception) {
                 error_log('Booking notification failed: ' . $exception->getMessage());
-                $errors[] = $recipient['email'] . ': Die Benachrichtigung konnte nicht versendet werden.';
+                $errors[] = $recipient['email'] . ': Die Benachrichtigung konnte nicht vorgemerkt werden.';
             }
         }
 

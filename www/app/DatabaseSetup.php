@@ -40,6 +40,7 @@ final class DatabaseSetup
         'schema_migrations',
         'booking_overrides',
         'booking_notification_digest_runs',
+        'booking_notification_deliveries',
         'booking_notifications',
         'spielplus_import_keys',
         'booking_change_requests',
@@ -176,6 +177,34 @@ final class DatabaseSetup
         }
 
         return $migrations;
+    }
+
+    public function addNotificationForceDelivery(): void
+    {
+        if (!$this->hasColumn('booking_notifications', 'force_delivery')) {
+            $this->pdo->exec(
+                'ALTER TABLE booking_notifications ADD COLUMN force_delivery TINYINT(1) NOT NULL DEFAULT 0'
+            );
+        }
+    }
+
+    public function createNotificationDeliveries(): void
+    {
+        $this->pdo->exec(
+            "CREATE TABLE IF NOT EXISTS booking_notification_deliveries (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                recipient_id BIGINT UNSIGNED NOT NULL,
+                recipient_name VARCHAR(241) NOT NULL,
+                recipient_email VARCHAR(254) NOT NULL,
+                subject VARCHAR(255) NOT NULL,
+                body MEDIUMTEXT NOT NULL,
+                sent_at DATETIME NOT NULL,
+                PRIMARY KEY (id),
+                KEY idx_notification_deliveries_sent (sent_at, id),
+                CONSTRAINT fk_notification_deliveries_recipient FOREIGN KEY (recipient_id)
+                    REFERENCES users (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        );
     }
 
     public function applyLegacySchemaMigration(): void

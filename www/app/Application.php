@@ -1036,7 +1036,7 @@ final class Application
                 $_SESSION['_flash'] = [
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
                     'message' => 'Die Anfrage wurde freigegeben.'
-                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
+                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigung konnte nicht vorgemerkt werden.' : ''),
                 ];
                 $this->redirect('/?page=dashboard');
 
@@ -1050,7 +1050,7 @@ final class Application
                 $_SESSION['_flash'] = [
                     'type' => $mailErrors !== [] ? 'warning' : 'success',
                     'message' => 'Die Anfrage wurde abgelehnt.'
-                        . ($mailErrors !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
+                        . ($mailErrors !== [] ? ' Die Benachrichtigung konnte nicht vorgemerkt werden.' : ''),
                 ];
                 $this->redirect('/?page=dashboard');
 
@@ -1060,7 +1060,7 @@ final class Application
                 $_SESSION['_flash'] = [
                     'type' => $mailErrors !== [] ? 'warning' : 'success',
                     'message' => 'Die offene Anfrage wurde gelöscht.'
-                        . ($mailErrors !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
+                        . ($mailErrors !== [] ? ' Die Benachrichtigung konnte nicht vorgemerkt werden.' : ''),
                 ];
                 $this->redirect('/?page=dashboard');
 
@@ -1076,7 +1076,7 @@ final class Application
                     ? 'Die Anfrage wurde freigegeben.'
                     : 'Die Anfrage wurde geändert.';
                 if ($result['mail_errors'] !== []) {
-                    $message .= ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.';
+                    $message .= ' Die Benachrichtigung konnte nicht vorgemerkt werden.';
                 }
                 $_SESSION['_flash'] = [
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
@@ -1122,8 +1122,7 @@ final class Application
                 $_SESSION['_flash'] = [
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
                     'message' => $cancelledMessage
-                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
-                    'mail_success' => $result['mail_attempted'] && $result['mail_errors'] === [],
+                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigung konnte nicht vorgemerkt werden.' : ''),
                 ];
                 $this->redirect('/');
 
@@ -1146,8 +1145,8 @@ final class Application
                 $_SESSION['_flash'] = [
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
                     'message' => 'Die Buchung wurde storniert.'
-                        . ($result['mail_errors'] === [] ? ' Die Verwalter wurden informiert.' : '')
-                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
+                        . ($result['mail_errors'] === [] ? ' Die Benachrichtigung der Verwalter wurde vorgemerkt.' : '')
+                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigung konnte nicht vorgemerkt werden.' : ''),
                 ];
                 $this->redirect('/');
 
@@ -1167,7 +1166,7 @@ final class Application
                     'message' => $decision === 'approve' ? 'Die Anfrage wurde freigegeben.' : 'Die Anfrage wurde abgelehnt.',
                 ];
                 if ($result['mail_errors'] !== []) {
-                    $_SESSION['_flash']['message'] .= ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.';
+                    $_SESSION['_flash']['message'] .= ' Die Benachrichtigung konnte nicht vorgemerkt werden.';
                 }
                 $this->redirect('/?page=dashboard');
 
@@ -1195,23 +1194,18 @@ final class Application
                 $_SESSION['_flash'] = [
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
                     'message' => 'Die Kabinenbelegung wurde gelöscht.'
-                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigungs-E-Mail konnte nicht versendet werden.' : ''),
-                    'mail_success' => $result['mail_attempted'] && $result['mail_errors'] === [],
+                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigung konnte nicht vorgemerkt werden.' : ''),
                 ];
                 $this->redirect('/');
 
             case 'booking-notifications-send':
                 $this->requireRole(['admin', 'manager']);
-                $result = $this->notifications->sendDigestNow();
-                $message = $result['sent_recipients'] === 0
-                    ? 'Es wurden keine ausstehenden Benachrichtigungen versendet.'
-                    : 'Benachrichtigungsmails an ' . $result['sent_recipients'] . ' Empfänger versendet.';
-                if ($result['errors'] !== []) {
-                    $message .= ' ' . count($result['errors']) . ' Versand(e) sind fehlgeschlagen und bleiben zum erneuten Versuch vorgemerkt.';
-                }
+                $queued = $this->notifications->queueDigestNow();
                 $_SESSION['_flash'] = [
-                    'type' => $result['errors'] !== [] ? 'warning' : 'success',
-                    'message' => $message,
+                    'type' => 'info',
+                    'message' => $queued === 0
+                        ? 'Es sind keine ausstehenden Benachrichtigungen vorhanden.'
+                        : 'Die ausstehenden Benachrichtigungen werden beim nächsten Scheduler-Lauf versendet.',
                 ];
                 $this->redirect('/?page=dashboard');
 
@@ -1231,6 +1225,17 @@ final class Application
         $clientData = [];
 
         switch ($page) {
+            case 'booking-mails':
+                $this->requireRole(['admin', 'manager']);
+                $mailPage = filter_var($_GET['mail_page'] ?? 1, FILTER_VALIDATE_INT);
+                $queuedPage = filter_var($_GET['queued_page'] ?? 1, FILTER_VALIDATE_INT);
+                $content = Views::bookingMails(
+                    $this->notifications->queuedMailOverview(),
+                    $this->notifications->deliveryHistory($mailPage === false ? 1 : max(1, $mailPage)),
+                    $queuedPage === false ? 1 : max(1, $queuedPage)
+                );
+                break;
+
             case 'calendar':
             case 'dashboard':
                 if ($page === 'dashboard') {
@@ -1604,6 +1609,7 @@ final class Application
             'forgot', 'reset' => 'Passwort',
             'profile' => 'Mein Profil',
             'dashboard' => 'Belegungsplan',
+            'booking-mails' => 'Buchungsmails',
             'users' => 'Benutzerverwaltung',
             'resources' => 'Ressourcen',
             'teams' => 'Mannschaften',
@@ -1619,9 +1625,16 @@ final class Application
     {
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
             && in_array((string) ($_GET['action'] ?? ''), [
+                'booking-approve', 'request-edit', 'booking-reject', 'booking-delete',
+                'booking-own-cancel', 'booking-change-decision', 'booking-cancel', 'booking-cabin-cancel',
+            ], true)
+            && isset($_SESSION['_flash'])) {
+            $_SESSION['_flash']['show_inline'] = true;
+        }
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
+            && in_array((string) ($_GET['action'] ?? ''), [
                 'register', 'registration-approve', 'registration-reject', 'password-request',
-                'user-invite', 'booking-approve', 'request-edit', 'booking-reject', 'booking-delete',
-                'booking-own-cancel', 'booking-change-decision',
+                'user-invite',
             ], true)
             && isset($_SESSION['_flash'])
             && in_array($_SESSION['_flash']['type'] ?? '', ['success', 'info'], true)) {

@@ -28,6 +28,7 @@ $pdo = Database::connect($config);
 $settings = new FunctionalSettings($pdo);
 $booking = $settings->get('booking');
 checkSettings($booking['duration_default'] === 90 && $settings->get('calendar')['view'] === 'day', 'Defaults changed.');
+checkSettings($settings->get('notifications')['retention_days'] === 180, 'Sent-mail retention must default to 180 days.');
 $booking = array_replace($booking, ['duration_match' => 130, 'game_offset' => 20, 'import_young' => 70,
     'import_other' => 110, 'import_warmup' => 45, 'time_step' => 10]);
 $settings->save('booking', $booking);
@@ -80,7 +81,7 @@ $future = (new DateTimeImmutable('now', new DateTimeZone('Europe/Berlin')))->mod
 $service->notify($recipient, 'Alt', 'Alt', 'pitch', 'Test', $future);
 $oldId = (int) $pdo->lastInsertId();
 $oldTime = $pdo->query("SELECT digest_at FROM booking_notifications WHERE id = $oldId")->fetchColumn();
-$settings->save('notifications', ['digest_time' => '09:35', 'urgency_hours' => 24]);
+$settings->save('notifications', ['digest_time' => '09:35', 'urgency_hours' => 24, 'retention_days' => 180]);
 $service = new BookingNotificationService($pdo, $mailer, $config);
 $service->notify($recipient, 'Neu', 'Neu', 'pitch', 'Test', $future);
 $newId = (int) $pdo->lastInsertId();

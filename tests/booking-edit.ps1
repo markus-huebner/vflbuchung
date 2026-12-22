@@ -35,6 +35,8 @@ try {
         docker compose exec -T -e "TEST_DB=$testDatabase" db sh -c 'export MYSQL_PWD=$MYSQL_ROOT_PASSWORD; exec mysql -uroot $TEST_DB'
     if ($LASTEXITCODE -ne 0) { throw "Could not install the isolated test schema." }
     $testDirectory = Join-Path (Get-Location).Path 'tests'
+    docker compose run --rm --no-deps -T -e "DB_NAME=$testDatabase" web php -r 'require "www/vendor/autoload.php"; $config = App\Config::fromEnvironment("/dev/null", "/dev/null"); (new App\DatabaseSetup(App\Database::connect($config)))->migrate();'
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply test database migrations." }
     docker compose run --rm --no-deps -T --volume "${testDirectory}:/var/www/app/tests:ro" -e "DB_NAME=$testDatabase" web php "tests/$TestFile"
     if ($LASTEXITCODE -ne 0) { throw "Integration checks failed." }
 } finally {

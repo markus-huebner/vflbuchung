@@ -14,7 +14,7 @@ final class FunctionalSettings
             'duration_bus' => 300, 'game_offset' => 30, 'time_step' => 15,
             'import_young' => 90, 'import_other' => 120, 'import_warmup' => 60,
         ],
-        'notifications' => ['digest_time' => '16:00', 'urgency_hours' => 48],
+        'notifications' => ['digest_time' => '16:00', 'urgency_hours' => 48, 'retention_days' => 180],
         'calendar' => ['view' => 'day', 'start_hour' => 10, 'end_hour' => 21],
     ];
 
@@ -138,7 +138,7 @@ final class FunctionalSettings
                 $number = filter_var($value, FILTER_VALIDATE_INT);
                 $min = in_array($key, ['game_offset', 'import_warmup', 'start_hour'], true) ? 0 : 1;
                 $max = match ($key) {
-                    'start_hour' => 23, 'end_hour' => 24, 'urgency_hours' => 720,
+                    'start_hour' => 23, 'end_hour' => 24, 'urgency_hours' => 720, 'retention_days' => 3650,
                     'game_offset' => 1439,
                     'import_warmup', 'import_young', 'import_other' => 720,
                     default => 10080,

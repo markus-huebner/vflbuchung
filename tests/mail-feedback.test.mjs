@@ -47,17 +47,17 @@ test('waiting indicator animates and respects reduced-motion preferences', () =>
 });
 
 test('only mail-related post forms display a wait state', () => {
-  assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=booking-reject' }), true);
+  assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=booking-reject' }), false);
   assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=user-invite' }), true);
   assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=booking-type-remove' }), false);
   assert.equal(isMailForm({ method: 'get', action: 'https://example.test/?action=user-invite' }), false);
 });
 
-test('deleting a direct booking does not show mail feedback, while requested bookings do', () => {
+test('booking actions never display the mail wait dialog', () => {
   for (const action of ['booking-cancel', 'booking-cabin-cancel']) {
     const form = { method: 'post', action: `https://example.test/?action=${action}`, dataset: { mailNotification: 'false' } };
     assert.equal(isMailForm(form), false);
     form.dataset.mailNotification = 'true';
-    assert.equal(isMailForm(form), true);
+    assert.equal(isMailForm(form), false);
   }
 });

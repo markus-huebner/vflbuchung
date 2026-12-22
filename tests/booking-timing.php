@@ -63,6 +63,15 @@ try {
         $token = $_SESSION['csrf_token'];
         $sessionId = session_id();
         session_write_close();
+        $overviewContext = stream_context_create(['http' => [
+            'ignore_errors' => true, 'header' => "Cookie: verein_session=$sessionId\r\n",
+        ]]);
+        $overview = file_get_contents('http://' . $address . '/?page=booking-mails', false, $overviewContext);
+        $expectedStatus = $role === 'admin' ? '200' : '403';
+        if ($overview === false || !str_contains($http_response_header[0], $expectedStatus)
+            || ($role === 'admin' && !str_contains($overview, 'Buchungsmails'))) {
+            throw new RuntimeException('Only administrators and managers may access the booking-mail overview.');
+        }
         $body = http_build_query([
             '_csrf' => $token, 'event_type' => 'training', 'resource_mode' => 'pitch',
             'resource_ids' => [$resourceId], 'title' => 'Privater Testinhalt',
@@ -153,8 +162,9 @@ try {
                 throw new RuntimeException('Requested booking deletion did not redirect.');
             }
             $page = file_get_contents('http://' . $address . '/', false, $calendarContext);
-            if ($page === false || !str_contains($page, 'data-mail-feedback-success')) {
-                throw new RuntimeException('Successful cancellation email must show the mail success dialog.');
+            if ($page === false || str_contains($page, 'data-mail-feedback-success')
+                || !str_contains($page, 'Die Buchung wurde gelöscht.')) {
+                throw new RuntimeException('Cancellation must show inline feedback without a mail dialog.');
             }
         }
         if ($role === 'trainer') {
@@ -174,10 +184,9 @@ try {
                 'header' => "Cookie: verein_session=$sessionId\r\n",
             ]]);
             $page = file_get_contents('http://' . $address . '/?page=dashboard', false, $context);
-            if ($page === false || !str_contains($page, 'data-mail-feedback-success')
-                || !str_contains($page, 'Die offene Anfrage wurde gelöscht.')
-                || !str_contains($page, 'data-mail-feedback-ok')) {
-                throw new RuntimeException('Successful mail-related actions must expose the success acknowledgement.');
+            if ($page === false || str_contains($page, 'data-mail-feedback-success')
+                || !str_contains($page, 'Die offene Anfrage wurde gelöscht.')) {
+                throw new RuntimeException('Request deletion must show inline feedback without a mail dialog.');
             }
         }
     }

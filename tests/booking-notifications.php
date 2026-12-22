@@ -89,10 +89,68 @@ $notify = static fn(string $subject, string $impactAt): array => $service->notif
     "Mannschaft: Test\nUhrzeit wurde geändert.",
     $impactAt
 );
+$sendNow = static function () use ($service, $mailer): array {
+    $count = count($mailer->messages);
+    $service->queueDigestNow();
+    if (count($mailer->messages) !== $count) {
+        throw new RuntimeException('Requesting manual delivery must not send mail before the scheduler runs.');
+    }
+    return $service->processScheduled();
+};
 
 $errors = $notify('Kurzfristiger Termin', $future(47));
-if ($errors !== [] || count($mailer->messages) !== 1) {
-    throw new RuntimeException('Notifications within 48 hours must be sent immediately.');
+if ($errors !== [] || count($mailer->messages) !== 0) {
+    throw new RuntimeException('Urgent notifications must be queued until the scheduler runs.');
+}
+$queuedOverview = $service->queuedMailOverview();
+if (count($queuedOverview) !== 1 || $queuedOverview[0]['subject'] !== 'Kurzfristiger Termin'
+    || $queuedOverview[0]['status'] !== 'Vorgemerkt' || $service->deliveryHistory()['items'] !== []) {
+    throw new RuntimeException('The overview must show queued messages separately from sent mail.');
+}
+$service->processScheduled();
+if (count($mailer->messages) !== 1) {
+    throw new RuntimeException('The scheduler must deliver urgent notifications.');
+}
+$history = $service->deliveryHistory();
+if (count($history['items']) !== 1 || $history['items'][0]['subject'] !== 'Kurzfristiger Termin'
+    || !str_contains($history['items'][0]['body'], 'Uhrzeit wurde geändert.')
+    || $service->queuedMailOverview() !== []) {
+    throw new RuntimeException('A successful delivery must appear once in the sent-mail history.');
+}
+$overviewHtml = Views::bookingMails([[
+    'recipient_name' => '<Trainer>', 'recipient_email' => 'trainer@example.test',
+    'subject' => '<Test>', 'status' => 'Vorgemerkt', 'scheduled_at' => '01.01.2030, 10:00',
+    'body' => '<script>alert(1)</script>',
+]], $history);
+if (!str_contains($overviewHtml, '&lt;Trainer&gt;') || !str_contains($overviewHtml, '&lt;script&gt;')
+    || str_contains($overviewHtml, '<script>')) {
+    throw new RuntimeException('Mail overview values must be escaped.');
+}
+$queuedPageItems = array_map(static fn(int $number): array => [
+    'recipient_name' => 'Tester', 'recipient_email' => 'tester@example.test',
+    'subject' => "Queued {$number}", 'status' => 'Vorgemerkt', 'scheduled_at' => '',
+    'body' => 'Test',
+], range(1, 26));
+$historyPageItems = array_map(static fn(int $number): array => [
+    'recipient_name' => 'Tester', 'recipient_email' => 'tester@example.test',
+    'subject' => "Sent {$number}", 'body' => 'Test', 'sent_at' => '2026-01-01 12:00:00',
+], range(1, 26));
+$pagedOverview = Views::bookingMails($queuedPageItems, [
+    'items' => array_slice($historyPageItems, 25), 'page' => 2, 'page_count' => 2,
+], 2);
+if (!str_contains($pagedOverview, 'Queued 26') || str_contains($pagedOverview, 'Queued 1')
+    || !str_contains($pagedOverview, 'Sent 26') || str_contains($pagedOverview, 'Sent 1')
+    || !str_contains($pagedOverview, 'queued_page=1&amp;mail_page=2')
+    || !str_contains($pagedOverview, 'queued_page=2&amp;mail_page=1')) {
+    throw new RuntimeException('Booking-mail sections must paginate independently and preserve the other section page.');
+}
+$pdo->prepare(
+    'INSERT INTO booking_notification_deliveries (recipient_id, recipient_name, recipient_email, subject, body, sent_at)
+     VALUES (?, ?, ?, ?, ?, ?)'
+)->execute([$recipient['id'], 'Old', $recipient['email'], 'Expired', 'Old message', $future(-181 * 24)]);
+$service->processScheduled();
+if ((int) $pdo->query("SELECT COUNT(*) FROM booking_notification_deliveries WHERE subject = 'Expired'")->fetchColumn() !== 0) {
+    throw new RuntimeException('The scheduler must delete sent mail older than the configured retention period.');
 }
 $cancellationMailer = new FakeNotificationMailer();
 $cancellationService = new BookingNotificationService($pdo, $cancellationMailer, $config);
@@ -118,6 +176,7 @@ $cancellationErrors = $cancellationService->notify(
     'Die Buchung wurde storniert.',
     $future(1)
 );
+$cancellationService->processScheduled();
 $cancellationMail = $cancellationMailer->messages[0] ?? null;
 if ($cancellationErrors !== [] || $cancellationMail === null
     || str_contains($cancellationMail['html'], 'booking-access')
@@ -246,7 +305,7 @@ if ($service->pendingMailCount() !== 1 || count($service->manualDeliveryPreview(
     throw new RuntimeException('Urgent retry emails must keep the button enabled when no digest emails are available.');
 }
 $pdo->rollBack();
-$digestResult = $service->sendDigestNow();
+$digestResult = $sendNow();
 if ($digestResult['sent_recipients'] !== 1 || $digestResult['sent_notifications'] !== 2
     || count($mailer->messages) !== 2
     || $mailer->messages[1]['subject'] !== 'Buchungsübersicht'
@@ -259,7 +318,13 @@ $sentTextWithoutLinks = preg_replace(
 if ($pendingPreview[0]['body'] !== $sentTextWithoutLinks) {
     throw new RuntimeException('The expanded preview must match the email text, except for delivery links.');
 }
-$service->sendDigestNow();
+$archived = $service->deliveryHistory()['items'];
+$archiveDigest = array_values(array_filter($archived, static fn(array $mail): bool => $mail['subject'] === 'Buchungsübersicht'));
+if (count($archiveDigest) !== 1
+    || $archiveDigest[0]['body'] !== str_replace('[Link wird beim Versand erstellt]', '[Persönlicher Link entfernt]', $sentTextWithoutLinks)) {
+    throw new RuntimeException('A grouped delivery must be archived once without personal access links.');
+}
+$sendNow();
 if (count($mailer->messages) !== 2) {
     throw new RuntimeException('Already sent notifications must not be sent again.');
 }
@@ -283,14 +348,14 @@ $service->processScheduled();
 if (count($mailer->messages) !== 2 || $service->pendingMailCount() !== 1) {
     throw new RuntimeException('The automatic digest must respect the one-per-day limit after a manual send.');
 }
-$secondDigest = $service->sendDigestNow();
+$secondDigest = $sendNow();
 if ($secondDigest['sent_notifications'] !== 1 || count($mailer->messages) !== 3
     || !str_contains($mailer->messages[2]['text'], 'Nach erstem Digest neu vorgemerkt')
     || str_contains($mailer->messages[2]['text'], 'Künftiger Termin 1')) {
     throw new RuntimeException('Manual delivery must be allowed to send new unsent entries again the same day.');
 }
 $service->processScheduled();
-$service->sendDigestNow();
+$sendNow();
 if (count($mailer->messages) !== 3) {
     throw new RuntimeException('Repeated manual delivery must not resend already delivered entries.');
 }
@@ -308,6 +373,7 @@ if (count($mailer->messages) !== 4) {
 
 $mailer->failNext = true;
 $notify('Sofortversand mit Fehler', $future(12));
+$service->processScheduled();
 $pending = $pdo->prepare(
     "SELECT COUNT(*) FROM booking_notifications
      WHERE recipient_id = :recipient_id AND status = 'pending'"
@@ -316,7 +382,7 @@ $pending->execute(['recipient_id' => $recipient['id']]);
 if ((int) $pending->fetchColumn() !== 1) {
     throw new RuntimeException('A failed delivery must remain pending for retry.');
 }
-$retryResult = $service->sendDigestNow();
+$retryResult = $sendNow();
 if ($retryResult['sent_notifications'] !== 1) {
     throw new RuntimeException('Manual sending must retry a failed urgent notification.');
 }
@@ -354,25 +420,26 @@ if (!str_contains($userView, 'data-user-booking-notifications="false"')
 $notify('Abgeschaltet dringend', $future(1));
 $notify('Abgeschaltet vorgemerkt', $future(72));
 $afterDisable = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $service->processScheduled();
 if (count($mailer->messages) !== $afterDisable || $service->pendingMailCount() !== 0) {
     throw new RuntimeException('Disabled booking notifications must discard queued mail and suppress new mail.');
 }
 $pdo->prepare("UPDATE users SET password_hash = 'test-hash' WHERE id = ?")->execute([$recipient['id']]);
 $users->updateDetails($recipient['id'], $recipient['email'], $recipient['name'], 'manager', 'active', 0, '', null, true);
-$service->sendDigestNow();
+$sendNow();
 if (count($mailer->messages) !== $afterDisable) {
     throw new RuntimeException('Re-enabling notifications must not deliver discarded mail.');
 }
 $notify('Nach Aktivierung dringend', $future(1));
+$service->processScheduled();
 if (count($mailer->messages) !== $afterDisable + 1) {
     throw new RuntimeException('New booking notifications must be delivered after re-enabling.');
 }
 $notify('Vor Admin-Abschaltung vorgemerkt', $future(72));
 $users->updateDetails($recipient['id'], $recipient['email'], $recipient['name'], 'manager', 'active', 0, '', null, false);
 $users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name'], '', null, true);
-$service->sendDigestNow();
+$sendNow();
 if (count($mailer->messages) !== $afterDisable + 1 || $service->pendingMailCount() !== 0) {
     throw new RuntimeException('Admin opt-out must discard pending mail even if the user re-enables it.');
 }
@@ -677,7 +744,7 @@ $match = $bookingService->create([
     'frequency' => 'none',
 ], ['id' => $trainerId, 'role' => 'trainer']);
 $beforeDigest = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $matchMessages = array_values(array_filter(
     array_slice($mailer->messages, $beforeDigest),
     static fn(array $message): bool => $message['recipient'] === $recipient['email']
@@ -736,7 +803,7 @@ $pdo->prepare(
     'occurrence_id' => $seriesRequest['occurrence_id'],
 ]);
 $service->processScheduled();
-$service->sendDigestNow();
+$sendNow();
 $seriesMessages = array_slice($mailer->messages, $beforeSeriesDigest);
 if (count($seriesMessages) !== 2) {
     throw new RuntimeException('Both the trainer and manager must receive a series notification.');
@@ -759,7 +826,7 @@ $bookingService->editPendingRequest($seriesRequest['occurrence_id'], array_repla
     'until' => $changedUntil->format('Y-m-d'), 'scope' => 'all',
 ]), ['id' => $recipient['id'], 'role' => 'manager'], true);
 $beforeChangedSeries = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $changedSeriesMessages = array_values(array_filter(
     array_slice($mailer->messages, $beforeChangedSeries),
     static fn(array $message): bool => $message['recipient'] === "trainer-{$trainerSuffix}@example.test"
@@ -790,7 +857,7 @@ $service->notify($recipient, 'Alte Spielserie', 'Alte Spielserie', 'pitch',
 $service->notify($recipient, 'Alter Text', 'Alter Text', 'pitch',
     "Alte Buchung\nDatum (erster betroffener Termin): 01.01.2032\nWiederholung: täglich, Intervall: 1, bis 2032-01-02", $future(72));
 $beforeLegacySeries = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $legacySeries = $mailer->messages[$beforeLegacySeries];
 if (!str_contains($legacySeries['html'], "wöchentlich, Intervall: 1<br>\nbis 31.07.2031</td>")
     || !str_contains($legacySeries['html'], "wöchentlich, Intervall: 1<br>\nbis 31.07.2031 → monatlich, Intervall: 1<br>\nbis 31.12.2031")
@@ -961,7 +1028,7 @@ $bookingService->editOccurrence($vehicle['occurrence_id'], array_replace($vehicl
     'title' => 'Neue Fahrt', 'scope' => 'one',
 ]), $managerActor);
 $beforeVehicleDigest = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $vehicleMessages = array_slice($mailer->messages, $beforeVehicleDigest);
 $vehicleHtml = implode("\n", array_column($vehicleMessages, 'html'));
 $vehicleText = implode("\n", array_column($vehicleMessages, 'text'));
@@ -1029,6 +1096,7 @@ $service->notify(
     BookingNotificationService::matchRequestBody('Spiel / Alt', [['Gegner', '<Alt>']]),
     $future(1)
 );
+$service->processScheduled();
 $legacyMail = $mailer->messages[$beforeLegacy];
 if (!str_contains($legacyMail['html'], 'Kategorie</td><td style="padding:2px 0;font-size:16px;font-weight:bold">Spiel / Alt')
     || !str_contains($legacyMail['html'], '&lt;Alt&gt;')
@@ -1044,6 +1112,7 @@ $creationBody = BookingNotificationService::noticeBody($creationIntro, [
 ]);
 $beforeUrgentCreation = count($mailer->messages);
 $service->notify($specialRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch', $creationBody, $future(1));
+$service->processScheduled();
 $urgentCreation = $mailer->messages[$beforeUrgentCreation];
 if (!str_contains($urgentCreation['text'], "Hallo <Trainer>,\n\n" . $creationIntro)
     || str_contains($urgentCreation['text'], $digestIntro)
@@ -1056,7 +1125,7 @@ $service->notify($specialRecipient, 'Buchung geändert', 'Buchung geändert', 'p
 $service->notify($specialRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch',
     $creationIntro . "\n\nKategorie: Alt", $future(72));
 $beforeGroupedDigest = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $groupedDigest = $mailer->messages[$beforeGroupedDigest];
 if (!str_contains($groupedDigest['text'], "Hallo <Trainer>,\n\n" . $digestIntro . "\n\n")
     || !str_contains($groupedDigest['html'], 'Hallo &lt;Trainer&gt;,</p><p style="font-size:16px;margin:0 0 20px">' . $digestIntro . '</p>')
@@ -1068,7 +1137,7 @@ if (!str_contains($groupedDigest['text'], "Hallo <Trainer>,\n\n" . $digestIntro 
 }
 $service->notify($specialRecipient, 'Neuer Termin angelegt', 'Neuer Termin angelegt', 'pitch', $creationBody, $future(72));
 $beforeSingleDigest = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $singleDigest = $mailer->messages[$beforeSingleDigest];
 if (!str_contains($singleDigest['text'], $digestIntro . "\n\nKategorie: Training / U12")
     || str_contains($singleDigest['html'], '<p style="margin:0 0 10px">' . $creationIntro . '</p>')) {
@@ -1097,6 +1166,7 @@ if (!str_contains($scheduledDigest['text'], "Hallo Trainer,\n\n" . $digestIntro 
 $tokenBefore = (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM booking_access_tokens')->fetchColumn();
 $service->notify($recipient, 'Neue Änderungsanfrage', 'Neue Änderungsanfrage', 'pitch',
     'Änderungsanfrage', $future(1), $created['occurrence_id'], true);
+$service->processScheduled();
 $targetQuery = $pdo->prepare(
     'SELECT target_occurrence_id FROM booking_access_tokens WHERE id > ? AND user_id = ? ORDER BY id DESC LIMIT 1'
 );
@@ -1129,7 +1199,7 @@ foreach ([
     $decidedRequests[$decision] = $request;
 }
 $beforeDecisionDigest = count($mailer->messages);
-$service->sendDigestNow();
+$sendNow();
 $decisionMails = array_values(array_filter(
     array_slice($mailer->messages, $beforeDecisionDigest),
     static fn(array $message): bool => $message['recipient'] === "trainer-{$trainerSuffix}@example.test"

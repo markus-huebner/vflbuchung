@@ -1422,9 +1422,6 @@ async function submitBooking(event) {
   bookingError();
   bookingForm.dataset.saved = '';
   submit.disabled = true;
-  const maySendMail = (!editing && bookingForm.dataset.userRole === 'trainer')
-    || (isRequestEdit && approveRequest) || Boolean(editingBooking?.is_trainer_change);
-  if (maySendMail) mailFeedback?.wait();
   try {
     const formData = new FormData(bookingForm);
     if (!editing) {
@@ -1451,7 +1448,6 @@ async function submitBooking(event) {
     });
     const result = await response.json();
     if (!response.ok) {
-      if (maySendMail) mailFeedback?.close();
       bookingError(result.error || 'Die Buchung konnte nicht gespeichert werden.');
       return;
     }
@@ -1464,7 +1460,7 @@ async function submitBooking(event) {
       : editingBooking ? `Änderungen für ${result.updated} Termin(e) gespeichert.`
       : result.pending ? 'Anfrage wurde übermittelt.' : 'Buchung wurde angelegt.';
     const mailFailed = Boolean(result.mail_errors?.length);
-    const message = [label, mailFailed ? 'Hinweis: E-Mail-Versand fehlgeschlagen.' : '']
+    const message = [label, mailFailed ? 'Hinweis: Benachrichtigungen konnten nicht vorgemerkt werden.' : '']
       .filter(Boolean).join(' ');
     if (message) bookingError(message, mailFailed ? 'warning' : 'success');
     bookingForm.dataset.saved = 'true';
@@ -1478,10 +1474,6 @@ async function submitBooking(event) {
     }
     if (message) announce(message, mailFailed ? 'warning' : 'success');
     dialog.close();
-    if (maySendMail) {
-      if (mailFailed) mailFeedback?.close();
-      else mailFeedback?.success(label);
-    }
     try {
       if (shouldRefreshRequestDashboard) {
         if (result.pending && result.occurrence_id) {
@@ -1506,7 +1498,6 @@ async function submitBooking(event) {
       announce(refreshMessage, 'warning');
     }
   } catch (error) {
-    if (maySendMail && bookingForm.dataset.saved !== 'true') mailFeedback?.close();
     bookingError(error.message || 'Die Buchung konnte nicht gespeichert werden.');
   } finally {
     if (bookingForm.dataset.saved !== 'true') submit.disabled = false;
@@ -2393,7 +2384,7 @@ function initControls() {
       : bookingTypeRemoval
         ? `Buchungsart "${bookingTypeName}" entfernen?`
         : requestDeletion ? 'Buchungsanfrage löschen?' : 'Buchung löschen?';
-    const message = sendDigest ? 'Diese E-Mails sind aktuell für den Versand vorgemerkt:'
+    const message = sendDigest ? 'Diese E-Mails werden für den nächsten Scheduler-Lauf vorgemerkt:'
       : rejecting
       ? seriesRequest ? 'Möchten Sie alle offenen Termine dieser Serienanfrage wirklich ablehnen?'
         : 'Möchten Sie diese Buchungsanfrage wirklich ablehnen?'
@@ -2414,7 +2405,7 @@ function initControls() {
     reasonInput.setCustomValidity('');
     reasonInput.value = '';
     const confirmButton = actionConfirmDialog.querySelector('[data-confirm-submit]');
-    confirmButton.textContent = sendDigest ? 'Jetzt versenden' : rejecting
+    confirmButton.textContent = sendDigest ? 'Versand priorisieren' : rejecting
       ? 'Ablehnen' : ownCancellation ? 'Stornieren' : bookingTypeRemoval ? 'Entfernen' : 'Löschen';
     confirmButton.classList.toggle('btn-danger', !sendDigest);
     confirmButton.classList.toggle('btn-primary', sendDigest);

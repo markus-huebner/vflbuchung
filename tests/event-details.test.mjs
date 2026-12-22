@@ -408,20 +408,20 @@ test('creation and request edits also close after saving', async () => {
   }
 });
 
-test('mail-related saves show waiting and a success acknowledgement, but not for mail errors', async () => {
+test('booking saves do not display a mail wait or success dialog', async () => {
   const creation = setupBookingSubmission({ kind: 'booking-create', pending: true });
   await creation.submit();
-  assert.deepEqual(creation.mailFeedbackEvents, ['wait', 'Anfrage wurde übermittelt.']);
+  assert.deepEqual(creation.mailFeedbackEvents, []);
   const approval = setupBookingSubmission({ kind: 'request-edit', approveRequest: true });
   await approval.submit();
-  assert.deepEqual(approval.mailFeedbackEvents, ['wait', 'Die Anfrage wurde freigegeben.']);
+  assert.deepEqual(approval.mailFeedbackEvents, []);
   const mailFailure = setupBookingSubmission({ kind: 'booking-create', mailErrors: ['failed'] });
   await mailFailure.submit();
-  assert.deepEqual(mailFailure.mailFeedbackEvents, ['wait', 'close']);
+  assert.deepEqual(mailFailure.mailFeedbackEvents, []);
   assert.equal(mailFailure.announcements[0].type, 'warning');
   const saveFailure = setupBookingSubmission({ kind: 'booking-create', success: false });
   await saveFailure.submit();
-  assert.deepEqual(saveFailure.mailFeedbackEvents, ['wait', 'close']);
+  assert.deepEqual(saveFailure.mailFeedbackEvents, []);
 });
 
 test('failed saves keep the editor open and allow correction', async () => {
@@ -441,7 +441,7 @@ test('successful edits close even if refresh or notification delivery fails', as
   assert.equal(ui.dialog.open, false);
   assert.equal(ui.form.dataset.saved, 'true');
   assert.equal(ui.announcements[0].type, 'warning');
-  assert.match(ui.announcements[0].message, /E-Mail-Versand fehlgeschlagen/);
+  assert.match(ui.announcements[0].message, /Benachrichtigungen konnten nicht vorgemerkt werden/);
   assert.equal(ui.announcements.at(-1).type, 'warning');
   assert.match(ui.announcements.at(-1).message, /Anzeige konnte nicht aktualisiert werden: offline/);
   await ui.submit();

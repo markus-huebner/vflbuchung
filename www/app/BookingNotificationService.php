@@ -56,8 +56,7 @@ final class BookingNotificationService
         string $impactAt,
         ?int $targetOccurrenceId = null,
         bool $requiresAction = false,
-        ?array $deliverySchedule = null,
-        bool $dispatchImmediately = true
+        ?array $deliverySchedule = null
     ): array {
         $email = trim((string) ($recipient['email'] ?? ''));
         if ($email === '') {
@@ -73,9 +72,9 @@ final class BookingNotificationService
         $insert = $this->pdo->prepare(
             'INSERT INTO booking_notifications
                 (recipient_id, recipient_email, recipient_name, subject, heading, icon, body, impact_at,
-                 digest_at, target_occurrence_id, requires_action, next_attempt_at)
+                 digest_at, target_occurrence_id, requires_action, next_attempt_at, force_delivery)
              SELECT id, :recipient_email, :recipient_name, :subject, :heading, :icon, :body, :impact_at,
-                    :digest_at, :target_occurrence_id, :requires_action, :next_attempt_at
+                    :digest_at, :target_occurrence_id, :requires_action, :next_attempt_at, :force_delivery
              FROM users WHERE id = :recipient_id AND booking_notifications_enabled = 1'
         );
         $insert->execute([
@@ -91,14 +90,8 @@ final class BookingNotificationService
             'target_occurrence_id' => $targetOccurrenceId,
             'requires_action' => $requiresAction ? 1 : 0,
             'next_attempt_at' => $deliverySchedule['next_attempt_at'] ?? $now->format('Y-m-d H:i:s'),
+            'force_delivery' => $deliverySchedule['force_delivery'] ?? 0,
         ]);
-
-        if ($insert->rowCount() === 0) {
-            return [];
-        }
-        if ($dispatchImmediately && $impact <= $this->urgencyThreshold($now) && !$this->pdo->inTransaction()) {
-            return $this->dispatch('urgent', false, [$recipient['id']])['errors'];
-        }
 
         return [];
     }
@@ -127,29 +120,23 @@ final class BookingNotificationService
     public function processScheduled(): array
     {
         $this->recoverStaleClaims();
+        $this->purgeExpiredDeliveries();
         $urgent = $this->dispatch('urgent');
+        $forced = $this->dispatch('digest', true);
         $digest = $this->dispatch('digest');
 
-        return $this->mergeResults($urgent, $digest);
+        return $this->mergeResults($this->mergeResults($urgent, $forced), $digest);
     }
 
-    public function sendDigestNow(): array
+    public function queueDigestNow(): int
     {
         $this->recoverStaleClaims();
-        $this->pdo->prepare(
-            "UPDATE booking_notifications SET next_attempt_at = :now WHERE status = 'pending'"
-        )->execute(['now' => $this->now()->format('Y-m-d H:i:s')]);
-        $this->pdo->prepare(
-            "UPDATE booking_notification_digest_runs
-             SET next_attempt_at = :now WHERE status = 'pending' AND digest_date = :digest_date"
-        )->execute([
-            'now' => $this->now()->format('Y-m-d H:i:s'),
-            'digest_date' => $this->now()->format('Y-m-d'),
-        ]);
-        $urgent = $this->dispatch('urgent');
-        $digest = $this->dispatch('digest', true);
-
-        return $this->mergeResults($urgent, $digest);
+        $statement = $this->pdo->prepare(
+            "UPDATE booking_notifications SET force_delivery = 1, next_attempt_at = :now
+             WHERE status = 'pending'"
+        );
+        $statement->execute(['now' => $this->now()->format('Y-m-d H:i:s')]);
+        return $statement->rowCount();
     }
 
     public function pendingMailCount(): int
@@ -179,6 +166,79 @@ final class BookingNotificationService
             }
         }
         return $preview;
+    }
+
+    public function queuedMailOverview(): array
+    {
+        $now = $this->now();
+        $query = $this->pdo->prepare(
+            "SELECT n.*, d.status AS digest_run_status, d.sent_at AS digest_run_sent_at,
+                    d.next_attempt_at AS digest_run_next_attempt_at
+             FROM booking_notifications n
+             LEFT JOIN booking_notification_digest_runs d
+               ON d.recipient_id = n.recipient_id AND d.digest_date = :run_date
+             WHERE n.status IN ('pending', 'sending') ORDER BY n.recipient_id, n.id"
+        );
+        $query->execute(['run_date' => $now->format('Y-m-d')]);
+        $rows = $query->fetchAll(PDO::FETCH_ASSOC);
+        $groups = [];
+        $threshold = $this->urgencyThreshold($now)->format('Y-m-d H:i:s');
+        foreach ($rows as $row) {
+            $mode = $row['impact_at'] <= $threshold ? 'urgent' : 'digest';
+            $key = $mode . ':' . $row['status'] . ':' . ($mode === 'digest' ? $row['force_delivery'] : '0')
+                . ':' . $row['recipient_id'];
+            $groups[$key]['mode'] = $mode;
+            $groups[$key]['rows'][] = $row;
+        }
+        $preview = [];
+        foreach ($groups as $group) {
+            $items = $group['rows'];
+            [, $text, $subject] = $this->render($items, $group['mode'], true);
+            $sending = $items[0]['status'] === 'sending';
+            $failed = count(array_filter($items, static fn(array $row): bool => $row['last_error'] !== null)) > 0;
+            $preview[] = [
+                'recipient_name' => $items[0]['recipient_name'],
+                'recipient_email' => $items[0]['recipient_email'],
+                'subject' => $subject,
+                'scheduled_at' => $sending ? '' : min(array_map(
+                    fn(array $row): DateTimeImmutable => $this->automaticDeliveryAt($row, $now),
+                    $items
+                ))->format('d.m.Y, H:i'),
+                'body' => $text,
+                'status' => $sending ? 'Wird versendet' : ($failed ? 'Erneuter Versand vorgemerkt' : 'Vorgemerkt'),
+            ];
+        }
+        return $preview;
+    }
+
+    public function deliveryHistory(int $page = 1): array
+    {
+        $cutoff = $this->deliveryCutoff();
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM booking_notification_deliveries WHERE sent_at >= ?');
+        $count->execute([$cutoff]);
+        $pages = max(1, (int) ceil((int) $count->fetchColumn() / 25));
+        $page = max(1, min($page, $pages));
+        $query = $this->pdo->prepare(
+            'SELECT recipient_name, recipient_email, subject, body, sent_at
+             FROM booking_notification_deliveries WHERE sent_at >= :cutoff
+             ORDER BY sent_at DESC, id DESC LIMIT 25 OFFSET :offset'
+        );
+        $query->bindValue(':cutoff', $cutoff);
+        $query->bindValue(':offset', ($page - 1) * 25, PDO::PARAM_INT);
+        $query->execute();
+        return ['items' => $query->fetchAll(PDO::FETCH_ASSOC), 'page' => $page, 'page_count' => $pages];
+    }
+
+    private function deliveryCutoff(): string
+    {
+        return $this->now()->modify('-' . $this->deliverySettings()['retention_days'] . ' days')->format('Y-m-d H:i:s');
+    }
+
+    private function purgeExpiredDeliveries(): void
+    {
+        $cutoff = $this->deliveryCutoff();
+        $this->pdo->prepare('DELETE FROM booking_notification_deliveries WHERE sent_at < ?')->execute([$cutoff]);
+        $this->pdo->prepare("DELETE FROM booking_notifications WHERE status = 'sent' AND sent_at < ?")->execute([$cutoff]);
     }
 
     private function manualDeliveryGroups(DateTimeImmutable $now, bool $includeContents): array
@@ -226,6 +286,9 @@ final class BookingNotificationService
         $zone = new DateTimeZone(self::TIME_ZONE);
         $ready = $row['status'] === 'sending' ? $now
             : max($now, new DateTimeImmutable((string) $row['next_attempt_at'], $zone));
+        if ((int) $row['force_delivery'] === 1) {
+            return $ready;
+        }
         $impact = new DateTimeImmutable((string) $row['impact_at'], $zone);
         $urgent = max($ready, $impact->setTimestamp($impact->getTimestamp() - $this->deliverySettings()['urgency_hours'] * 3600));
         $digest = max($ready, new DateTimeImmutable((string) $row['digest_at'], $zone));
@@ -247,7 +310,9 @@ final class BookingNotificationService
             $condition = 'impact_at <= :threshold';
         } else {
             $condition = 'impact_at > :threshold';
-            if (!$force) {
+            if ($force) {
+                $condition .= ' AND force_delivery = 1';
+            } else {
                 $condition .= ' AND digest_at <= :digest_now';
                 $parameters['digest_now'] = $now->format('Y-m-d H:i:s');
             }
@@ -315,11 +380,28 @@ final class BookingNotificationService
                     }
                     continue;
                 }
+                [, $archiveText] = $this->render($rows, $mode, true);
+                $archiveText = str_replace('[Link wird beim Versand erstellt]', '[Persönlicher Link entfernt]', $archiveText);
                 [$html, $text, $subject] = $this->render($rows, $mode);
                 $this->mailer->send((string) $rows[0]['recipient_email'], $subject, $html, $text);
-                $this->markSent($rows, $now, $mode);
+                $sentAt = $this->now();
+                $this->markSent($rows, $sentAt, $mode);
                 $result['sent_recipients']++;
                 $result['sent_notifications'] += count($rows);
+                try {
+                    $archive = $this->pdo->prepare(
+                        'INSERT INTO booking_notification_deliveries
+                         (recipient_id, recipient_name, recipient_email, subject, body, sent_at)
+                         VALUES (?, ?, ?, ?, ?, ?)'
+                    );
+                    $archive->execute([
+                        $recipientId, $rows[0]['recipient_name'], $rows[0]['recipient_email'],
+                        $subject, $archiveText, $sentAt->format('Y-m-d H:i:s'),
+                    ]);
+                } catch (Throwable $exception) {
+                    error_log('Booking notification archive failed: ' . $exception->getMessage());
+                    $result['errors'][] = 'Eine versendete Benachrichtigung konnte nicht archiviert werden.';
+                }
             } catch (Throwable $exception) {
                 $this->markFailed($rows, $exception, $now, $mode);
                 error_log('Booking notification delivery failed: ' . $exception->getMessage());
@@ -338,8 +420,8 @@ final class BookingNotificationService
         DateTimeImmutable $now
     ): array {
         $condition = $mode === 'urgent' ? 'impact_at <= :threshold' : 'impact_at > :threshold';
-        if ($mode === 'digest' && !$force) {
-            $condition .= ' AND digest_at <= :digest_now';
+        if ($mode === 'digest') {
+            $condition .= $force ? ' AND force_delivery = 1' : ' AND digest_at <= :digest_now';
         }
 
         $this->pdo->beginTransaction();
