@@ -229,13 +229,20 @@ try {
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu a')).map(link => link.getAttribute('href'))`),
         role === 'admin'
-          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=teams', '/?page=booking-types', '/?page=spielplus']
-          : ['/?page=registrations', '/?page=teams', '/?page=spielplus'],
+          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=teams', '/?page=booking-types', '/?page=spielplus', '/?page=booking-mails', '/?page=functional-settings&group=booking', '/?page=functional-settings&group=notifications', '/?page=functional-settings&group=calendar', '/?page=system-settings']
+          : ['/?page=registrations', '/?page=teams', '/?page=spielplus', '/?page=booking-mails'],
       );
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu section h2')).map(heading => heading.textContent)`),
         ['Benutzer', 'Ressourcen', 'Termine'],
       );
+      assert.equal(await evaluate(`document.querySelector('#settings-menu .user-actions-menu-items').lastElementChild.matches('.settings-submenu')`), role === 'admin');
+      if (role === 'admin') {
+        assert.equal(await evaluate(`document.querySelector('#settings-menu .settings-submenu > summary').textContent.trim()`), 'Einstellungen');
+        assert.equal(await evaluate(`document.querySelector('#settings-menu .settings-submenu').open`), false);
+        await evaluate(`document.querySelector('#settings-menu .settings-submenu > summary').click()`);
+        await waitFor(`document.querySelector('#settings-menu .settings-submenu').open`);
+      }
       assert.equal(await evaluate(`!!document.querySelector('#settings-resources + a ~ a[href="/?page=booking-types"]')`), role === 'admin');
       assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), true);
       assert.equal(await evaluate(`(() => { const r=document.querySelector('#settings-menu .user-actions-menu-items').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);

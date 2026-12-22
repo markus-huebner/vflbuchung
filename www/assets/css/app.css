@@ -2034,6 +2034,42 @@ dialog::backdrop {
   font-weight: 600;
 }
 
+#settings-menu .settings-submenu {
+  border-top: 1px solid var(--club-line);
+  margin-top: .25rem;
+}
+
+#settings-menu .settings-submenu > summary {
+  padding: .5rem .75rem;
+  color: var(--club-navy);
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+#settings-menu .settings-submenu > summary::-webkit-details-marker {
+  display: none;
+}
+
+#settings-menu .settings-submenu > summary::after {
+  float: right;
+  color: #536171;
+  content: "+";
+}
+
+#settings-menu .settings-submenu[open] > summary::after {
+  content: "-";
+}
+
+#settings-menu .settings-submenu > summary:hover,
+#settings-menu .settings-submenu > summary:focus-visible {
+  background: #f9eded;
+}
+
+#settings-menu .settings-submenu-items a {
+  padding-left: 1.5rem;
+}
+
 .user-actions-menu-items a:hover,
 .user-actions-menu-items a:focus-visible,
 .user-actions-menu-items button:hover,

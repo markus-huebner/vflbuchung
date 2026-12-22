@@ -44,19 +44,20 @@ final class Views
                     . '<a href="/?page=teams">Mannschaften</a>'
                     . ($user['role'] === 'admin' ? '<a href="/?page=booking-types">Buchungsarten</a>' : '')
                     . '</section>'
-                    . ($user['role'] === 'admin'
-                        ? '<section aria-labelledby="settings-config"><h2 id="settings-config">Einstellungen</h2>'
-                            . '<a href="/?page=functional-settings&amp;group=booking">Buchungen und SpielPlus</a>'
-                            . '<a href="/?page=functional-settings&amp;group=notifications">Benachrichtigungen</a>'
-                            . '<a href="/?page=functional-settings&amp;group=calendar">Kalender</a></section>'
-                            . '<section aria-labelledby="settings-system"><h2 id="settings-system">System</h2>'
-                            . '<a href="/?page=system-settings">Systemeinstellungen</a></section>'
-                        : '')
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
                     . '<a href="/?page=booking-mails">Buchungsmails</a>'
                     . '<button type="button" data-delete-period-open>Termine löschen</button>'
                     . '</section>'
+                    . ($user['role'] === 'admin'
+                        ? '<details class="settings-submenu"><summary>Einstellungen</summary>'
+                            . '<div class="settings-submenu-items">'
+                            . '<a href="/?page=functional-settings&amp;group=booking">Buchungen und SpielPlus</a>'
+                            . '<a href="/?page=functional-settings&amp;group=notifications">Benachrichtigungen</a>'
+                            . '<a href="/?page=functional-settings&amp;group=calendar">Kalender</a>'
+                            . '<a href="/?page=system-settings">Systemeinstellungen</a>'
+                            . '</div></details>'
+                        : '')
                     . '</div></details>';
             }
             $nav .= '</div>';

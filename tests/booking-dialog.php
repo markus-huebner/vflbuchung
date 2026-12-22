@@ -677,10 +677,23 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
             "$role: Staff must see $page in the settings menu."
         );
     }
+    foreach ([
+        'functional-settings&group=booking',
+        'functional-settings&group=notifications',
+        'functional-settings&group=calendar',
+        'system-settings',
+    ] as $page) {
+        check(
+            $accountXPath->query('//nav//details[@id="settings-menu"]//a[@href="/?' . $page . '"]')->length
+                === ($role === 'admin' ? 1 : 0),
+            "$role: Only admins may see $page in the settings submenu."
+        );
+    }
     check(
         $accountXPath->query('//nav//details[@id="settings-menu"]/summary[@aria-label="Einstellungen"]//*[local-name()="svg"]')->length === (in_array($role, ['admin', 'manager'], true) ? 1 : 0)
             && $accountXPath->query('//nav//details[@id="user-menu"]/following-sibling::details[@id="settings-menu" and not(following-sibling::*)]')->length === (in_array($role, ['admin', 'manager'], true) ? 1 : 0)
-            && $accountXPath->query('//nav//details[@id="settings-menu"]//section[h2]')->length === (in_array($role, ['admin', 'manager'], true) ? 3 : 0),
+            && $accountXPath->query('//nav//details[@id="settings-menu"]//section[h2]')->length === (in_array($role, ['admin', 'manager'], true) ? 3 : 0)
+            && $accountXPath->query('//nav//details[@id="settings-menu"]//div[@class="user-actions-menu-items"]/*[last()][self::details[@class="settings-submenu"]]')->length === ($role === 'admin' ? 1 : 0),
         "$role: Settings must be grouped and visible to staff only."
     );
 }
