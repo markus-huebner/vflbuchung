@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 
+$timeZone = new DateTimeZone('Europe/Berlin');
+$startedAt = new DateTimeImmutable('now', $timeZone);
+fwrite(STDOUT, 'Scheduler gestartet: ' . $startedAt->format('d.m.Y H:i:s P') . "\n");
+register_shutdown_function(static function () use ($timeZone): void {
+    $finishedAt = new DateTimeImmutable('now', $timeZone);
+    fwrite(STDOUT, 'Scheduler beendet: ' . $finishedAt->format('d.m.Y H:i:s P') . "\n");
+});
+
 $lock = fopen(dirname(__DIR__) . '/config/scheduler.lock', 'c');
 if ($lock === false) {
     fwrite(STDERR, "Scheduler-Sperrdatei konnte nicht geöffnet werden.\n");

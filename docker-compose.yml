@@ -39,7 +39,7 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    command: ["sh", "-c", "while true; do php www/scripts/scheduler.php; sleep 600; done"]
+    command: ["sh", "-c", "while true; do php www/scripts/scheduler.php; sleep $$((60 - $$(date +%s) % 60)); done"]
     volumes:
       - setup_config:/var/www/app/www/config
       - ./docker/php-mail.ini:/usr/local/etc/php/conf.d/mail.ini:ro
