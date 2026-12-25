@@ -174,8 +174,9 @@ final class Application
                 }
                 $currentUser = $this->auth->currentUser();
                 if ($currentUser === null) {
-                    if ((string) ($_GET['page'] ?? '') === 'registrations') {
-                        $_SESSION['_login_destination'] = 'registrations';
+                    $destination = $this->loginDestination($_GET);
+                    if ($destination !== null) {
+                        $_SESSION['_login_destination'] = $destination;
                     }
                     $this->redirect('/?page=login');
                 }
@@ -709,9 +710,10 @@ final class Application
                 if (!$this->auth->authenticate((string) ($_POST['identifier'] ?? ''), (string) ($_POST['password'] ?? ''))) {
                     throw new RuntimeException('Benutzername, E-Mail-Adresse oder Passwort ist nicht korrekt.');
                 }
-                $destination = $_SESSION['_login_destination'] ?? null;
+                $destination = $_SESSION['_login_destination'] ?? [];
                 unset($_SESSION['_login_destination']);
-                $this->redirect($destination === 'registrations' ? '/?page=registrations' : '/');
+                $destination = is_array($destination) ? $this->loginDestination($destination) : null;
+                $this->redirect($destination === null ? '/' : '/?' . http_build_query($destination));
 
             case 'logout':
                 $this->auth->logout();
@@ -1219,6 +1221,7 @@ final class Application
     {
         $databaseStatus = $this->databaseSetup->status();
         $user = $databaseStatus['schema_complete'] ? $this->auth->currentUser() : null;
+        $this->csrf = Security::csrfToken();
         $flash = $_SESSION['_flash'] ?? null;
         unset($_SESSION['_flash']);
         $content = '';
@@ -1514,6 +1517,37 @@ final class Application
             "SELECT setting_value FROM app_settings WHERE setting_key = 'initial_admin_created'"
         );
         return $statement->fetchColumn() === '1';
+    }
+
+    private function loginDestination(array $query): ?array
+    {
+        $allowedParameters = [
+            'booking-mails' => ['mail_page', 'queued_page'],
+            'dashboard' => ['requests', 'requests_page', 'request_id'],
+            'registrations' => [],
+            'users' => ['form'],
+            'profile' => [],
+            'spielplus' => [],
+            'resources' => ['category', 'form'],
+            'teams' => ['form'],
+            'booking-types' => [],
+            'database-migrations' => [],
+            'system-settings' => [],
+            'functional-settings' => ['group'],
+        ];
+        $page = $query['page'] ?? null;
+        if (!is_string($page) || !array_key_exists($page, $allowedParameters)) {
+            return null;
+        }
+
+        $destination = ['page' => $page];
+        foreach ($allowedParameters[$page] as $key) {
+            $value = $query[$key] ?? null;
+            if (is_string($value) && strlen($value) <= 120) {
+                $destination[$key] = $value;
+            }
+        }
+        return $destination;
     }
 
     private function requireUser(): array

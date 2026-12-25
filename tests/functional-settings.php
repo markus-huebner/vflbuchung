@@ -30,7 +30,32 @@ $booking = $settings->get('booking');
 checkSettings($booking['duration_default'] === 90 && $settings->get('calendar')['view'] === 'day', 'Defaults changed.');
 checkSettings($settings->get('notifications')['retention_days'] === 180, 'Sent-mail retention must default to 180 days.');
 $booking = array_replace($booking, ['duration_match' => 130, 'game_offset' => 20, 'import_young' => 70,
-    'import_other' => 110, 'import_warmup' => 45, 'time_step' => 10]);
+    'import_other' => 110, 'import_warmup' => 45]);
+$document = new DOMDocument();
+$document->loadHTML('<?xml encoding="UTF-8">'
+    . Views::functionalSettings('booking', $booking, 'csrf', ['external' => 'Extern'], ['external' => 105]),
+    LIBXML_NOERROR | LIBXML_NOWARNING);
+$xpath = new DOMXPath($document);
+foreach ([
+    'Buchungsdauern' => ['duration_default', 'duration_match', 'duration_turnier', 'duration_bus', 'game_offset', 'durations[external]'],
+    'SpielPlus' => ['import_young', 'import_other', 'import_warmup'],
+] as $legend => $names) {
+    foreach ($names as $name) {
+        checkSettings($xpath->query('//fieldset[legend="' . $legend . '"]//*[@name="' . $name . '"]'
+            . '/ancestor::div[contains(concat(" ", normalize-space(@class), " "), " col-md-6 ")]')->length === 1,
+            "Setting $name must appear in its responsive $legend group.");
+    }
+}
+checkSettings($xpath->query('//input[@name="durations[external]"][@value="105"]')->length === 1
+    && $xpath->query('//*[@name="time_step"]')->length === 0,
+    'Grouping must preserve custom durations without exposing a configurable time step.');
+$pdo->prepare(
+    'INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
+     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+)->execute(['functional_booking', json_encode($booking + ['time_step' => 10], JSON_THROW_ON_ERROR)]);
+checkSettings($settings->get('booking') === $booking, 'Legacy time-step values must not affect booking settings.');
+$settings->save('booking', $booking + ['time_step' => 5]);
+checkSettings($settings->get('booking') === $booking, 'Submitted time-step values must not change booking settings.');
 $settings->save('booking', $booking);
 checkSettings($settings->get('booking') === $booking, 'Booking settings must persist.');
 $settings->save('booking', $booking + ['durations' => ['external' => '105']]);
@@ -39,7 +64,6 @@ $settings->save('booking', $booking + ['durations' => ['external' => '']]);
 checkSettings(!isset($settings->bookingDurations()['external']), 'Clearing a type duration must restore the default.');
 foreach ([
     ['booking', array_replace($booking, ['game_offset' => 130])],
-    ['booking', array_replace($booking, ['time_step' => 7])],
     ['booking', array_replace($booking, ['import_young' => 721])],
     ['booking', $booking + ['durations' => ['external' => '0']]],
     ['booking', $booking + ['durations' => ['unknown' => '100']]],

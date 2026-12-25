@@ -11,7 +11,7 @@ final class FunctionalSettings
     private const DEFAULTS = [
         'booking' => [
             'duration_default' => 90, 'duration_match' => 150, 'duration_turnier' => 240,
-            'duration_bus' => 300, 'game_offset' => 30, 'time_step' => 15,
+            'duration_bus' => 300, 'game_offset' => 30,
             'import_young' => 90, 'import_other' => 120, 'import_warmup' => 60,
         ],
         'notifications' => ['digest_time' => '16:00', 'urgency_hours' => 48, 'retention_days' => 180],
@@ -143,8 +143,7 @@ final class FunctionalSettings
                     'import_warmup', 'import_young', 'import_other' => 720,
                     default => 10080,
                 };
-                if ($number === false || $number < $min || $number > $max
-                    || ($key === 'time_step' && !in_array($number, [5, 10, 15, 30, 60], true))) {
+                if ($number === false || $number < $min || $number > $max) {
                     throw new RuntimeException('Der Wert für „' . $key . '“ ist ungültig.');
                 }
                 $values[$key] = $number;

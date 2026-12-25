@@ -13,7 +13,7 @@ import {
   eventDaySegment,
   layoutDayEvents,
 } from './calendar-layout.mjs';
-import { initTimePicker } from './time-picker.mjs';
+import { initTimePicker, TIME_PICKER_STEP } from './time-picker.mjs';
 import { createSuggestionPicker } from './suggestion-picker.mjs';
 import { calendarCabins, calendarPitches, sortCabins } from './cabin-resources.mjs';
 import { initUserSearch } from './user-search.mjs';
@@ -1939,7 +1939,7 @@ function initControls() {
   recurrencePreview = bookingForm ? initRecurrencePreview(bookingForm) : null;
   if (bookingForm) initRequiredNonWhitespace(bookingForm);
   const datePicker = initDatePicker();
-  initTimePicker(document, bookingSettings.time_step ?? 15);
+  initTimePicker(document);
   document.querySelector('#calendar-date-picker')?.addEventListener('click', (event) => {
     datePicker.open({
       value: localDate(state.date),
@@ -2206,8 +2206,7 @@ function initControls() {
       bookingForm.elements.resource_mode.value = button.dataset.resourceMode;
       setCombinedTitle(bookingForm, '');
       const start = new Date();
-      const step = bookingSettings.time_step ?? 15;
-      start.setMinutes(Math.ceil(start.getMinutes() / step) * step, 0, 0);
+      start.setMinutes(Math.ceil(start.getMinutes() / TIME_PICKER_STEP) * TIME_PICKER_STEP, 0, 0);
       bookingDates.setRange(
         `${localDate(state.date)}T${berlinDateTimeInput(start).split('T')[1]}`,
         undefined,

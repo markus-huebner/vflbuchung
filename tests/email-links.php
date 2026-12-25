@@ -198,6 +198,7 @@ if ($mode !== '--exercise') {
 
 $pdo = Database::connect($config);
 (new DatabaseSetup($pdo))->initialize(false);
+$pdo->exec('DROP TABLE registration_request_teams');
 $pdo->exec('DROP TABLE registration_requests');
 $pdo->exec('DROP TABLE registration_access_tokens');
 $setup = new DatabaseSetup($pdo);
@@ -486,6 +487,49 @@ try {
     expect($response['location'] === '/?page=registrations', 'The registration destination must survive login for any role.');
     $response = $request('/?page=registrations', $cookie);
     expect($response['status'] === 403, 'The registration destination must not bypass role checks.');
+
+    $cookie = '';
+    $login($cookie, 'admin', 'OriginalPassword123!');
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([
+        password_hash('OriginalPassword123!', PASSWORD_DEFAULT), $actors['admin']['id'],
+    ]);
+    $response = $request('/?page=resources&category=bus&form=create&return=https://example.com&token=secret', $cookie);
+    expect($response['location'] === '/?page=login', 'An invalidated session must be redirected to login.');
+    $response = $login($cookie, 'admin', 'wrong-password');
+    expect($response['location'] === '/?page=login', 'A failed login must retain the original destination.');
+    $response = $login($cookie, 'admin', 'OriginalPassword123!');
+    expect($response['location'] === '/?page=resources&category=bus&form=create',
+        'The original page and its view parameters must survive session invalidation without unrelated parameters.');
+    $response = $request($response['location'], $cookie);
+    expect($response['status'] === 200, 'The restored page must remain accessible after login.');
+    $response = $login($cookie, 'admin', 'OriginalPassword123!');
+    expect($response['location'] === '/', 'The original destination must only be used once.');
+
+    $cookie = '';
+    $request('/?page=dashboard&requests=all&requests_page=2&request_id=42', $cookie);
+    $response = $login($cookie, 'trainer', 'OriginalPassword123!');
+    expect($response['location'] === '/?page=dashboard&requests=all&requests_page=2&request_id=42',
+        'Dashboard filters and focused requests must survive login.');
+
+    $cookie = '';
+    $request('/?page=functional-settings&group=calendar', $cookie);
+    $response = $login($cookie, 'trainer', 'OriginalPassword123!');
+    expect($response['location'] === '/?page=functional-settings&group=calendar',
+        'Settings destinations must retain their group.');
+    $response = $request($response['location'], $cookie);
+    expect($response['status'] === 403, 'Restoring a settings destination must not bypass role checks.');
+
+    $cookie = '';
+    $login($cookie, 'admin', 'OriginalPassword123!');
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([
+        password_hash('OriginalPassword123!', PASSWORD_DEFAULT), $actors['admin']['id'],
+    ]);
+    $calendar = $request('/', $cookie);
+    $loginPage = $request('/?page=login', $cookie);
+    expect(preg_match('/name="csrf-token" content="([^"]+)"/', $calendar['body'], $calendarToken) === 1
+        && preg_match('/name="_csrf" value="([^"]+)"/', $loginPage['body'], $loginToken) === 1
+        && $calendarToken[1] === $loginToken[1],
+        'A public page must use the new CSRF token after session invalidation.');
 } finally {
     proc_terminate($server);
     proc_close($server);

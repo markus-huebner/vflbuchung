@@ -33,7 +33,10 @@ final class AuthService
         if ($user === false || !is_string($user['password_hash'])
             || !is_string($_SESSION[self::SESSION_PASSWORD_HASH] ?? null)
             || !hash_equals($user['password_hash'], $_SESSION[self::SESSION_PASSWORD_HASH])) {
-            $this->logout();
+            $_SESSION = [];
+            session_regenerate_id(true);
+            $_SESSION['created_at'] = time();
+            Security::rotateCsrfToken();
             return null;
         }
 

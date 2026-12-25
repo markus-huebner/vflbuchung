@@ -1,6 +1,6 @@
 # Anleitung für Trainer
 
-Diese Anleitung beschreibt die für Trainer verfügbaren Funktionen. Melde dich mit E-Mail-Adresse oder Benutzername und Passwort an. Falls du dein Passwort vergessen hast, starte auf der Anmeldeseite die Passwort-Zurücksetzung. Du kannst Platz- und Fahrzeuganfragen stellen, deine offenen Anfragen verwalten und Änderungen an eigenen bestätigten Buchungen beantragen.
+Diese Anleitung beschreibt die für Trainer verfügbaren Funktionen. Melde dich mit E-Mail-Adresse oder Benutzername und Passwort an. Falls eine geschützte Seite eine erneute Anmeldung erfordert, öffnet sie sich danach wieder. Nicht gespeicherte Eingaben werden dabei nicht wiederhergestellt. Falls du dein Passwort vergessen hast, starte auf der Anmeldeseite die Passwort-Zurücksetzung. Du kannst Platz- und Fahrzeuganfragen stellen, deine offenen Anfragen verwalten und Änderungen an eigenen bestätigten Buchungen beantragen.
 
 ## Kalender verwenden
 

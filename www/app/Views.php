@@ -1830,7 +1830,6 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 'duration_turnier' => ['Turnierdauer (Minuten)', 1, 10080],
                 'duration_bus' => ['Fahrtdauer (Minuten)', 1, 10080],
                 'game_offset' => ['Spielbeginn nach Belegungsbeginn (Minuten)', 0, 1439],
-                'time_step' => ['Zeitraster der Auswahl (Minuten)', 5, 60],
                 'import_young' => ['SpielPlus: Spieldauer E–G-Junioren (Minuten)', 1, 720],
                 'import_other' => ['SpielPlus: Spieldauer A–D-Junioren und Erwachsene (Minuten)', 1, 720],
                 'import_warmup' => ['SpielPlus: Vorlaufzeit (Minuten)', 0, 720],
@@ -1861,35 +1860,54 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         } else {
             $html .= '<p>Die Vorgaben gelten für Buchungen und Buchungsanfragen. Gespeicherte SpielPlus-Mannschaftsvorgaben bleiben erhalten.</p>';
         }
-        foreach ($fields as $key => $field) {
-            [$label, $min] = $field;
-            $max = $field[2] ?? null;
-            $value = (string) $values[$key];
-            $html .= '<div class="mb-3"><label class="form-label" for="setting-' . $key . '">'
-                . Security::escape($label) . '</label>';
-            if ($key === 'view' || $key === 'time_step') {
-                $options = $key === 'view' ? ['day' => 'Tag', 'week' => 'Woche']
-                    : ['5' => '5', '10' => '10', '15' => '15', '30' => '30', '60' => '60'];
-                $html .= '<select class="form-select" id="setting-' . $key . '" name="' . $key . '">';
-                foreach ($options as $option => $text) {
-                    $html .= '<option value="' . $option . '"' . ((string) $option === $value ? ' selected' : '')
-                        . '>' . Security::escape($text) . '</option>';
-                }
-                $html .= '</select>';
-            } else {
-                $type = $key === 'digest_time' ? 'time' : 'number';
-                $limits = $type === 'number' ? ' min="' . $min . '" max="' . $max . '" step="1"' : '';
-                $html .= '<input class="form-control" id="setting-' . $key . '" name="' . $key . '" type="'
-                    . $type . '"' . $limits . ' value="' . Security::escape($value) . '" required>';
+        $fieldGroups = $group === 'booking'
+            ? [
+                'Buchungsdauern' => array_slice($fields, 0, 5, true),
+                'SpielPlus' => array_slice($fields, 5, 3, true),
+            ]
+            : ['' => $fields];
+        foreach ($fieldGroups as $groupTitle => $groupFields) {
+            if ($groupTitle !== '') {
+                $html .= '<fieldset class="mb-4"><legend class="h5">' . Security::escape($groupTitle)
+                    . '</legend><div class="row g-3">';
             }
-            $html .= '</div>';
-        }
-        foreach ($customTypes as $code => $name) {
-            $html .= '<div class="mb-3"><label class="form-label">Dauer für '
-                . Security::escape($name) . ' (Minuten)'
-                . '<input class="form-control" type="number" min="1" max="10080" step="1" name="durations['
-                . Security::escape((string) $code) . ']" value="'
-                . Security::escape((string) ($durations[$code] ?? '')) . '" placeholder="Standarddauer"></label></div>';
+            foreach ($groupFields as $key => $field) {
+                [$label, $min] = $field;
+                $max = $field[2] ?? null;
+                $value = (string) $values[$key];
+                $html .= '<div class="' . ($groupTitle !== '' ? 'col-12 col-md-6' : 'mb-3')
+                    . '"><label class="form-label" for="setting-' . $key . '">'
+                    . Security::escape($label) . '</label>';
+                if ($key === 'view') {
+                    $options = ['day' => 'Tag', 'week' => 'Woche'];
+                    $html .= '<select class="form-select" id="setting-' . $key . '" name="' . $key . '">';
+                    foreach ($options as $option => $text) {
+                        $html .= '<option value="' . $option . '"' . ((string) $option === $value ? ' selected' : '')
+                            . '>' . Security::escape($text) . '</option>';
+                    }
+                    $html .= '</select>';
+                } else {
+                    $type = $key === 'digest_time' ? 'time' : 'number';
+                    $limits = $type === 'number' ? ' min="' . $min . '" max="' . $max . '" step="1"' : '';
+                    $html .= '<input class="form-control" id="setting-' . $key . '" name="' . $key . '" type="'
+                        . $type . '"' . $limits . ' value="' . Security::escape($value) . '" required>';
+                }
+                $html .= '</div>';
+            }
+            if ($groupTitle === 'Buchungsdauern') {
+                foreach ($customTypes as $code => $name) {
+                    $html .= '<div class="col-12 col-md-6"><label class="form-label" for="setting-duration-'
+                        . Security::escape((string) $code) . '">Dauer für ' . Security::escape($name)
+                        . ' (Minuten)</label><input class="form-control" id="setting-duration-'
+                        . Security::escape((string) $code)
+                        . '" type="number" min="1" max="10080" step="1" name="durations['
+                        . Security::escape((string) $code) . ']" value="'
+                        . Security::escape((string) ($durations[$code] ?? '')) . '" placeholder="Standarddauer"></div>';
+                }
+            }
+            if ($groupTitle !== '') {
+                $html .= '</div></fieldset>';
+            }
         }
         return $html . '<button class="btn btn-primary" type="submit">Speichern</button></form></section>';
     }
