@@ -243,8 +243,12 @@ $pdo->prepare(
     "INSERT INTO booking_notification_digest_runs (recipient_id, digest_date, status, next_attempt_at, sent_at)
      VALUES (?, ?, 'sent', ?, ?)"
 )->execute([$recipient['id'], $testNow->format('Y-m-d'), $testNow->format('Y-m-d H:i:s'), $testNow->format('Y-m-d H:i:s')]);
-if ($service->manualDeliveryPreview()[0]['scheduled_at'] !== $testNow->setTime(0, 0)->modify('+1 day')->format('d.m.Y, H:i')) {
-    throw new RuntimeException('An already-sent daily digest must postpone the next automatic digest until the next day.');
+$nextDigest = $testNow->setTime(16, 0);
+if ($nextDigest <= $testNow) {
+    $nextDigest = $nextDigest->modify('+1 day');
+}
+if ($service->manualDeliveryPreview()[0]['scheduled_at'] !== $nextDigest->format('d.m.Y, H:i')) {
+    throw new RuntimeException('An already-sent digest must postpone the next automatic digest until the next slot.');
 }
 $pdo->exec('ROLLBACK TO SAVEPOINT schedule_preview');
 $insertUser->execute([
@@ -1341,6 +1345,133 @@ try {
 }
 foreach ($decidedRequests as $request) {
     $pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$request['group_id']]);
+}
+
+$mixedStart = (new DateTimeImmutable('now', $zone))->modify('-2 days -1 hour');
+$mixedInput = [
+    'event_type' => 'training', 'resource_mode' => 'pitch', 'resource_ids' => [$resourceId],
+    'team_id' => (string) $teamId, 'title' => 'Gemischte Serie',
+    'starts_at' => $mixedStart->format('Y-m-d\TH:i'),
+    'ends_at' => $mixedStart->modify('+30 minutes')->format('Y-m-d\TH:i'),
+    'frequency' => 'daily', 'interval' => 1, 'limit_type' => 'count', 'count' => 5,
+];
+$managerActor = ['id' => $recipient['id'], 'role' => 'manager'];
+$mixedBooking = $bookingService->create($mixedInput, $managerActor);
+$mixedRequest = $bookingService->create($mixedInput, $trainerActor);
+$seriesNotice = $pdo->prepare(
+    "SELECT n.body, o.starts_at FROM booking_notifications n
+     JOIN booking_occurrences o ON o.id = n.target_occurrence_id
+     WHERE o.group_id = ? AND n.recipient_id = ? AND n.status = 'pending' ORDER BY n.id DESC LIMIT 1"
+);
+foreach ([[$mixedBooking, $trainerId], [$mixedRequest, $recipient['id']]] as [$series, $receiver]) {
+    $seriesNotice->execute([$series['group_id'], $receiver]);
+    $notice = $seriesNotice->fetch(PDO::FETCH_ASSOC);
+    if ($notice === false || $notice['starts_at'] <= gmdate('Y-m-d H:i:s')
+        || !str_contains($notice['body'], 'Betroffene Termine","2"')
+        || str_contains($notice['body'], $mixedStart->format('d.m.Y'))) {
+        throw new RuntimeException('Creation notices for mixed series must include only future occurrences.');
+    }
+}
+$seriesBeforeEdit = (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM booking_notifications')->fetchColumn();
+$bookingService->editOccurrence($mixedBooking['occurrence_id'], array_replace($mixedInput, [
+    'title' => 'Gemischte Serie geändert', 'scope' => 'all',
+]), $managerActor);
+$changedSeriesNotice = $pdo->prepare(
+    "SELECT n.body, o.starts_at FROM booking_notifications n
+     JOIN booking_occurrences o ON o.id = n.target_occurrence_id
+     WHERE n.id > ? AND o.group_id = ? AND n.recipient_id = ? AND n.heading = 'Buchung geändert'"
+);
+$changedSeriesNotice->execute([$seriesBeforeEdit, $mixedBooking['group_id'], $trainerId]);
+$notice = $changedSeriesNotice->fetch(PDO::FETCH_ASSOC);
+if ($notice === false || $notice['starts_at'] <= gmdate('Y-m-d H:i:s')
+    || !str_contains($notice['body'], 'Betroffene Termine","2"')
+    || str_contains($notice['body'], $mixedStart->format('d.m.Y'))) {
+    throw new RuntimeException('Changes to mixed series must describe only future occurrences.');
+}
+$assignments = $bookingService->pendingSeriesAssignmentIds($mixedRequest['occurrence_id'], $managerActor);
+$bookingService->approve($assignments, $managerActor);
+$seriesNotice->execute([$mixedRequest['group_id'], $trainerId]);
+$notice = $seriesNotice->fetch(PDO::FETCH_ASSOC);
+if ($notice === false || $notice['starts_at'] <= gmdate('Y-m-d H:i:s')
+    || !str_contains($notice['body'], 'Betroffene Termine","2"')) {
+    throw new RuntimeException('Decisions on mixed series must include only future occurrences.');
+}
+$pastInput = array_replace($mixedInput, ['frequency' => 'none']);
+$pastCount = (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM booking_notifications')->fetchColumn();
+$pastBooking = $bookingService->create($pastInput, $managerActor);
+$pastRequest = $bookingService->create($pastInput, $trainerActor);
+$pastVehicleInput = array_replace($pastInput, [
+    'event_type' => 'bus', 'resource_mode' => 'bus', 'resource_ids' => [$vehicleId], 'title' => 'Vergangene Fahrt',
+]);
+$pastVehicle = $bookingService->create($pastVehicleInput, $managerActor);
+$pastVehicleRequest = $bookingService->create($pastVehicleInput, $trainerActor);
+$bookingService->editOccurrence($pastBooking['occurrence_id'], array_replace($pastInput, [
+    'title' => 'Vergangener Termin geändert', 'scope' => 'one',
+]), $managerActor);
+$bookingService->editOccurrence($pastVehicle['occurrence_id'], array_replace($pastVehicleInput, [
+    'title' => 'Vergangene Fahrt geändert', 'scope' => 'one',
+]), $managerActor);
+$pastAssignments = $bookingService->pendingSeriesAssignmentIds($pastRequest['occurrence_id'], $managerActor);
+$bookingService->reject($pastAssignments, $managerActor, 'Test');
+$pastVehicleAssignments = $bookingService->pendingSeriesAssignmentIds($pastVehicleRequest['occurrence_id'], $managerActor);
+$bookingService->reject($pastVehicleAssignments, $managerActor, 'Test');
+if ((int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM booking_notifications')->fetchColumn() !== $pastCount) {
+    throw new RuntimeException('Past bookings and requests must not create notifications.');
+}
+$upcoming = (new DateTimeImmutable('now', $zone))->modify('+3 hours');
+$movedInput = array_replace($pastInput, [
+    'starts_at' => $upcoming->format('Y-m-d\TH:i'),
+    'ends_at' => $upcoming->modify('+30 minutes')->format('Y-m-d\TH:i'),
+]);
+$movedBooking = $bookingService->create($movedInput, $managerActor);
+$pendingMoved = $pdo->prepare(
+    "SELECT id FROM booking_notifications WHERE target_occurrence_id = ? AND recipient_id = ? AND status = 'pending'"
+);
+$pendingMoved->execute([$movedBooking['occurrence_id'], $trainerId]);
+$movedNoticeId = (int) $pendingMoved->fetchColumn();
+$bookingService->editOccurrence($movedBooking['occurrence_id'], array_replace($pastInput, ['scope' => 'one']), $managerActor);
+$service->processScheduled();
+if ($movedNoticeId === 0 || $pdo->query("SELECT status FROM booking_notifications WHERE id = $movedNoticeId")->fetchColumn() !== 'cancelled') {
+    throw new RuntimeException('Queued notifications must be cancelled if the event is moved into the past.');
+}
+foreach ([$mixedBooking, $mixedRequest, $pastBooking, $pastRequest, $pastVehicle, $pastVehicleRequest, $movedBooking] as $series) {
+    $pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$series['group_id']]);
+}
+
+$slotNow = new DateTimeImmutable('now', $zone);
+$firstSlot = $slotNow->modify('-2 minutes')->setTime((int) $slotNow->modify('-2 minutes')->format('H'), (int) $slotNow->modify('-2 minutes')->format('i'));
+$secondSlot = $slotNow->modify('-1 minute')->setTime((int) $slotNow->modify('-1 minute')->format('H'), (int) $slotNow->modify('-1 minute')->format('i'));
+$settings = new App\FunctionalSettings($pdo);
+$settings->save('notifications', [
+    'digest_time' => $firstSlot->format('H:i') . ', ' . $secondSlot->format('H:i'),
+    'urgency_hours' => 48, 'retention_days' => 180,
+]);
+$slotMailer = new FakeNotificationMailer();
+$slotService = new BookingNotificationService($pdo, $slotMailer, $config);
+$slotService->notify($scheduledRecipient, 'Zweiter Sammelzeitpunkt', 'Zweiter Sammelzeitpunkt', 'pitch', 'Test', $future(100));
+$pdo->prepare("UPDATE booking_notifications SET digest_at = ? WHERE recipient_id = ? AND status = 'pending'")
+    ->execute([$firstSlot->format('Y-m-d H:i:s'), $scheduledRecipient['id']]);
+$pdo->prepare(
+    "INSERT INTO booking_notification_digest_runs (recipient_id, digest_date, status, next_attempt_at, sent_at)
+     VALUES (?, ?, 'sent', ?, ?) ON DUPLICATE KEY UPDATE status = 'sent', sent_at = VALUES(sent_at)"
+)->execute([
+    $scheduledRecipient['id'], $slotNow->format('Y-m-d'), $slotNow->format('Y-m-d H:i:s'),
+    $firstSlot->modify('+30 seconds')->format('Y-m-d H:i:s'),
+]);
+$slotService->processScheduled();
+$slotMessages = static fn(): array => array_values(array_filter(
+    $slotMailer->messages,
+    static fn(array $message): bool => $message['recipient'] === $scheduledRecipient['email']
+));
+if (count($slotMessages()) !== 1) {
+    throw new RuntimeException('A second configured digest slot must allow another automatic delivery.');
+}
+$slotService->notify($scheduledRecipient, 'Gleicher Sammelzeitpunkt', 'Gleicher Sammelzeitpunkt', 'pitch', 'Test', $future(100));
+$pdo->prepare("UPDATE booking_notifications SET digest_at = ? WHERE recipient_id = ? AND status = 'pending'")
+    ->execute([$secondSlot->format('Y-m-d H:i:s'), $scheduledRecipient['id']]);
+$slotService->processScheduled();
+if (count($slotMessages()) !== 1) {
+    throw new RuntimeException('Repeated scheduler runs must not send another digest in the same slot.');
 }
 $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$scheduledRecipient['id']]);
 $pdo->prepare('DELETE FROM booking_groups WHERE id IN (:vehicle, :without_team)')

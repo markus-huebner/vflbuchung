@@ -125,10 +125,18 @@ final class FunctionalSettings
         foreach (self::DEFAULTS[$group] as $key => $default) {
             $value = $input[$key] ?? null;
             if ($key === 'digest_time') {
-                if (!is_string($value) || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $value)) {
-                    throw new RuntimeException('Die Uhrzeit der Sammelmail ist ungültig.');
+                if (!is_string($value)) {
+                    throw new RuntimeException('Die Uhrzeiten der Sammelmail sind ungültig.');
                 }
-                $values[$key] = $value;
+                $times = array_map('trim', explode(',', $value));
+                foreach ($times as $time) {
+                    if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $time)) {
+                        throw new RuntimeException('Bitte gültige Uhrzeiten im Format HH:MM eingeben und mit Kommas trennen.');
+                    }
+                }
+                $times = array_values(array_unique($times));
+                sort($times);
+                $values[$key] = implode(', ', $times);
             } elseif ($key === 'view') {
                 if (!in_array($value, ['day', 'week'], true)) {
                     throw new RuntimeException('Die Kalenderansicht ist ungültig.');

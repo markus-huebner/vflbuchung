@@ -68,6 +68,9 @@ final class BookingNotificationService
 
         $now = new DateTimeImmutable('now', new DateTimeZone(self::TIME_ZONE));
         $impact = new DateTimeImmutable($impactAt, new DateTimeZone(self::TIME_ZONE));
+        if ($impact <= $now) {
+            return [];
+        }
         $digestAt = $this->nextDigestAt($now);
         $insert = $this->pdo->prepare(
             'INSERT INTO booking_notifications
@@ -120,6 +123,7 @@ final class BookingNotificationService
     public function processScheduled(): array
     {
         $this->recoverStaleClaims();
+        $this->cancelExpiredNotifications();
         $this->purgeExpiredDeliveries();
         $urgent = $this->dispatch('urgent');
         $forced = $this->dispatch('digest', true);
@@ -131,6 +135,7 @@ final class BookingNotificationService
     public function queueDigestNow(): int
     {
         $this->recoverStaleClaims();
+        $this->cancelExpiredNotifications();
         $statement = $this->pdo->prepare(
             "UPDATE booking_notifications SET force_delivery = 1, next_attempt_at = :now
              WHERE status = 'pending'"
@@ -177,9 +182,10 @@ final class BookingNotificationService
              FROM booking_notifications n
              LEFT JOIN booking_notification_digest_runs d
                ON d.recipient_id = n.recipient_id AND d.digest_date = :run_date
-             WHERE n.status IN ('pending', 'sending') ORDER BY n.recipient_id, n.id"
+             WHERE n.status IN ('pending', 'sending') AND n.impact_at > :now
+             ORDER BY n.recipient_id, n.id"
         );
-        $query->execute(['run_date' => $now->format('Y-m-d')]);
+        $query->execute(['run_date' => $now->format('Y-m-d'), 'now' => $now->format('Y-m-d H:i:s')]);
         $rows = $query->fetchAll(PDO::FETCH_ASSOC);
         $groups = [];
         $threshold = $this->urgencyThreshold($now)->format('Y-m-d H:i:s');
@@ -253,6 +259,7 @@ final class BookingNotificationService
              LEFT JOIN booking_notification_digest_runs d
                ON d.recipient_id = n.recipient_id AND d.digest_date = :run_date
              WHERE (n.status = 'pending' OR (n.status = 'sending' AND n.claimed_at <= :stale))
+               AND n.impact_at > :current_time
                AND (n.impact_at <= :threshold OR NOT EXISTS (
                    SELECT 1 FROM booking_notification_digest_runs d
                    WHERE d.recipient_id = n.recipient_id AND d.digest_date = :digest_date
@@ -268,6 +275,7 @@ final class BookingNotificationService
             'threshold' => $threshold,
             'digest_date' => $now->format('Y-m-d'),
             'run_date' => $now->format('Y-m-d'),
+            'current_time' => $now->format('Y-m-d H:i:s'),
         ]);
         $groups = ['urgent' => [], 'digest' => []];
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -292,8 +300,8 @@ final class BookingNotificationService
         $impact = new DateTimeImmutable((string) $row['impact_at'], $zone);
         $urgent = max($ready, $impact->setTimestamp($impact->getTimestamp() - $this->deliverySettings()['urgency_hours'] * 3600));
         $digest = max($ready, new DateTimeImmutable((string) $row['digest_at'], $zone));
-        if ($row['digest_run_status'] === 'sent' || $row['digest_run_sent_at'] !== null) {
-            $digest = max($digest, $now->setTime(0, 0)->modify('+1 day'));
+        if ($row['digest_run_sent_at'] !== null) {
+            $digest = max($digest, $this->nextDigestAt(new DateTimeImmutable((string) $row['digest_run_sent_at'], $zone)));
         } elseif ($row['digest_run_status'] === 'pending') {
             $digest = max($digest, new DateTimeImmutable((string) $row['digest_run_next_attempt_at'], $zone));
         }
@@ -337,9 +345,10 @@ final class BookingNotificationService
                 SELECT 1 FROM booking_notification_digest_runs d
                 WHERE d.recipient_id = booking_notifications.recipient_id
                   AND d.digest_date = :digest_date
-                  AND (d.status = 'sent' OR d.sent_at IS NOT NULL)
+                  AND d.sent_at >= :digest_slot
             )";
             $parameters['digest_date'] = $now->format('Y-m-d');
+            $parameters['digest_slot'] = $this->latestDigestAt($now)->format('Y-m-d H:i:s');
         }
         $statement = $this->pdo->prepare(
             "SELECT DISTINCT recipient_id FROM booking_notifications
@@ -368,6 +377,10 @@ final class BookingNotificationService
                 unset($row);
             }
             try {
+                $this->pdo->prepare(
+                    "UPDATE booking_notifications SET status = 'cancelled', claimed_at = NULL
+                     WHERE recipient_id = :recipient_id AND status = 'sending' AND impact_at <= :now"
+                )->execute(['recipient_id' => $recipientId, 'now' => $this->now()->format('Y-m-d H:i:s')]);
                 $activeRows = $this->pdo->prepare(
                     "SELECT id FROM booking_notifications WHERE recipient_id = :recipient_id AND status = 'sending'"
                 );
@@ -435,12 +448,13 @@ final class BookingNotificationService
             $statement = $this->pdo->prepare(
                 "SELECT * FROM booking_notifications
                  WHERE recipient_id = :recipient_id AND status = 'pending'
-                   AND next_attempt_at <= :now AND {$condition}
+                   AND next_attempt_at <= :now AND impact_at > :event_now AND {$condition}
                  ORDER BY id FOR UPDATE"
             );
             $parameters = [
                 'recipient_id' => $recipientId,
                 'now' => $now->format('Y-m-d H:i:s'),
+                'event_now' => $now->format('Y-m-d H:i:s'),
                 'threshold' => $threshold,
             ];
             if ($mode === 'digest' && !$force) {
@@ -546,7 +560,8 @@ final class BookingNotificationService
             $lookup->execute(['recipient_id' => $recipientId, 'digest_date' => $digestDate]);
             $run = $lookup->fetch(PDO::FETCH_ASSOC);
             if ($run === false
-                || (!$force && ($run['status'] === 'sent' || $run['sent_at'] !== null))
+                || (!$force && $run['sent_at'] !== null
+                    && $run['sent_at'] >= $this->latestDigestAt($now)->format('Y-m-d H:i:s'))
                 || ($run['status'] === 'sending' && $run['claimed_at'] !== null
                     && $run['claimed_at'] > $now->modify('-15 minutes')->format('Y-m-d H:i:s'))
                 || (!$force && $run['next_attempt_at'] > $nowText)) {
@@ -628,6 +643,20 @@ final class BookingNotificationService
             'now' => $now->format('Y-m-d H:i:s'),
             'stale' => $now->modify('-15 minutes')->format('Y-m-d H:i:s'),
         ]);
+    }
+
+    private function cancelExpiredNotifications(): void
+    {
+        $statement = $this->pdo->prepare(
+            "UPDATE booking_notifications n
+             LEFT JOIN booking_occurrences o ON o.id = n.target_occurrence_id
+             SET n.status = 'cancelled', n.claimed_at = NULL
+             WHERE n.status = 'pending' AND (n.impact_at <= :now OR (
+                 o.id IS NOT NULL AND o.starts_at <= UTC_TIMESTAMP()
+                 AND n.heading NOT IN ('Neue Änderungsanfrage', 'Änderungsanfrage geändert')
+             ))"
+        );
+        $statement->execute(['now' => $this->now()->format('Y-m-d H:i:s')]);
     }
 
     private function render(array $rows, string $mode, bool $preview = false): array
@@ -787,9 +816,32 @@ final class BookingNotificationService
 
     private function nextDigestAt(DateTimeImmutable $now): DateTimeImmutable
     {
-        [$hour, $minute] = array_map('intval', explode(':', $this->deliverySettings()['digest_time']));
-        $today = $now->setTime($hour, $minute);
-        return $now < $today ? $today : $today->modify('+1 day');
+        $next = null;
+        foreach ([$now, $now->modify('+1 day')] as $day) {
+            foreach (explode(', ', $this->deliverySettings()['digest_time']) as $time) {
+                [$hour, $minute] = array_map('intval', explode(':', $time));
+                $candidate = $day->setTime($hour, $minute);
+                if ($candidate > $now && ($next === null || $candidate < $next)) {
+                    $next = $candidate;
+                }
+            }
+        }
+        return $next ?? throw new \RuntimeException('Der nächste Sammelzeitpunkt konnte nicht ermittelt werden.');
+    }
+
+    private function latestDigestAt(DateTimeImmutable $now): DateTimeImmutable
+    {
+        $latest = null;
+        foreach ([$now->modify('-1 day'), $now] as $day) {
+            foreach (explode(', ', $this->deliverySettings()['digest_time']) as $time) {
+                [$hour, $minute] = array_map('intval', explode(':', $time));
+                $candidate = $day->setTime($hour, $minute);
+                if ($candidate <= $now && ($latest === null || $candidate > $latest)) {
+                    $latest = $candidate;
+                }
+            }
+        }
+        return $latest ?? throw new \RuntimeException('Der letzte Sammelzeitpunkt konnte nicht ermittelt werden.');
     }
 
     private function now(): DateTimeImmutable

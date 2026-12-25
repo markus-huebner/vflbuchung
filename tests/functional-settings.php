@@ -69,6 +69,8 @@ foreach ([
     ['booking', $booking + ['durations' => ['unknown' => '100']]],
     ['calendar', ['view' => 'day', 'start_hour' => 20, 'end_hour' => 10]],
     ['notifications', ['digest_time' => '25:00', 'urgency_hours' => 48]],
+    ['notifications', ['digest_time' => '09:00,', 'urgency_hours' => 48, 'retention_days' => 180]],
+    ['notifications', ['digest_time' => '', 'urgency_hours' => 48, 'retention_days' => 180]],
 ] as [$group, $input]) {
     try {
         $settings->save($group, $input);
@@ -112,6 +114,43 @@ $newId = (int) $pdo->lastInsertId();
 $newTime = $pdo->query("SELECT digest_at FROM booking_notifications WHERE id = $newId")->fetchColumn();
 checkSettings($pdo->query("SELECT digest_at FROM booking_notifications WHERE id = $oldId")->fetchColumn() === $oldTime
     && substr((string) $newTime, 11) === '09:35:00', 'Only new digest entries should use the new time.');
+$settings->save('notifications', ['digest_time' => '16:00, 09:00,16:00', 'urgency_hours' => 24, 'retention_days' => 180]);
+checkSettings($settings->get('notifications')['digest_time'] === '09:00, 16:00',
+    'Digest times must be sorted and duplicates removed.');
+$service = new BookingNotificationService($pdo, $mailer, $config);
+$service->notify($recipient, 'Mehrere Uhrzeiten', 'Mehrere Uhrzeiten', 'pitch', 'Test', $future);
+$nextDigest = $pdo->query('SELECT digest_at FROM booking_notifications WHERE id = ' . (int) $pdo->lastInsertId())->fetchColumn();
+$now = new DateTimeImmutable('now', new DateTimeZone('Europe/Berlin'));
+$expected = $now->setTime(9, 0);
+if ($expected <= $now) {
+    $expected = $now->setTime(16, 0);
+    if ($expected <= $now) {
+        $expected = $now->modify('+1 day')->setTime(9, 0);
+    }
+}
+checkSettings($nextDigest === $expected->format('Y-m-d H:i:s'), 'The next configured digest time must be used.');
+$settings->save('notifications', ['digest_time' => '02:30, 03:00', 'urgency_hours' => 24, 'retention_days' => 180]);
+$dstService = new BookingNotificationService($pdo, $mailer, $config);
+$nextSlot = new ReflectionMethod(BookingNotificationService::class, 'nextDigestAt');
+$latestSlot = new ReflectionMethod(BookingNotificationService::class, 'latestDigestAt');
+checkSettings($nextSlot->invoke($dstService, new DateTimeImmutable('2027-03-28 01:59:00', new DateTimeZone('Europe/Berlin')))
+        ->format('H:i') === '03:00'
+    && $latestSlot->invoke($dstService, new DateTimeImmutable('2027-03-28 03:45:00', new DateTimeZone('Europe/Berlin')))
+        ->format('H:i') === '03:30',
+    'Digest slots must remain chronologically ordered when daylight saving time skips an hour.');
+$pastCount = (int) $pdo->query('SELECT COUNT(*) FROM booking_notifications')->fetchColumn();
+$service->notify($recipient, 'Vergangen', 'Vergangen', 'pitch', 'Test', $now->modify('-1 minute')->format('Y-m-d H:i:s'));
+checkSettings((int) $pdo->query('SELECT COUNT(*) FROM booking_notifications')->fetchColumn() === $pastCount,
+    'Notifications for started events must not be queued.');
+$service->notify($recipient, 'Abgelaufen', 'Abgelaufen', 'pitch', 'Test', $now->modify('+1 hour')->format('Y-m-d H:i:s'));
+$expiredId = (int) $pdo->lastInsertId();
+$pdo->prepare('UPDATE booking_notifications SET impact_at = ? WHERE id = ?')
+    ->execute([$now->modify('-1 minute')->format('Y-m-d H:i:s'), $expiredId]);
+$service->processScheduled();
+checkSettings($pdo->query("SELECT status FROM booking_notifications WHERE id = $expiredId")->fetchColumn() === 'cancelled'
+    && $mailer->messages === [], 'Queued notifications must not be sent after an event starts.');
+$settings->save('notifications', ['digest_time' => '09:35', 'urgency_hours' => 24, 'retention_days' => 180]);
+$service = new BookingNotificationService($pdo, $mailer, $config);
 $urgent = (new DateTimeImmutable('now', new DateTimeZone('Europe/Berlin')))->modify('+25 hours')->format('Y-m-d H:i:s');
 $service->notify($recipient, 'Nicht dringend', 'Nicht dringend', 'pitch', 'Test', $urgent);
 checkSettings($mailer->messages === [], 'Configured urgency must prevent premature immediate mail.');

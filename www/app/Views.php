@@ -1836,7 +1836,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             ],
             'notifications' => [
                 'Benachrichtigungen',
-                'digest_time' => ['Sammelmail ab', 'time'],
+                'digest_time' => ['Sammelmail ab (Uhrzeiten)', 'times'],
                 'urgency_hours' => ['Dringlichkeitsfrist (Stunden)', 1, 720],
                 'retention_days' => ['Aufbewahrung versandter Buchungsmails (Tage)', 1, 3650],
             ],
@@ -1854,7 +1854,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . '<input type="hidden" name="group" value="' . Security::escape($group) . '">';
         if ($group === 'notifications') {
-            $html .= '<p>Die Uhrzeit gilt für neu vorgemerkte Sammelmails. Die Dringlichkeitsfrist gilt auch für bereits vorgemerkte Nachrichten. Versandte Buchungsmails werden nach Ablauf der Aufbewahrungsfrist vom Scheduler gelöscht.</p>';
+            $html .= '<p>Die Uhrzeiten gelten für neu vorgemerkte Sammelmails. Die Dringlichkeitsfrist gilt auch für bereits vorgemerkte Nachrichten. Versandte Buchungsmails werden nach Ablauf der Aufbewahrungsfrist vom Scheduler gelöscht.</p>';
         } elseif ($group === 'calendar') {
             $html .= '<p>Termine außerhalb des Standardzeitraums bleiben sichtbar.</p>';
         } else {
@@ -1886,9 +1886,13 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                             . '>' . Security::escape($text) . '</option>';
                     }
                     $html .= '</select>';
+                } elseif ($key === 'digest_time') {
+                    $html .= '<input class="form-control" id="setting-digest_time" name="digest_time" type="text"'
+                        . ' value="' . Security::escape($value) . '" required aria-describedby="digest-time-help">'
+                        . '<div id="digest-time-help" class="form-text">Uhrzeiten im Format HH:MM, durch Kommas getrennt, z. B. 09:00, 16:00.</div>';
                 } else {
-                    $type = $key === 'digest_time' ? 'time' : 'number';
-                    $limits = $type === 'number' ? ' min="' . $min . '" max="' . $max . '" step="1"' : '';
+                    $type = 'number';
+                    $limits = ' min="' . $min . '" max="' . $max . '" step="1"';
                     $html .= '<input class="form-control" id="setting-' . $key . '" name="' . $key . '" type="'
                         . $type . '"' . $limits . ' value="' . Security::escape($value) . '" required>';
                 }

@@ -96,6 +96,8 @@ final class BookingService
             );
             $occurrenceNo = 0;
             $firstOccurrenceId = 0;
+            $futureOccurrenceIds = [];
+            $notificationNow = new DateTimeImmutable('now', new DateTimeZone('UTC'));
             foreach ($occurrences as $occurrence) {
                 $startsAt = Recurrence::toDatabase($occurrence['start']);
                 $endsAt = Recurrence::toDatabase($occurrence['end']);
@@ -109,6 +111,9 @@ final class BookingService
                 $occurrenceId = (int) $this->pdo->lastInsertId();
                 if ($firstOccurrenceId === 0) {
                     $firstOccurrenceId = $occurrenceId;
+                }
+                if ($occurrence['start'] > $notificationNow) {
+                    $futureOccurrenceIds[] = $occurrenceId;
                 }
 
                 foreach ($resourceIds as $resourceId) {
@@ -141,20 +146,21 @@ final class BookingService
             $timings['storage'] = (hrtime(true) - $phaseStart) / 1e6;
         }
         $phaseStart = hrtime(true);
-        if ($isTrainer) {
-            $mailErrors = $this->notifyApprovers('created', $firstOccurrenceId);
-        } else {
-            $mailErrors = [];
-            $details = $this->requestNotificationDetails($firstOccurrenceId);
+        $mailErrors = [];
+        if ($futureOccurrenceIds !== []) {
+            $firstFutureId = $futureOccurrenceIds[0];
+            $details = $this->requestNotificationDetails($firstFutureId);
             if ($details !== null) {
-                $details['affected_count'] = count($occurrences);
-                $mailErrors = $this->notifyTeamTrainers(
-                    $details,
-                    'Neuer Termin angelegt',
-                    $this->bookingNoticeBody($details, 'Ein Termin wurde für deine Mannschaft angelegt.'),
-                    $occurrences[0]['start']->format('Y-m-d H:i:s'),
-                    $firstOccurrenceId
-                );
+                $details = $this->notificationSeriesDetails($details, count($futureOccurrenceIds));
+                $mailErrors = $isTrainer
+                    ? $this->notifyApprovers('created', $firstFutureId, $details)
+                    : $this->notifyTeamTrainers(
+                        $details,
+                        'Neuer Termin angelegt',
+                        $this->bookingNoticeBody($details, 'Ein Termin wurde für deine Mannschaft angelegt.'),
+                        (string) $details['starts_at'],
+                        $firstFutureId
+                    );
             }
         }
         if ($timings !== null) {
@@ -854,10 +860,10 @@ final class BookingService
                 $this->refreshOccurrenceStatus((int) $assignment['occurrence_id']);
                 if (!array_key_exists($groupId, $affectedGroups)) {
                     $queuedByGroup[$groupId] = $this->pendingRequestNotifications($groupId);
-                    $affectedGroups[$groupId] = $this->requestNotificationDetails(
-                        (int) $assignment['occurrence_id']
-                    );
+                    $affectedGroups[$groupId] = [];
                 }
+                $affectedGroups[$groupId][(int) $assignment['occurrence_id']] =
+                    $this->requestNotificationDetails((int) $assignment['occurrence_id']);
             }
 
             $this->pdo->commit();
@@ -868,7 +874,8 @@ final class BookingService
             throw $exception;
         }
 
-        foreach ($affectedGroups as $groupId => $details) {
+        foreach ($affectedGroups as $groupId => $occurrences) {
+            $details = $this->futureNotificationDetails($occurrences);
             $result['mail_errors'] = array_merge(
                 $result['mail_errors'],
                 $this->refreshPendingRequestNotifications([$groupId], $queuedByGroup[$groupId])
@@ -930,8 +937,10 @@ final class BookingService
                 $groupId = (int) $details['group_id'];
                 if (!array_key_exists($groupId, $groups)) {
                     $queuedByGroup[$groupId] = $this->pendingRequestNotifications($groupId);
-                    $groups[$groupId] = $this->requestNotificationDetails((int) $details['occurrence_id']);
+                    $groups[$groupId] = [];
                 }
+                $groups[$groupId][(int) $details['occurrence_id']] =
+                    $this->requestNotificationDetails((int) $details['occurrence_id']);
             }
             $this->pdo->commit();
         } catch (Throwable $exception) {
@@ -942,7 +951,8 @@ final class BookingService
         }
 
         $mailErrors = [];
-        foreach ($groups as $groupId => $details) {
+        foreach ($groups as $groupId => $occurrences) {
+            $details = $this->futureNotificationDetails($occurrences);
             $mailErrors = array_merge(
                 $mailErrors,
                 $this->refreshPendingRequestNotifications([$groupId], $queuedByGroup[$groupId])
@@ -1052,13 +1062,12 @@ final class BookingService
                 $this->refreshPendingRequestNotifications([$groupId], $queued)
             );
         }
-        $details = reset($notificationDetails);
-        if ($details === false || $details === null) {
+        $details = $this->futureNotificationDetails($notificationDetails);
+        if ($details === null) {
             return $mailErrors;
         }
 
-        $firstOccurrenceId = (int) array_key_first($notificationDetails);
-        $details['affected_count'] = count($notificationDetails);
+        $firstOccurrenceId = (int) $details['id'];
 
         return array_merge(
             $mailErrors,
@@ -1201,7 +1210,6 @@ final class BookingService
             if ($details === null || $details['status'] !== 'confirmed') {
                 throw new RuntimeException('Die bestätigte Buchung wurde inzwischen geändert.');
             }
-            $mailDetails = $this->requestNotificationDetails((int) $details['occurrence_id']);
             if ($scope === 'future') {
                 $occurrenceQuery = $this->pdo->prepare(
                     'SELECT id FROM booking_occurrences
@@ -1216,6 +1224,11 @@ final class BookingService
             } else {
                 $occurrenceIds = [(int) $details['occurrence_id']];
             }
+            $mailOccurrences = [];
+            foreach ($occurrenceIds as $id) {
+                $mailOccurrences[] = $this->requestNotificationDetails($id);
+            }
+            $mailDetails = $this->futureNotificationDetails($mailOccurrences);
             foreach ($occurrenceIds as $occurrenceId) {
                 $this->notifications->cancelPendingActionNotifications($occurrenceId);
             }
@@ -1250,7 +1263,7 @@ final class BookingService
         }
 
         $mailErrors = $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
-            array_merge($mailDetails, ['affected_count' => count($occurrenceIds)]),
+            $mailDetails,
             'Buchung gelöscht'
         );
         if ($mailDetails !== null) {
@@ -1258,7 +1271,7 @@ final class BookingService
                 $mailDetails,
                 'Buchung storniert',
                 $this->bookingNoticeBody(
-                    array_merge($mailDetails, ['affected_count' => count($occurrenceIds)]),
+                    $mailDetails,
                     'Die Buchung wurde storniert.'
                 ),
                 (string) $mailDetails['starts_at'],
@@ -1356,12 +1369,9 @@ final class BookingService
             if ($details === null || $details['status'] !== 'confirmed' || $details['event_type'] === 'bus') {
                 throw new RuntimeException('Die bestätigte Kabinenbelegung wurde nicht gefunden.');
             }
-            $mailDetails = $this->requestNotificationDetails($occurrenceId);
-            if ($mailDetails !== null) {
-                $cabin = $this->pdo->prepare('SELECT name FROM resources WHERE id = :id');
-                $cabin->execute(['id' => $cabinId]);
-                $mailDetails['cabin_names'] = (string) $cabin->fetchColumn();
-            }
+            $cabin = $this->pdo->prepare('SELECT name FROM resources WHERE id = :id');
+            $cabin->execute(['id' => $cabinId]);
+            $cabinName = (string) $cabin->fetchColumn();
             $this->pdo->prepare('SELECT id FROM booking_groups WHERE id = :id FOR UPDATE')
                 ->execute(['id' => $details['group_id']]);
             $occurrences = $this->occurrencesForScope(
@@ -1372,12 +1382,20 @@ final class BookingService
                 'DELETE FROM booking_cabin_assignments WHERE occurrence_id = :occurrence_id AND cabin_id = :cabin_id'
             );
             $deleted = 0;
+            $mailOccurrences = [];
             foreach ($occurrences as $selectedOccurrenceId) {
                 $delete->execute(['occurrence_id' => $selectedOccurrenceId, 'cabin_id' => $cabinId]);
                 $deleted += $delete->rowCount();
+                if ($delete->rowCount() > 0) {
+                    $mailOccurrences[] = $this->requestNotificationDetails($selectedOccurrenceId);
+                }
             }
             if ($deleted === 0) {
                 throw new RuntimeException('Die Kabine ist dieser Buchung nicht zugeordnet.');
+            }
+            $mailDetails = $this->futureNotificationDetails($mailOccurrences);
+            if ($mailDetails !== null) {
+                $mailDetails['cabin_names'] = $cabinName;
             }
             $this->pdo->commit();
         } catch (Throwable $exception) {
@@ -1389,7 +1407,7 @@ final class BookingService
 
         return ['cancelled' => $deleted, 'mail_attempted' => trim((string) ($mailDetails['requester_email'] ?? '')) !== '',
             'mail_errors' => $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
-            array_merge($mailDetails, ['affected_count' => $deleted]), 'Kabine entfernt'
+            $mailDetails, 'Kabine entfernt'
         )];
     }
 
@@ -1991,15 +2009,21 @@ final class BookingService
                         break;
                     }
                 }
-                $proposed['starts_at'] = Recurrence::toDatabase($input['start']);
-                $proposed['ends_at'] = Recurrence::toDatabase($input['end']);
+                $futureSchedule = array_values(array_filter(
+                    $schedule,
+                    static fn(array $occurrence): bool => $occurrence['start'] > new DateTimeImmutable('now', new DateTimeZone('UTC'))
+                ));
+                $firstProposed = $futureSchedule[0] ?? $schedule[0];
+                $proposed['starts_at'] = Recurrence::toDatabase($firstProposed['start']);
+                $proposed['ends_at'] = Recurrence::toDatabase($firstProposed['end']);
                 $proposed['game_start_time'] = $input['details']['game_start_time'];
                 $proposed['resource_names'] = implode(', ', array_column($locked, 'name'));
                 $proposed['recurrence_rule'] = $input['rule'] === null
                     ? null : json_encode($input['rule'], JSON_THROW_ON_ERROR);
-                $proposed['affected_count'] = count($schedule);
-                $details['proposed_changes'] = $this->requestEmailDetails($proposed, false)['text'];
-                $details['impact_at'] = min($details['starts_at'], $proposed['starts_at']);
+                $proposed = $this->notificationSeriesDetails($proposed, count($futureSchedule));
+                $proposed['proposed_changes'] = $this->requestEmailDetails($proposed, false)['text'];
+                $proposed['impact_at'] = $proposed['starts_at'];
+                $details = $proposed;
             }
             $this->pdo->commit();
         } catch (Throwable $exception) {
@@ -2228,8 +2252,6 @@ final class BookingService
             ));
         } elseif ($approve && $beforeDetails !== null && $details !== null
             && $this->notificationDetailsChanged($beforeDetails, $details)) {
-            $beforeStart = new DateTimeImmutable((string) $beforeDetails['starts_at'], new DateTimeZone('Europe/Berlin'));
-            $afterStart = new DateTimeImmutable((string) $details['starts_at'], new DateTimeZone('Europe/Berlin'));
             $changeSummary = $this->bookingChangeSummary([['before' => $beforeDetails, 'after' => $details]]);
             $details['previous_team_name'] = $beforeDetails['team_name'] ?? '';
             $mailErrors = array_merge($mailErrors, $this->notifyTeamTrainers(
@@ -2241,7 +2263,7 @@ final class BookingService
                     false,
                     [['Änderungen', $changeSummary]]
                 ),
-                min($beforeStart, $afterStart)->format('Y-m-d H:i:s'),
+                (string) $details['starts_at'],
                 isset($details['id']) ? (int) $details['id'] : null,
                 (int) ($details['requester_id'] ?? 0)
             ));
@@ -2697,31 +2719,34 @@ final class BookingService
         if ($notificationBefore !== null && $updated !== []) {
             $changes = [];
             $impactTimes = [];
+            $nowUtc = gmdate('Y-m-d H:i:s');
             foreach ($notificationBeforeOccurrences as $id => $before) {
                 $after = isset($updated[$id]) ? $this->requestNotificationDetails((int) $id) : null;
                 if ($after !== null && !$this->notificationDetailsChanged($before, $after)) {
                     continue;
                 }
-                $changes[] = ['before' => $before, 'after' => $after];
-                $impactTimes[] = (string) ($before['starts_at'] ?? '');
-                if ($after !== null) {
-                    $impactTimes[] = (string) $after['starts_at'];
+                $impact = (string) (($after ?? $before)['starts_at'] ?? '');
+                if ($impact <= $nowUtc) {
+                    continue;
                 }
+                $changes[] = ['before' => $before, 'after' => $after];
+                $impactTimes[] = $impact;
             }
             foreach (array_keys($updated) as $id) {
                 if (isset($notificationBeforeOccurrences[$id])) {
                     continue;
                 }
                 $after = $this->requestNotificationDetails((int) $id);
-                if ($after !== null) {
+                if ($after !== null && (string) $after['starts_at'] > $nowUtc) {
                     $changes[] = ['before' => null, 'after' => $after];
                     $impactTimes[] = (string) $after['starts_at'];
                 }
             }
             if ($changes !== []) {
                 $changeSummary = $this->bookingChangeSummary($changes);
-                $notificationAfter = $changes[0]['after'] ?? $notificationBefore;
-                $notificationAfter['previous_team_name'] = $notificationBefore['team_name'];
+                $notificationAfter = $changes[0]['after'] ?? $changes[0]['before'];
+                $notificationAfter = $this->notificationSeriesDetails($notificationAfter, count($changes));
+                $notificationAfter['previous_team_name'] = $changes[0]['before']['team_name'] ?? $notificationAfter['team_name'];
                 $notificationDelivery = [
                     'details' => $notificationAfter,
                     'heading' => 'Buchung geändert',
@@ -3443,6 +3468,41 @@ final class BookingService
         return $details === false ? null : $details;
     }
 
+    private function notificationSeriesDetails(array $details, int $count): array
+    {
+        $details['affected_count'] = $count;
+        if ($count === 1) {
+            $details['recurrence_rule'] = null;
+        } elseif (!empty($details['recurrence_rule'])) {
+            $rule = json_decode($details['recurrence_rule'], true, 512, JSON_THROW_ON_ERROR);
+            if (($rule['limit_type'] ?? '') === 'count') {
+                $rule['count'] = $count;
+                $details['recurrence_rule'] = json_encode($rule, JSON_THROW_ON_ERROR);
+            }
+        }
+        return $details;
+    }
+
+    private function futureNotificationDetails(array $occurrences): ?array
+    {
+        $now = gmdate('Y-m-d H:i:s');
+        $future = array_values(array_filter(
+            $occurrences,
+            static fn(?array $details): bool => $details !== null && $details['starts_at'] > $now
+        ));
+        if ($future === []) {
+            return null;
+        }
+        usort($future, static fn(array $a, array $b): int => strcmp($a['starts_at'], $b['starts_at']));
+        return $this->notificationSeriesDetails($future[0], count($future));
+    }
+
+    private function notificationImpactAt(string $utc): string
+    {
+        return Recurrence::fromDatabase($utc)
+            ->setTimezone(new DateTimeZone('Europe/Berlin'))->format('Y-m-d H:i:s');
+    }
+
     private function notificationDetailsChanged(array $before, array $after): bool
     {
         foreach ([
@@ -3621,7 +3681,7 @@ final class BookingService
                      FROM booking_resource_assignments a
                      WHERE a.occurrence_id = o.id AND a.status = 'pending') AS pending_resources
              FROM booking_occurrences o
-             WHERE o.group_id = :group_id AND EXISTS (
+             WHERE o.group_id = :group_id AND o.starts_at > UTC_TIMESTAMP() AND EXISTS (
                  SELECT 1 FROM booking_resource_assignments a
                  WHERE a.occurrence_id = o.id AND a.status = 'pending'
              ) ORDER BY o.starts_at, o.id"
@@ -3638,7 +3698,7 @@ final class BookingService
             if ($details === null) {
                 continue;
             }
-            $details['affected_count'] = count($occurrenceIds);
+            $details = $this->notificationSeriesDetails($details, count($occurrenceIds));
             $matchesRule = false;
             if (count($occurrenceIds) > 1 && !empty($details['recurrence_rule'])) {
                 $rule = json_decode($details['recurrence_rule'], true, 512, JSON_THROW_ON_ERROR);
@@ -3747,7 +3807,7 @@ final class BookingService
                     $heading,
                     $icon,
                     $body,
-                    $impactAt,
+                    $this->notificationImpactAt($impactAt),
                     $targetOccurrenceId
                 ));
             } catch (Throwable $exception) {
@@ -3912,7 +3972,7 @@ final class BookingService
                     $label['heading'],
                     $icon,
                     $body,
-                    (string) ($details['impact_at'] ?? $details['starts_at']),
+                    $this->notificationImpactAt((string) ($details['impact_at'] ?? $details['starts_at'])),
                     $targetOccurrenceId,
                     in_array($action, ['created', 'updated'], true),
                     $deliverySchedules[(int) $recipient['id']] ?? null
@@ -3985,7 +4045,7 @@ final class BookingService
                 $details, $label['message'], ($details['requester_status'] ?? '') === 'active',
                 $reason === '' ? [] : [['Begründung', $reason]]
             ),
-            (string) $details['starts_at'],
+            $this->notificationImpactAt((string) $details['starts_at']),
             in_array($state, ['freigegeben', 'abgelehnt'], true) && isset($details['id'])
                 ? (int) $details['id'] : null
         );
@@ -4017,7 +4077,7 @@ final class BookingService
                 ($details['requester_status'] ?? '') === 'active',
                 [['Änderungen', (string) ($change['requester_body'] ?? $change['body'])]]
             ),
-            (string) $change['impact_at'],
+            $this->notificationImpactAt((string) $change['impact_at']),
             $change['target_occurrence_id']
         );
     }
