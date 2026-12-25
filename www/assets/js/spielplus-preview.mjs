@@ -37,13 +37,17 @@ export function initSpielplusPreview(root) {
     if (all) updateCheckbox(all, selectable);
     for (const game of games) {
       const row = game.closest('tr');
-      const missing = row.dataset.spielplusHasPitches !== '1';
+      const missingPitches = row.dataset.spielplusHasPitches !== '1';
+      const missingTeam = row.dataset.spielplusHasTeam !== '1';
+      const missing = missingPitches || missingTeam;
       const changed = row.dataset.spielplusChanged === '1';
       row.classList.toggle('spielplus-skipped', game.disabled || (game.checked && missing));
       row.classList.toggle('spielplus-changed', changed && !(game.checked && missing));
       row.classList.toggle('spielplus-selected', !changed && game.checked && !missing);
       row.classList.toggle('spielplus-unselected', !changed && !game.checked && !game.disabled);
-      row.querySelector('[data-spielplus-status]').textContent = game.checked && missing ? 'Platzzuordnung fehlt' : '';
+      row.querySelector('[data-spielplus-status]').textContent = !game.checked ? ''
+        : missingTeam && missingPitches ? 'Mannschafts- und Platzzuordnung fehlen'
+          : missingTeam ? 'Mannschaftszuordnung fehlt' : missingPitches ? 'Platzzuordnung fehlt' : '';
     }
     for (const team of teamSelections) {
       updateCheckbox(team, selectable.filter(game => game.dataset.spielplusGame === team.dataset.spielplusTeamSelect));
@@ -97,7 +101,7 @@ export function initSpielplusPreview(root) {
       const names = inputs.filter(input => input.checked).map(input => input.dataset.spielplusPitchName);
       const list = mapping.querySelector('[data-spielplus-pitch-list]');
       mapping.querySelector('[data-spielplus-pitch-cell]').classList.toggle('spielplus-missing', names.length === 0);
-      list.replaceChildren(...(names.length ? names : ['Noch nicht zugeordnet']).map(name => {
+      list.replaceChildren(...(names.length ? names : ['Keine Zuordnung']).map(name => {
         const item = root.createElement('li');
         item.textContent = name;
         return item;
@@ -110,6 +114,9 @@ export function initSpielplusPreview(root) {
       for (const row of root.querySelectorAll('[data-spielplus-preview-row]')) {
         if (row.dataset.spielplusPreviewRow === key) {
           row.dataset.spielplusHasPitches = names.length ? '1' : '0';
+          row.dataset.spielplusHasTeam = internalName.value ? '1' : '0';
+          const teamCell = row.querySelector('[data-spielplus-game-team]');
+          if (teamCell) teamCell.textContent = internalName.value ? internalName.selectedOptions[0].textContent : 'Keine Zuordnung';
           const preview = previews[row.dataset.spielplusRowIndex];
           if (preview) {
             const details = root.getElementById(`spielplus-preview-${row.dataset.spielplusRowIndex}`);
@@ -123,8 +130,9 @@ export function initSpielplusPreview(root) {
       mapping.querySelector('[data-spielplus-warmup-label]').textContent = savedWarmup;
       mapping.querySelector('[data-spielplus-duration-label]').textContent = savedDuration;
       mapping.querySelector('[data-spielplus-duration-cell]').classList.toggle('spielplus-missing', savedDuration === '');
-      mapping.querySelector('[data-spielplus-internal-label]').textContent =
-        internalName.selectedOptions[0]?.textContent ?? 'Keine Zuordnung';
+      const internalLabel = mapping.querySelector('[data-spielplus-internal-label]');
+      internalLabel.textContent = internalName.selectedOptions[0]?.textContent ?? 'Keine Zuordnung';
+      internalLabel.classList.toggle('spielplus-missing', internalName.value === '');
       updateSelection();
     };
 

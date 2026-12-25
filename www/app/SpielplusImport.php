@@ -482,15 +482,19 @@ final class SpielplusImport
         return $previews;
     }
 
-    private function validateTeam(mixed $teamId): void
+    private function validateTeam(mixed $teamId, bool $required = false, bool $forUpdate = false): void
     {
         if ($teamId === '') {
+            if ($required) {
+                throw new RuntimeException('Bitte ordne jeder ausgewählten Mannschaft eine aktive Vereinsmannschaft zu.');
+            }
             return;
         }
         if (!is_string($teamId) || !ctype_digit($teamId) || (int) $teamId < 1 || (string) (int) $teamId !== $teamId) {
             throw new RuntimeException('Bitte wähle eine gültige aktive Mannschaft aus.');
         }
-        $statement = $this->pdo->prepare('SELECT 1 FROM teams WHERE id = ? AND is_active = 1');
+        $statement = $this->pdo->prepare('SELECT 1 FROM teams WHERE id = ? AND is_active = 1'
+            . ($forUpdate ? ' FOR UPDATE' : ''));
         $statement->execute([$teamId]);
         if ($statement->fetchColumn() === false) {
             throw new RuntimeException('Bitte wähle eine gültige aktive Mannschaft aus.');
@@ -527,7 +531,7 @@ final class SpielplusImport
         }
         $teams = $this->mappings($selectedRows);
         foreach ($teams as $key => &$team) {
-            $this->validateTeam($team['team_id']);
+            $this->validateTeam($team['team_id'], true);
             $ids = $mapping[$key] ?? [];
             if (!is_array($ids)) {
                 throw new RuntimeException('Die Platzauswahl ist ungültig.');
@@ -552,6 +556,7 @@ final class SpielplusImport
         $this->pdo->beginTransaction();
         try {
             foreach ($teams as $key => $team) {
+                $this->validateTeam($team['team_id'], true, true);
                 $this->storeMapping($key, $team['ids'], $team['warmup'], $team['duration'],
                     $team['has_team_setting'] ? $team['team_id'] : null);
             }

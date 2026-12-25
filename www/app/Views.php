@@ -119,7 +119,7 @@ final class Views
     {
         $escape = static fn(string $value): string => Security::escape($value);
         $html = '<section class="panel-card p-4"><h1 class="h3">SpielPlus-Import</h1>'
-            . '<p>SpielPlus-CSV auswählen und vor dem Import alle Spiele und die Platzzuordnung prüfen.</p>'
+            . '<p>SpielPlus-CSV auswählen und vor dem Import alle Spiele sowie die Mannschafts- und Platzzuordnung prüfen.</p>'
             . '<form method="post" action="/?action=spielplus-preview" enctype="multipart/form-data">'
             . '<input type="hidden" name="_csrf" value="' . $escape($csrf) . '">'
             . '<label class="form-label" for="spielplan">SpielPlus-Datei (maximal 2 MB)</label>'
@@ -144,7 +144,7 @@ final class Views
         }
         if ($mapping !== []) {
             $html .= '<h3 class="h5">Platzzuordnung nach Mannschaft</h3>'
-                . '<p>Wähle optional eine Mannschaft und mindestens einen Platz je SpielPlus-Mannschaft. Änderungen werden sofort und sitzungsübergreifend gespeichert.</p>'
+                . '<p>Ordne für jedes ausgewählte Spiel eine aktive Mannschaft und mindestens einen Platz zu. Änderungen werden sofort und sitzungsübergreifend gespeichert.</p>'
                 . '<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Mannschaftsart</th>'
                 . '<th>Mannschaft (SpielPlus)</th><th>Zugeordnete Mannschaft</th><th>Zugeordnete Plätze</th><th>Warm-up</th><th>Spieldauer</th><th>Spiele auswählen</th><th>Aktion</th></tr></thead><tbody>';
             foreach ($mapping as $key => $team) {
@@ -156,12 +156,14 @@ final class Views
                     }
                 }
                 $html .= '<tr data-spielplus-mapping="' . $escape($key) . '"><td>' . $escape($team['age'])
-                    . '</td><td>' . $escape($team['team']) . '</td><td data-spielplus-internal-label>'
+                    . '</td><td>' . $escape($team['team']) . '</td><td'
+                    . ($team['team_id'] === '' || !$team['team_valid'] ? ' class="spielplus-missing"' : '')
+                    . ' data-spielplus-internal-label>'
                     . $escape($team['team_id'] === '' ? 'Keine Zuordnung' : ($team['team_valid'] ? $team['internal_name'] : 'Mannschaft nicht verfügbar'))
                     . '</td><td' . ($names === [] ? ' class="spielplus-missing"' : '')
                     . ' data-spielplus-pitch-cell><ul class="list-unstyled mb-0" data-spielplus-pitch-list>';
                 if ($names === []) {
-                    $html .= '<li>Noch nicht zugeordnet</li>';
+                    $html .= '<li>Keine Zuordnung</li>';
                 } else {
                     foreach ($names as $name) {
                         $html .= '<li>' . $escape($name) . '</li>';
@@ -252,8 +254,8 @@ final class Views
             $eligible = $row['status'] === 'Importieren' || $changed;
             $key = SpielplusImport::teamKey($row['Heimmannschaft'], $row['Mannschaftsart']);
             $team = $mapping[$key] ?? null;
-            $assignedTeam = $team === null || ($team['team_id'] ?? '') === ''
-                ? '–' : (!empty($team['team_valid']) ? $team['internal_name'] : 'Mannschaft nicht verfügbar');
+            $assignedTeam = $team === null ? '–' : (($team['team_id'] ?? '') === ''
+                ? 'Keine Zuordnung' : (!empty($team['team_valid']) ? $team['internal_name'] : 'Mannschaft nicht verfügbar'));
             $pitchOnly = isset($row['changes']['Plätze']) && count($row['changes']) === 1;
             $titleTruncated = !$pitchOnly && SpielplusImport::titleTruncated($row, $mapping[$key] ?? null);
             $names = [];
@@ -263,13 +265,16 @@ final class Views
                 }
             }
             $missingPitches = $eligible && $names === [];
+            $missingTeam = $eligible && ($team === null || ($team['team_id'] ?? '') === '' || empty($team['team_valid']));
             $checked = $eligible && ($selection === null || in_array((string) $index, $selection, true));
-            $color = !$eligible || ($checked && $missingPitches)
+            $missingMapping = $missingTeam || $missingPitches;
+            $color = !$eligible || ($checked && $missingMapping)
                 ? 'spielplus-skipped' : ($changed ? 'spielplus-changed' : ($checked ? 'spielplus-selected' : 'spielplus-unselected'));
             $html .= '<tr class="' . $color . '"'
                 . ($filterCategory !== null ? ' data-spielplus-category="' . $filterCategory . '"' : '')
                 . ($eligible ? ' data-spielplus-preview-row="' . $escape($key) . '" data-spielplus-row-index="' . $escape((string) $index)
                     . '" data-spielplus-has-pitches="' . ($missingPitches ? '0' : '1')
+                    . '" data-spielplus-has-team="' . ($missingTeam ? '0' : '1')
                     . '" data-spielplus-changed="' . ($changed ? '1' : '0') . '"' : '') . '>';
             $label = 'Spiel ' . $row['Heimmannschaft'] . ' / ' . $row['Gastmannschaft']
                 . ' am ' . $row['Spieldatum'] . ' um ' . $row['Uhrzeit'] . ' importieren';
@@ -280,13 +285,15 @@ final class Views
             foreach (['Spieldatum', 'Uhrzeit', 'Heimmannschaft (SpielPlus)', 'Mannschaft', 'Gastmannschaft',
                 'Spielstätte', 'Ort', 'Spielkennung', 'status'] as $field) {
                 $value = $field === 'status' && $eligible
-                    ? ($checked && $missingPitches ? 'Platzzuordnung fehlt' : '')
+                    ? (!$checked ? '' : ($missingTeam && $missingPitches ? 'Mannschafts- und Platzzuordnung fehlen'
+                        : ($missingTeam ? 'Mannschaftszuordnung fehlt' : ($missingPitches ? 'Platzzuordnung fehlt' : ''))))
                     : match ($field) {
                         'Heimmannschaft (SpielPlus)' => $row['Heimmannschaft'] . ' (' . $row['Mannschaftsart'] . ')',
                         'Mannschaft' => $assignedTeam,
                         default => $row[$field],
                     };
-                $html .= '<td' . ($field === 'status' && $eligible ? ' data-spielplus-status' : '') . '>'
+                $html .= '<td' . ($field === 'status' && $eligible ? ' data-spielplus-status' : '')
+                    . ($field === 'Mannschaft' && $eligible ? ' data-spielplus-game-team' : '') . '>'
                     . $escape($value) . '</td>';
             }
             $booking = $row['booking_preview'] ?? SpielplusImport::bookingData($row, $mapping[$key] ?? null);

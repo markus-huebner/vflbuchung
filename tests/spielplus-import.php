@@ -91,7 +91,7 @@ check(str_contains($html, 'Vorschau: 7 Datensätze')
     && !str_contains($html, '<dt>Status</dt>')
     && !str_contains($html, '<dt>Kabinen</dt>')
     && !str_contains($html, '<dt>Wiederholung</dt>')
-    && str_contains($html, '<td data-spielplus-status>Platzzuordnung fehlt</td>')
+    && str_contains($html, '<td data-spielplus-status>Mannschafts- und Platzzuordnung fehlen</td>')
     && str_contains($html, '<dt>Beginn</dt><dd data-spielplus-start>03.10.2026 17:00</dd>')
     && str_contains($html, '<dt>Ende</dt><dd data-spielplus-end>03.10.2026 19:30</dd>')
     && str_contains($html, 'Altersklasse nicht erkannt'), 'The preview must display booking data and mark ignored records.');
@@ -145,7 +145,7 @@ $savedHtml = Views::spielplusImport('csrf', $rows, $saved, [
     ['id' => $pitch2, 'type' => 'pitch', 'name' => 'Zweiter Platz'],
 ], ['0']);
 check(str_contains($savedHtml, '<th>Heimmannschaft (SpielPlus)</th><th>Mannschaft</th><th>Gastmannschaft</th>')
-    && str_contains($savedHtml, '<td>VfL Kaufering (E-Junioren)</td><td>E1 Kaufering</td><td>TSV Gegner</td>')
+    && str_contains($savedHtml, '<td>VfL Kaufering (E-Junioren)</td><td data-spielplus-game-team>E1 Kaufering</td><td>TSV Gegner</td>')
     && str_contains($savedHtml, 'data-spielplus-start>03.10.2026 17:30</dd>')
     && str_contains($savedHtml, 'data-spielplus-end>03.10.2026 19:15</dd>')
     && str_contains($savedHtml, 'class="spielplus-selected"')
@@ -154,12 +154,21 @@ check(str_contains($savedHtml, '<th>Heimmannschaft (SpielPlus)</th><th>Mannschaf
     'Saved times and selection colors must be present in the initial preview.');
 check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 0, 'Saving a mapping must not import games.');
 try {
-    $importer->import($rows, [], $actor, ['0', '1', '6']);
+    $importer->import($rows, [], $actor, ['0']);
     throw new RuntimeException('An incomplete mapping should fail.');
 } catch (RuntimeException $exception) {
     check(str_contains($exception->getMessage(), 'aktiven Platz'), 'Expected missing mapping error.');
 }
 check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 0, 'Invalid mappings must not create bookings.');
+try {
+    $importer->import($rows, $map, $actor, ['0', '1', '6']);
+    throw new RuntimeException('An absent team should fail.');
+} catch (RuntimeException $exception) {
+    check(str_contains($exception->getMessage(), 'aktive Vereinsmannschaft'), 'A missing team must block the whole selection.');
+}
+check((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 0, 'Missing teams must not partially import games.');
+$importer->saveMapping($rows, SpielplusImport::teamKey('(SG) VfL Kaufering/Partner', 'D-Juniorinnen'), [$pitch], '60', '120', $e1);
+$importer->saveMapping($rows, $legacyKey, [$pitch2], '45', '110', $e1);
 foreach ([[], ['2'], ['99'], ['0', '0']] as $invalidSelection) {
     try {
         $importer->import($rows, $map, $actor, $invalidSelection);
@@ -320,9 +329,10 @@ check(array_key_exists($unknownKey, $importer->mappings([$unknownTeam]))
     && $importer->mappings([$unknownTeam])[$unknownKey]['duration'] === null,
     'Teams with an unknown age category must be editable without inventing a duration.');
 $unknownHtml = Views::spielplusImport('csrf', [$unknownTeam], $importer->mappings([$unknownTeam]), []);
-check(str_contains($unknownHtml, '<td class="spielplus-missing" data-spielplus-pitch-cell><ul class="list-unstyled mb-0" data-spielplus-pitch-list><li>Noch nicht zugeordnet</li>')
+check(str_contains($unknownHtml, '<td class="spielplus-missing" data-spielplus-internal-label>Keine Zuordnung</td>')
+    && str_contains($unknownHtml, '<td class="spielplus-missing" data-spielplus-pitch-cell><ul class="list-unstyled mb-0" data-spielplus-pitch-list><li>Keine Zuordnung</li>')
     && str_contains($unknownHtml, '<td class="spielplus-missing" data-spielplus-duration-cell><span data-spielplus-duration-label>–</span>'),
-    'Missing pitches and duration must have highlighted cells without list bullets.');
+    'Missing teams, pitches and duration must have highlighted cells without list bullets.');
 try {
     $importer->import($duplicates, [$teamKey => [$pitch]], $actor, ['2']);
     throw new RuntimeException('A duplicate import should fail.');
@@ -478,6 +488,8 @@ try {
 }
 $manual->deleteInPeriod('2026-10-09', '2026-10-09', 'spielplus', $admin);
 check($importer->classify($duplicates)[2]['status'] === 'Importieren', 'Deleting an import must release its identifier.');
+$localOther = $importer->classify([$rows[3]]);
+$importer->saveMapping($localOther, $otherTeamKey, [$pitch], '60', '120', $e1);
 $localOther = $importer->classify([$rows[3]]);
 check($importer->import($localOther, [$otherTeamKey => [$pitch]], $actor, ['0']) === 1,
     'A local game must be importable even when the VfL is the away team.');

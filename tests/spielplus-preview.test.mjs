@@ -58,7 +58,7 @@ test('dialog saves selections persistently, updates preview and discards cancell
     get selectedOptions() { return [{ textContent: this.value === '7' ? 'E1' : 'Keine Zuordnung' }]; },
   };
   const otherInternalName = { options: [], add(option) { this.options.push(option); } };
-  const internalLabel = {};
+  const internalLabel = { classList: { toggle: (name, value) => { internalLabel[name] = value; } } };
   const warmupLabel = {};
   const durationLabel = {};
   const pitchCell = { classList: { toggle: (name, value) => { pitchCell[name] = value; } } };
@@ -67,10 +67,11 @@ test('dialog saves selections persistently, updates preview and discards cancell
   const preview = { dataset: { spielplusPreviewPitches: 'team1' }, textContent: '' };
   const other = { dataset: { spielplusPreviewPitches: 'team2' }, textContent: 'Unverändert' };
   const status = { textContent: '' };
+  const teamCell = { textContent: '' };
   const row = {
     dataset: { spielplusPreviewRow: 'team1', spielplusRowIndex: '0' },
     classList: { toggle: (name, value) => { row.skipped = value; } },
-    querySelector: selector => ({ '[data-spielplus-status]': status })[selector],
+    querySelector: selector => ({ '[data-spielplus-status]': status, '[data-spielplus-game-team]': teamCell })[selector],
     addEventListener: (event, handler) => { callbacks[`row:${event}`] = handler; },
   };
   const games = [
@@ -214,6 +215,9 @@ test('dialog saves selections persistently, updates preview and discards cancell
     assert.equal(submitted.get('team_id'), '7');
     assert.equal(title.textContent, 'E1 / Gegner');
     assert.equal(internalLabel.textContent, 'E1');
+    assert.equal(teamCell.textContent, 'E1');
+    assert.equal(row.dataset.spielplusHasTeam, '1');
+    assert.equal(internalLabel['spielplus-missing'], false);
     assert.equal(truncated.hidden, false);
     assert.equal(start.textContent, '17:30');
     assert.equal(end.textContent, '19:15');
@@ -244,9 +248,14 @@ test('dialog saves selections persistently, updates preview and discards cancell
     assert.equal(inputs[1].checked, true);
     globalThis.fetch = async () => ({ ok: true, json: async () => ({ success: true, previews: {} }) });
     inputs[0].checked = inputs[1].checked = false;
+    internalName.value = '';
     await callbacks['save:click']();
-    assert.deepEqual(list.items.map(item => item.textContent), ['Noch nicht zugeordnet']);
+    assert.deepEqual(list.items.map(item => item.textContent), ['Keine Zuordnung']);
     assert.equal(pitchCell['spielplus-missing'], true);
+    assert.equal(internalLabel.textContent, 'Keine Zuordnung');
+    assert.equal(internalLabel['spielplus-missing'], true);
+    assert.equal(teamCell.textContent, 'Keine Zuordnung');
+    assert.equal(row.dataset.spielplusHasTeam, '0');
     let reloaded = false;
     let storedFilters;
     globalThis.sessionStorage = { setItem: (key, value) => { storedFilters = [key, value]; } };
@@ -279,7 +288,7 @@ test('all and team selection synchronize with individual eligible games', () => 
   const games = [control('a', true), control('a', false), control('b', true), control('a', false, true)];
   for (const game of games) {
     game.status = { textContent: '' };
-    game.row = { dataset: { spielplusHasPitches: '1' }, querySelector: () => game.status, classList: {
+    game.row = { dataset: { spielplusHasPitches: '1', spielplusHasTeam: '1' }, querySelector: () => game.status, classList: {
       toggle(name, value) { game.row[name] = value; },
     } };
   }
@@ -322,7 +331,13 @@ test('all and team selection synchronize with individual eligible games', () => 
   games[0].checked = true;
   games[0].change();
   assert.equal(games[0].status.textContent, 'Platzzuordnung fehlt');
+  games[0].row.dataset.spielplusHasTeam = '0';
+  games[0].change();
+  assert.equal(games[0].status.textContent, 'Mannschafts- und Platzzuordnung fehlen');
   games[0].row.dataset.spielplusHasPitches = '1';
+  games[0].change();
+  assert.equal(games[0].status.textContent, 'Mannschaftszuordnung fehlt');
+  games[0].row.dataset.spielplusHasTeam = '1';
   games[0].row.dataset.spielplusChanged = '1';
   games[0].change();
   assert.equal(games[0].row['spielplus-changed'], true);

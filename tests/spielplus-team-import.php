@@ -47,10 +47,14 @@ $legacyRows = SpielplusImport::parse($header
 $legacyKey = SpielplusImport::teamKey('Altverein', 'Frauen');
 $pdo->prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
     ->execute(['sp_name_' . substr($legacyKey, strlen('sp_pair_')), 'Alter Freitext']);
-$importer->import($legacyRows, [$legacyKey => [$pitch]], $actor, ['0']);
-checkTeamImport($importer->mappings($legacyRows)[$legacyKey]['internal_name'] === 'Alter Freitext'
-    && $importer->classify($legacyRows)[0]['status'] === 'Bereits importiert',
-    'Importing must not silently replace a legacy name before the mapping is explicitly saved.');
+try {
+    $importer->import($legacyRows, [$legacyKey => [$pitch]], $actor, ['0']);
+    throw new RuntimeException('A legacy name must not replace a team assignment.');
+} catch (RuntimeException $exception) {
+    checkTeamImport(str_contains($exception->getMessage(), 'aktive Vereinsmannschaft'), 'A legacy name must not permit an unassigned import.');
+}
+checkTeamImport($importer->mappings($legacyRows)[$legacyKey]['internal_name'] === 'Alter Freitext',
+    'Rejecting an import must preserve the legacy name.');
 
 foreach (['0', '-1', '01', '999999', $inactive, ['id' => $e1], null] as $invalid) {
     try {
@@ -67,6 +71,7 @@ checkTeamImport($mapping[$key]['team_id'] === $e1 && $mapping[$key]['internal_na
     && $mapping[$key]['legacy_name'] === 'Bisheriger Name', 'The team ID and legacy name must persist independently.');
 $html = Views::spielplusImport('csrf', $rows, $mapping, [], null, null, (new App\TeamService($pdo))->all());
 checkTeamImport(str_contains($html, '<option value="' . $e1 . '" selected>E1</option>')
+    && str_contains($html, '<td data-spielplus-internal-label>E1</td>')
     && str_contains($html, 'Keine Zuordnung') && !str_contains($html, '>Inaktiv</option>')
     && str_contains($html, 'data-spielplus-new-team-name')
     && str_contains($html, 'data-spielplus-create-dialog')
@@ -77,14 +82,28 @@ checkTeamImport(str_contains($html, '<option value="' . $e1 . '" selected>E1</op
     && str_contains($html, 'data-spielplus-total readonly value="105"'),
     'Only active teams must be selectable and the dialog must offer creating a team.');
 $importer->saveMapping($rows, $otherKey, [$pitch], '60', '120', '');
-$importer->import($rows, [$key => [$pitch], $otherKey => [$pitch]], $actor, ['0', '1']);
+$html = Views::spielplusImport('csrf', $rows, $importer->mappings($rows),
+    [['id' => $pitch, 'type' => 'pitch', 'name' => 'Platz 1']], null, null, (new App\TeamService($pdo))->all());
+checkTeamImport(str_contains($html, '<td data-spielplus-status>Mannschaftszuordnung fehlt</td>'),
+    'The preview must identify a missing team even when a pitch is assigned.');
+try {
+    $importer->import($rows, [$key => [$pitch], $otherKey => [$pitch]], $actor, ['0', '1']);
+    throw new RuntimeException('An unassigned team was accepted.');
+} catch (RuntimeException $exception) {
+    checkTeamImport(str_contains($exception->getMessage(), 'aktive Vereinsmannschaft'), 'Every selected game requires a team.');
+}
+checkTeamImport((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === 0,
+    'A missing team must not partially import other games.');
+$importer->import($rows, [$key => [$pitch]], $actor, ['0']);
+$importer->saveMapping($rows, $otherKey, [$pitch], '60', '120', $e1);
+$importer->import($importer->classify($rows), [$otherKey => [$pitch]], $actor, ['1']);
 $stored = $pdo->query("SELECT o.id, o.title, o.team_name, o.opponent FROM booking_occurrences o
     JOIN spielplus_import_keys k ON k.occurrence_id = o.id WHERE k.game_key IN (SHA2('1', 256), SHA2('2', 256)) ORDER BY o.id")->fetchAll();
 checkTeamImport($stored[0]['title'] === '' && $stored[0]['team_name'] === 'E1' && $stored[0]['opponent'] === 'Gast',
     'Selected teams and opponents must be stored separately.');
-checkTeamImport($stored[1]['title'] === 'Anderer Verein / Gegner' && $stored[1]['team_name'] === null && $stored[1]['opponent'] === null,
-    'Games without a team must retain the SpielPlus display.');
 $otherId = (int) $stored[1]['id'];
+$pdo->prepare("UPDATE booking_occurrences SET title = 'Anderer Verein / Gegner', team_name = NULL, opponent = NULL WHERE id = ?")->execute([$otherId]);
+$importer->saveMapping($importer->classify($rows), $otherKey, [$pitch], '60', '120', '');
 $importer->saveMapping($importer->classify($rows), $otherKey, [$pitch], '60', '120', $e1);
 $legacyChanged = $importer->classify($rows);
 checkTeamImport($legacyChanged[1]['status'] === 'Geändert'
@@ -97,10 +116,11 @@ checkTeamImport($legacyStored === ['title' => '', 'team_name' => 'E1', 'opponent
 $extra = SpielplusImport::parse($header
     . "Frauen\tSportzentrum\tKaufering\t05.10.2026\t18:00\t3\tWeiterer Verein\tGast\n");
 $extraKey = SpielplusImport::teamKey('Weiterer Verein', 'Frauen');
-$importer->saveMapping($extra, $extraKey, [$pitch], '60', '120', '');
+$importer->saveMapping($extra, $extraKey, [$pitch], '60', '120', $e1);
 $importer->import($extra, [$extraKey => [$pitch]], $actor, ['0']);
 $extraId = (int) $pdo->query("SELECT occurrence_id FROM spielplus_import_keys WHERE game_key = SHA2('3', 256)")->fetchColumn();
-$pdo->prepare("UPDATE booking_occurrences SET title = 'Manuell / mit Schrägstrich' WHERE id = ?")->execute([$extraId]);
+$pdo->prepare("UPDATE booking_occurrences SET title = 'Manuell / mit Schrägstrich', team_name = NULL, opponent = NULL WHERE id = ?")->execute([$extraId]);
+$importer->saveMapping($importer->classify($extra), $extraKey, [$pitch], '60', '120', '');
 $importer->saveMapping($importer->classify($extra), $extraKey, [$pitch], '60', '120', $e1);
 $manualLegacy = $importer->classify($extra);
 $importer->import($manualLegacy, [$extraKey => [$pitch]], $actor, ['0']);
@@ -139,7 +159,8 @@ $pdo->prepare('UPDATE teams SET is_active = 0 WHERE id = ?')->execute([$e2]);
 $mapping = $importer->mappings($changedRows);
 checkTeamImport($mapping[$key]['team_id'] === $e2 && !$mapping[$key]['team_valid'], 'Inactive mappings must remain visible.');
 $html = Views::spielplusImport('csrf', $changedRows, $mapping, [], null, null, (new App\TeamService($pdo))->all());
-checkTeamImport(str_contains($html, 'Mannschaft nicht verfügbar'), 'Unavailable selections must be visible.');
+checkTeamImport(str_contains($html, '<td class="spielplus-missing" data-spielplus-internal-label>Mannschaft nicht verfügbar</td>'),
+    'Unavailable selections must be highlighted.');
 try {
     $importer->import($importer->classify($changedRows), [$key => [$pitch2]], $actor, ['0']);
     throw new RuntimeException('An inactive team was accepted.');
@@ -154,6 +175,8 @@ try {
     $importer->import($changed, [$key => [$pitch2]], $actor, ['0']);
     throw new RuntimeException('A note was silently overwritten.');
 } catch (RuntimeException $exception) {
-    checkTeamImport(str_contains($exception->getMessage(), 'vorhandene Hinweis'), 'Removing a team must not overwrite a manual note.');
+    checkTeamImport(str_contains($exception->getMessage(), 'aktive Vereinsmannschaft'), 'Removing a team must block the update.');
 }
+checkTeamImport($pdo->query("SELECT title FROM booking_occurrences WHERE id = {$id}")->fetchColumn() === 'Mein Hinweis',
+    'A rejected update must preserve the existing note.');
 echo "SpielPlus team import checks passed.\n";
