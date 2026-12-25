@@ -9,6 +9,7 @@ use RuntimeException;
 final class AuthService
 {
     private const SESSION_PASSWORD_HASH = '_auth_password_hash';
+    private ?bool $loginActivityAvailable = null;
 
     public function __construct(
         private readonly PDO $pdo
@@ -67,6 +68,7 @@ final class AuthService
             return false;
         }
 
+        $this->recordSuccessfulLogin((int) $user['id']);
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
         $_SESSION[self::SESSION_PASSWORD_HASH] = (string) $user['password_hash'];
@@ -184,7 +186,33 @@ final class AuthService
         if ($user === false || !is_string($user['password_hash'])) {
             throw new RuntimeException('Das Empfängerkonto ist nicht mehr aktiv.');
         }
+        $this->recordSuccessfulLogin($userId);
         $this->replaceEmailSession($userId, $user['password_hash']);
+    }
+
+    private function recordSuccessfulLogin(int $userId): void
+    {
+        $this->loginActivityAvailable ??= (new DatabaseSetup($this->pdo))->hasTable('user_login_events');
+        if (!$this->loginActivityAvailable) {
+            return;
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare(
+                'UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = :id'
+            )->execute(['id' => $userId]);
+            $this->pdo->prepare(
+                'INSERT INTO user_login_events (user_id, logged_at) VALUES (:user_id, UTC_TIMESTAMP())'
+            )->execute(['user_id' => $userId]);
+            (new DatabaseSetup($this->pdo))->purgeExpiredUserLoginEvents();
+            $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
     }
 
     private function replaceEmailSession(?int $userId, ?string $passwordHash = null): void
@@ -310,6 +338,7 @@ final class AuthService
             throw new RuntimeException('Das Administratorkonto konnte nicht geladen werden.');
         }
 
+        $this->recordSuccessfulLogin((int) $user['id']);
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
         $_SESSION[self::SESSION_PASSWORD_HASH] = $user['password_hash'];

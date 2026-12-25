@@ -17,6 +17,10 @@ file_put_contents(
     . ' exit((int) getenv("SCHEDULER_TEST_EXIT"));'
 );
 file_put_contents(
+    $fixture . '/www/scripts/user-login-activity-cleanup.php',
+    '<?php echo "Anmeldeereignisse bereinigt\n";'
+);
+file_put_contents(
     $fixture . '/www/scripts/child.php',
     '<?php sleep(3); file_put_contents(__DIR__ . "/child-survived", "alive");'
 );
@@ -41,8 +45,9 @@ $run = static function () use ($fixture): array {
 try {
     putenv('SCHEDULER_TEST_EXIT=0');
     [$status, $stdout] = $run();
-    if ($status !== 0 || !str_contains($stdout, 'Aufgabe ausgeführt')) {
-        throw new RuntimeException('Scheduler must run its registered task.');
+    if ($status !== 0 || !str_contains($stdout, 'Aufgabe ausgeführt')
+        || !str_contains($stdout, 'Anmeldeereignisse bereinigt')) {
+        throw new RuntimeException('Scheduler must run its registered tasks.');
     }
 
     $lock = fopen($fixture . '/www/config/scheduler.lock', 'c');
@@ -85,6 +90,7 @@ try {
     putenv('SCHEDULER_TEST_HANG');
     unlink($fixture . '/www/scripts/scheduler.php');
     unlink($fixture . '/www/scripts/booking-notifications.php');
+    unlink($fixture . '/www/scripts/user-login-activity-cleanup.php');
     unlink($fixture . '/www/scripts/child.php');
     if (file_exists($fixture . '/www/scripts/child-survived')) {
         unlink($fixture . '/www/scripts/child-survived');

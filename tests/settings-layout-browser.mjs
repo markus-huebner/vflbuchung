@@ -11,10 +11,12 @@ require '/var/www/app/www/vendor/autoload.php';
 $resource = ['id' => 1, 'type' => 'pitch', 'name' => 'Platz A', 'is_active' => 1];
 $user = ['id' => 2, 'name' => 'Anna Beispiel',
     'email' => 'sehrlangeemailadresse@example.test', 'username' => 'anna', 'team_name' => 'U17 <Heim>',
-    'role' => 'trainer', 'status' => 'active', 'has_password' => 1];
+    'role' => 'trainer', 'status' => 'active', 'has_password' => 1,
+    'login_activity_available' => true, 'last_login_at' => '2026-12-25 07:30:00'];
 $user2 = ['id' => 4, 'name' => 'Jörg Müller',
     'email' => null, 'username' => 'joerg', 'team_name' => null, 'role' => 'manager',
-    'status' => 'inactive', 'has_password' => 1];
+    'status' => 'inactive', 'has_password' => 1,
+    'login_activity_available' => true, 'last_login_at' => null];
 $registration = ['id' => 3, 'name' => 'Ben Test',
     'email' => 'ben@example.test', 'username' => 'ben', 'requested_role' => 'trainer'];
 $type = ['code' => 'training', 'name' => 'Training', 'color' => 'green-medium',
@@ -166,17 +168,22 @@ try {
             buttons: [...row.querySelectorAll('.user-row-actions > button')]
               .map(button => button.getBoundingClientRect().height) };
         })()`);
-        assert.deepEqual(compact.labels, ['Name', 'Mannschaft', 'Benutzername', 'E-Mail', 'Rolle', 'Status']);
+        assert.deepEqual(compact.labels, [
+          'Name', 'Mannschaften', 'Benutzername', 'E-Mail', 'Rolle', 'Status', 'Letzter Login',
+        ]);
         assert.ok(compact.previousHeight - compact.height >= 50, `${width}px: user row must save at least 50px`);
         assert.ok(compact.buttons.every(height => height >= 40), `${width}px: action buttons must remain usable`);
         assert.equal(await evaluate(`(() => {
-          const field = document.querySelector('.user-mobile-name [data-label="Mannschaft"]');
+          const field = document.querySelector('.user-mobile-name [data-label="Mannschaften"]');
           return getComputedStyle(field, '::before').fontSize === getComputedStyle(field).fontSize;
         })()`), true, `${width}px: labels and values must have the same font size`);
-        assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"]').textContent"), 'U17 <Heim>');
-        assert.equal(await evaluate("getComputedStyle(document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"]')).display"), 'grid');
-        assert.equal(await evaluate("document.querySelectorAll('.user-mobile-name [data-label=\"Mannschaft\"]')[1].textContent"), '—');
-        assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaft\"] > *')"), null);
+        assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaften\"]').textContent"), 'U17 <Heim>');
+        assert.equal(await evaluate("getComputedStyle(document.querySelector('.user-mobile-name [data-label=\"Mannschaften\"]')).display"), 'grid');
+        assert.equal(await evaluate("document.querySelectorAll('.user-mobile-name [data-label=\"Mannschaften\"]')[1].textContent"), '—');
+        assert.equal(await evaluate("document.querySelector('.user-mobile-name [data-label=\"Mannschaften\"] > *')"), null);
+        assert.equal(await evaluate("document.querySelector('.user-mobile-login-activity [data-label=\"Letzter Login\"]').textContent"), '25.12.2026, 08:30');
+        assert.equal(await evaluate("document.querySelectorAll('.user-mobile-login-activity [data-label=\"Letzter Login\"]')[1].textContent"), 'Noch nicht erfasst');
+        assert.equal(await evaluate("document.querySelector('.user-management-table thead').textContent.includes('Logins (7 Tage)')"), false);
         await checkUserActionWidths(`${width}px, closed`);
         assert.equal(await evaluate("getComputedStyle(document.querySelector('.user-mobile-account > div'), '::before').content"), '"Benutzername"');
       }
@@ -204,13 +211,19 @@ try {
     });
     const team = await evaluate(`(() => {
       const th = [...document.querySelectorAll('.user-management-table thead th')].find(cell =>
-        cell.classList.contains('user-desktop-cell') && cell.textContent === 'Mannschaft');
+        cell.classList.contains('user-desktop-cell') && cell.textContent === 'Mannschaften');
+      const lastLogin = [...document.querySelectorAll('.user-management-table thead th')].find(cell =>
+        cell.classList.contains('user-desktop-cell') && cell.textContent === 'Letzter Login');
       const cells = [...document.querySelectorAll('.user-management-table tbody tr:first-child td')];
       const visible = cells.filter(cell => getComputedStyle(cell).display !== 'none');
-      return { header: getComputedStyle(th).display, value: visible.find(cell => cell.textContent.includes('U17 <Heim>'))?.textContent,
-        empty: document.querySelectorAll('.user-mobile-name [data-label="Mannschaft"]')[1].textContent };
+      return { header: getComputedStyle(th).display, lastLoginHeader: getComputedStyle(lastLogin).display,
+        lastLogin: visible.find(cell => cell.textContent === '25.12.2026, 08:30')?.textContent,
+        value: visible.find(cell => cell.textContent.includes('U17 <Heim>'))?.textContent,
+        empty: document.querySelectorAll('.user-mobile-name [data-label="Mannschaften"]')[1].textContent };
     })()`);
     assert.equal(team.header, 'table-cell');
+    assert.equal(team.lastLoginHeader, 'table-cell');
+    assert.equal(team.lastLogin, '25.12.2026, 08:30');
     assert.match(team.value, /U17 <Heim>/);
     assert.equal(team.empty, '—');
     await checkUserActionWidths(`${width}px, closed`);

@@ -1407,21 +1407,32 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $fullName = (string) $user['name'];
             $teamName = (string) ($user['team_name'] ?? '');
             $displayTeam = $teamName !== '' ? $teamName : '—';
+            $loginActivityAvailable = (bool) ($user['login_activity_available'] ?? false);
+            $lastLoginAt = $user['last_login_at'] ?? null;
+            $lastLogin = !$loginActivityAvailable
+                ? 'Migration ausstehend'
+                : ($lastLoginAt === null
+                    ? 'Noch nicht erfasst'
+                    : (new \DateTimeImmutable((string) $lastLoginAt, new \DateTimeZone('UTC')))
+                        ->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('d.m.Y, H:i'));
             $rows .= '<tr data-user-search-row><td class="user-desktop-cell fw-semibold">' . Security::escape($fullName)
                 . '</td><td class="user-desktop-cell">' . Security::escape($displayTeam)
                 . '</td><td class="user-desktop-cell">' . Security::escape((string) ($user['email'] ?? '—'))
                 . '</td><td class="user-desktop-cell">' . Security::escape((string) ($user['username'] ?? '—'))
                 . '</td><td class="user-desktop-cell">' . Security::escape($roleLabels[$user['role']] ?? $user['role'])
                 . '</td><td class="user-desktop-cell">' . Security::escape($statusLabels[$user['status']] ?? $user['status'])
+                . '</td><td class="user-desktop-cell">' . Security::escape($lastLogin)
                 . '</td><td class="user-mobile-cell user-mobile-name">'
                 . '<div data-label="Name">' . Security::escape($fullName) . '</div>'
-                . '<div data-label="Mannschaft">' . Security::escape($displayTeam) . '</div></td>'
+                . '<div data-label="Mannschaften">' . Security::escape($displayTeam) . '</div></td>'
                 . '<td class="user-mobile-cell user-mobile-account">'
                 . '<div data-label="Benutzername">' . Security::escape((string) ($user['username'] ?? '—')) . '</div>'
                 . '<div data-label="E-Mail">' . Security::escape((string) ($user['email'] ?? '—')) . '</div></td>'
                 . '<td class="user-mobile-cell user-mobile-role-status">'
                 . '<div data-label="Rolle">' . Security::escape($roleLabels[$user['role']] ?? $user['role']) . '</div>'
                 . '<div data-label="Status">' . Security::escape($statusLabels[$user['status']] ?? $user['status']) . '</div></td>'
+                . '<td class="user-mobile-cell user-mobile-login-activity">'
+                . '<div data-label="Letzter Login">' . Security::escape($lastLogin) . '</div></td>'
                 . '<td class="user-actions-cell"><div class="user-row-actions d-flex flex-wrap gap-2 align-items-start">'
                 . '<button class="btn btn-sm btn-outline-secondary text-nowrap" type="button" aria-label="Benutzer ändern" title="Benutzer ändern" data-edit-user'
                 . ' data-user-id="' . $id . '" data-user-name="' . Security::escape($fullName)
@@ -1443,7 +1454,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '</div></td></tr>';
         }
 
-        $empty = $rows === '' ? '<tr><td colspan="10" class="text-center text-secondary py-4">'
+        $empty = $rows === '' ? '<tr><td colspan="12" class="text-center text-secondary py-4">'
             . 'Es sind noch keine Benutzer angelegt.</td></tr>' : $rows;
 
         $header = '<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">'
@@ -1456,6 +1467,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . (in_array($form, ['invite', 'create'], true) ? '' : self::inlineError($error));
 
         return $header . '<section class="panel-card p-3">'
+            . '<p class="text-secondary">Erfolgreiche Anmeldungen werden ab Aktivierung der Erfassung protokolliert; frühere Logins sind nicht enthalten. Einzelne Anmeldeereignisse werden nach sieben Tagen automatisch gelöscht.</p>'
             . ($rows === '' ? '' : '<div class="user-search mb-3" data-user-search hidden>'
                 . '<label class="form-label" for="user-search">Benutzer suchen</label>'
                 . '<input class="form-control" id="user-search" type="search" autocomplete="off"'
@@ -1463,12 +1475,14 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '<p class="form-text mb-0" role="status" data-user-search-status></p></div>')
             . '<div class="table-responsive">'
             . '<table id="user-management-table" class="table align-middle mb-0 user-management-table">'
-            . '<thead><tr><th class="user-desktop-cell">Name</th><th class="user-desktop-cell">Mannschaft</th>'
+            . '<thead><tr><th class="user-desktop-cell">Name</th><th class="user-desktop-cell">Mannschaften</th>'
             . '<th class="user-desktop-cell">E-Mail</th><th class="user-desktop-cell">Benutzername</th>'
             . '<th class="user-desktop-cell">Rolle</th><th class="user-desktop-cell">Status</th>'
-            . '<th scope="col" class="user-mobile-cell"><span>Name</span><span>Mannschaft</span></th>'
+            . '<th class="user-desktop-cell">Letzter Login</th>'
+            . '<th scope="col" class="user-mobile-cell"><span>Name</span><span>Mannschaften</span></th>'
             . '<th scope="col" class="user-mobile-cell"><span>Benutzername</span><span>E-Mail</span></th>'
             . '<th scope="col" class="user-mobile-cell"><span>Rolle</span><span>Status</span></th>'
+            . '<th scope="col" class="user-mobile-cell"><span>Letzter Login</span></th>'
             . '<th class="user-actions-heading">Aktionen</th></tr></thead><tbody>'
             . $empty . '</tbody></table></div></section>'
             . self::userEditDialog($csrf, $teams)

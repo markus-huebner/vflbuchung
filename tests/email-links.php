@@ -456,6 +456,27 @@ try {
     expect($response['status'] === 200, 'A manager must be able to access registrations after login.');
     $response = $login($cookie, 'manager', 'OriginalPassword123!');
     expect($response['location'] === '/', 'The registration destination must be consumed after login.');
+    $loginEvents = $pdo->prepare('SELECT COUNT(*) FROM user_login_events WHERE user_id = ?');
+    $loginEvents->execute([$actors['manager']['id']]);
+    expect((int) $loginEvents->fetchColumn() === 2, 'Only successful manager logins must be recorded.');
+    $pdo->prepare(
+        'INSERT INTO user_login_events (user_id, logged_at)
+         VALUES (?, UTC_TIMESTAMP() - INTERVAL 8 DAY)'
+    )->execute([$actors['manager']['id']]);
+    $managerListing = array_values(array_filter(
+        $users->all(),
+        static fn(array $user): bool => (int) $user['id'] === $actors['manager']['id']
+    ))[0] ?? null;
+    $loginEvents->execute([$actors['manager']['id']]);
+    expect(is_array($managerListing)
+        && $managerListing['login_activity_available'] === true
+        && $managerListing['last_login_at'] !== null
+        && (int) $loginEvents->fetchColumn() === 3,
+        'The user listing must show the latest login while login events continue to be recorded.');
+    (new DatabaseSetup($pdo))->purgeExpiredUserLoginEvents();
+    $loginEvents->execute([$actors['manager']['id']]);
+    expect((int) $loginEvents->fetchColumn() === 2,
+        'Expired login events must be removed after the seven-day retention period.');
     $cookie = '';
     $response = $login($cookie, 'admin', 'OriginalPassword123!');
     expect($response['location'] === '/', 'Normal login must return to the home page.');

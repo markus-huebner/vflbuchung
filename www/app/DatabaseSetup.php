@@ -21,6 +21,7 @@ final class DatabaseSetup
         'password_resets',
         'booking_access_tokens',
         'login_attempts',
+        'user_login_events',
         'resource_categories',
         'resources',
         'booking_groups',
@@ -54,6 +55,7 @@ final class DatabaseSetup
         'registration_access_tokens',
         'registration_request_teams',
         'registration_requests',
+        'user_login_events',
         'user_teams',
         'teams',
         'resources',
@@ -78,11 +80,12 @@ final class DatabaseSetup
             array_map(static fn(array $row): string => (string) $row['TABLE_NAME'], $statement->fetchAll()),
             true
         );
+        $requiredTables = array_values(array_diff(self::TABLES, ['schema_migrations', 'user_login_events']));
         $applicationTables = array_values(array_filter(
-            self::TABLES,
+            $requiredTables,
             static fn(string $table): bool => $table !== 'schema_migrations' && isset($existing[$table])
         ));
-        $tableCount = count(self::TABLES) - 1;
+        $tableCount = count($requiredTables);
 
         return [
             'existing_table_count' => count($applicationTables),
@@ -205,6 +208,38 @@ final class DatabaseSetup
                     REFERENCES users (id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
         );
+    }
+
+    public function createUserLoginActivity(): void
+    {
+        if (!$this->hasColumn('users', 'last_login_at')) {
+            $this->pdo->exec('ALTER TABLE users ADD COLUMN last_login_at DATETIME NULL');
+        }
+        $this->pdo->exec(
+            "CREATE TABLE IF NOT EXISTS user_login_events (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                user_id BIGINT UNSIGNED NOT NULL,
+                logged_at DATETIME NOT NULL,
+                PRIMARY KEY (id),
+                KEY idx_user_login_events_user_time (user_id, logged_at),
+                KEY idx_user_login_events_logged_at (logged_at),
+                CONSTRAINT fk_user_login_events_user FOREIGN KEY (user_id)
+                    REFERENCES users (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        );
+    }
+
+    public function purgeExpiredUserLoginEvents(): int
+    {
+        if (!$this->hasTable('user_login_events')) {
+            return 0;
+        }
+
+        $statement = $this->pdo->prepare(
+            'DELETE FROM user_login_events WHERE logged_at < UTC_TIMESTAMP() - INTERVAL 7 DAY'
+        );
+        $statement->execute();
+        return $statement->rowCount();
     }
 
     public function applyLegacySchemaMigration(): void

@@ -311,7 +311,7 @@ if ($adminResult !== ['admin_count' => 1, 'logged_in' => true, 'booking_count' =
 }
 $pdo->exec('DELETE FROM schema_migrations');
 $migrationResult = $runScenario('--database-migrate');
-if ($migrationResult['pending_before'] !== 1
+if ($migrationResult['pending_before'] !== count(glob(dirname(__DIR__) . '/www/database/migrations/*.php'))
     || $migrationResult['pending_after'] !== 0
     || $migrationResult['flash_type'] !== 'info'
     || !str_contains($migrationResult['flash_message'], 'ausstehende Datenbankmigration')) {

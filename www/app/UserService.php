@@ -483,9 +483,16 @@ final class UserService
 
     public function all(): array
     {
+        $loginActivityAvailable = (new DatabaseSetup($this->pdo))->hasTable('user_login_events');
+        $loginActivityColumn = $loginActivityAvailable
+            ? 'u.last_login_at'
+            : 'NULL AS last_login_at';
         $users = $this->pdo->query(
-            'SELECT id, email, username, name, team_name, role, status, created_at, booking_notifications_enabled, password_hash IS NOT NULL AS has_password
-             FROM users WHERE is_initial_admin = 0 ORDER BY name, id'
+            "SELECT u.id, u.email, u.username, u.name, u.team_name, u.role, u.status, u.created_at,
+                    u.booking_notifications_enabled, u.password_hash IS NOT NULL AS has_password,
+                    {$loginActivityColumn}
+             FROM users u
+             WHERE u.is_initial_admin = 0 ORDER BY u.name, u.id"
         )->fetchAll();
         $assignments = (new TeamService($this->pdo))->assignments();
         $byUser = [];
@@ -499,6 +506,7 @@ final class UserService
         foreach ($users as &$user) {
             $user['team_ids'] = $byUser[(int) $user['id']] ?? [];
             $user['team_name'] = implode(', ', array_map(static fn(int $id): string => $teams[$id], $user['team_ids']));
+            $user['login_activity_available'] = $loginActivityAvailable;
         }
         return $users;
     }

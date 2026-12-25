@@ -20,6 +20,7 @@ if (!flock($lock, LOCK_EX | LOCK_NB, $wouldBlock)) {
 
 $tasks = [
     'Buchungsbenachrichtigungen' => __DIR__ . '/booking-notifications.php',
+    'Abgelaufene Anmeldeereignisse' => __DIR__ . '/user-login-activity-cleanup.php',
 ];
 $timeLimitSeconds = 3600;
 $deadline = hrtime(true) + $timeLimitSeconds * 1_000_000_000;
