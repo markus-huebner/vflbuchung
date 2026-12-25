@@ -2387,7 +2387,7 @@ function initControls() {
         : requestDeletion ? 'Buchungsanfrage löschen?' : 'Buchung löschen?';
     const message = spielplusReset
       ? 'Alle gespeicherten Mannschafts- und Platzzuordnungen sowie Zeiten für den SpielPlus-Import werden gelöscht. Buchungen und allgemeine Vorgaben bleiben erhalten. Dieser Vorgang kann nicht rückgängig gemacht werden.'
-      : sendDigest ? 'Diese E-Mails werden für den nächsten Scheduler-Lauf vorgemerkt:'
+      : sendDigest ? 'Diese E-Mails sind aktuell für den Versand vorgemerkt:'
       : rejecting
       ? seriesRequest ? 'Möchten Sie alle offenen Termine dieser Serienanfrage wirklich ablehnen?'
         : 'Möchten Sie diese Buchungsanfrage wirklich ablehnen?'
@@ -2408,7 +2408,7 @@ function initControls() {
     reasonInput.setCustomValidity('');
     reasonInput.value = '';
     const confirmButton = actionConfirmDialog.querySelector('[data-confirm-submit]');
-    confirmButton.textContent = sendDigest ? 'Versand priorisieren' : rejecting
+    confirmButton.textContent = sendDigest ? 'Jetzt versenden' : rejecting
       ? 'Ablehnen' : ownCancellation ? 'Stornieren' : bookingTypeRemoval ? 'Entfernen' : 'Löschen';
     confirmButton.classList.toggle('btn-danger', !sendDigest);
     confirmButton.classList.toggle('btn-primary', sendDigest);

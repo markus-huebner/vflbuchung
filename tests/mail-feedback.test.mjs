@@ -49,6 +49,7 @@ test('waiting indicator animates and respects reduced-motion preferences', () =>
 test('only mail-related post forms display a wait state', () => {
   assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=booking-reject' }), false);
   assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=user-invite' }), true);
+  assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=booking-notifications-send' }), true);
   assert.equal(isMailForm({ method: 'post', action: 'https://example.test/?action=booking-type-remove' }), false);
   assert.equal(isMailForm({ method: 'get', action: 'https://example.test/?action=user-invite' }), false);
 });

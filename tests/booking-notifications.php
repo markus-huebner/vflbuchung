@@ -89,14 +89,7 @@ $notify = static fn(string $subject, string $impactAt): array => $service->notif
     "Mannschaft: Test\nUhrzeit wurde geändert.",
     $impactAt
 );
-$sendNow = static function () use ($service, $mailer): array {
-    $count = count($mailer->messages);
-    $service->queueDigestNow();
-    if (count($mailer->messages) !== $count) {
-        throw new RuntimeException('Requesting manual delivery must not send mail before the scheduler runs.');
-    }
-    return $service->processScheduled();
-};
+$sendNow = static fn(): array => $service->sendNow();
 
 $errors = $notify('Kurzfristiger Termin', $future(47));
 if ($errors !== [] || count($mailer->messages) !== 0) {

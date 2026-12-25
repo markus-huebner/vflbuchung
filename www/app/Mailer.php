@@ -95,6 +95,7 @@ final class Mailer implements MailSender
             $usesSmtp = in_array($transport, ['smtp', 'smtp-auth'], true);
             if ($usesSmtp) {
                 $mail->isSMTP();
+                $mail->Timeout = 20;
                 $mail->Host = $this->config->get('MAIL_HOST');
                 $mail->Port = (int) $this->config->get('MAIL_PORT');
                 $mail->SMTPSecure = match ($this->config->get('MAIL_ENCRYPTION')) {

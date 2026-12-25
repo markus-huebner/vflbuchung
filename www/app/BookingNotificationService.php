@@ -132,7 +132,7 @@ final class BookingNotificationService
         return $this->mergeResults($this->mergeResults($urgent, $forced), $digest);
     }
 
-    public function queueDigestNow(): int
+    public function sendNow(): array
     {
         $this->recoverStaleClaims();
         $this->cancelExpiredNotifications();
@@ -141,7 +141,7 @@ final class BookingNotificationService
              WHERE status = 'pending'"
         );
         $statement->execute(['now' => $this->now()->format('Y-m-d H:i:s')]);
-        return $statement->rowCount();
+        return $this->mergeResults($this->dispatch('urgent'), $this->dispatch('digest', true));
     }
 
     public function pendingMailCount(): int

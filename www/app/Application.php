@@ -1211,13 +1211,30 @@ final class Application
 
             case 'booking-notifications-send':
                 $this->requireRole(['admin', 'manager']);
-                $queued = $this->notifications->queueDigestNow();
-                $_SESSION['_flash'] = [
-                    'type' => 'info',
-                    'message' => $queued === 0
-                        ? 'Es sind keine ausstehenden Benachrichtigungen vorhanden.'
-                        : 'Die ausstehenden Benachrichtigungen werden beim nächsten Scheduler-Lauf versendet.',
-                ];
+                // Versand zu Ende führen, ohne währenddessen andere Requests der Sitzung zu blockieren.
+                ignore_user_abort(true);
+                if (function_exists('set_time_limit')) {
+                    set_time_limit(300);
+                }
+                session_write_close();
+                try {
+                    $result = $this->notifications->sendNow();
+                } finally {
+                    session_start();
+                }
+                $sent = $result['sent_recipients'];
+                $_SESSION['_flash'] = $result['errors'] !== []
+                    ? [
+                        'type' => 'warning',
+                        'message' => "{$sent} E-Mail(s) versendet. Dabei sind Fehler aufgetreten; "
+                            . 'nicht versendete Nachrichten werden automatisch erneut versucht.',
+                    ]
+                    : [
+                        'type' => $sent === 0 ? 'info' : 'success',
+                        'message' => $sent === 0
+                            ? 'Es waren keine E-Mails zu versenden.'
+                            : "{$sent} E-Mail(s) versendet.",
+                    ];
                 $this->redirect('/?page=dashboard');
 
             default:

@@ -47,6 +47,6 @@ export function isMailForm(form) {
   const action = new URL(form.action).searchParams.get('action');
   return [
     'register', 'registration-approve', 'registration-reject', 'password-request',
-    'user-invite',
+    'user-invite', 'booking-notifications-send',
   ].includes(action);
 }
