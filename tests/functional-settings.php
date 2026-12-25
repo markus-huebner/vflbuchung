@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use App\BookingNotificationService;
 use App\BookingService;
+use App\Application;
 use App\Config;
 use App\Database;
 use App\DatabaseSetup;
@@ -24,6 +25,16 @@ function checkSettings(bool $condition, string $message): void
 $config = Config::fromEnvironment('/dev/null', '/dev/null');
 checkSettings((bool) preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME')), 'A dedicated test database is required.');
 $pdo = Database::connect($config);
+if (($argv[1] ?? '') === '--clear-spielplus-mappings') {
+    $_SESSION['user_id'] = (int) $argv[2];
+    $_SESSION['_auth_password_hash'] = 'test-hash';
+    $_SESSION['csrf_token'] = 'test-token';
+    $_POST = ['_csrf' => 'test-token'];
+    (new ReflectionMethod(Application::class, 'handleAction'))->invoke(
+        new Application($config, $pdo), 'spielplus-mappings-clear'
+    );
+    throw new RuntimeException('The reset action did not redirect.');
+}
 (new DatabaseSetup($pdo))->initialize(false);
 $settings = new FunctionalSettings($pdo);
 $booking = $settings->get('booking');
@@ -49,6 +60,11 @@ foreach ([
 checkSettings($xpath->query('//input[@name="durations[external]"][@value="105"]')->length === 1
     && $xpath->query('//*[@name="time_step"]')->length === 0,
     'Grouping must preserve custom durations without exposing a configurable time step.');
+checkSettings($xpath->query('//form[@action="/?action=spielplus-mappings-clear"][@method="post"]'
+    . '[@data-confirm-action="spielplus-reset"]/input[@name="_csrf"][@value="csrf"]')->length === 1,
+    'The booking settings must provide a separate CSRF-protected confirmation form.');
+checkSettings(!str_contains(Views::functionalSettings('calendar', $settings->get('calendar'), 'csrf'), 'spielplus-mappings-clear'),
+    'The reset action must only appear in booking settings.');
 $pdo->prepare(
     'INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
      ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
@@ -93,8 +109,77 @@ $pdo->prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, 
 checkSettings($importer->mappings($rows)[SpielplusImport::teamKey('Heim', 'E-Junioren')]['duration'] === 80,
     'Saved team-specific settings must override defaults.');
 
-$pdo->exec("INSERT INTO users (username, name, email, role, status) VALUES ('settings-test', 'Test', 'settings@example.test', 'manager', 'active')");
+$pdo->exec("INSERT INTO users (username, name, email, role, status, password_hash) VALUES ('settings-test', 'Test', 'settings@example.test', 'manager', 'active', 'test-hash')");
 $recipient = ['id' => (int) $pdo->lastInsertId(), 'name' => 'Test', 'email' => 'settings@example.test'];
+$pdo->exec("INSERT INTO users (username, name, role, status, password_hash) VALUES ('settings-admin', 'Admin', 'admin', 'active', 'test-hash')");
+$adminId = (int) $pdo->lastInsertId();
+$pdo->exec("INSERT INTO teams (name, is_active) VALUES ('Reset-Team', 1)");
+$teamId = (string) $pdo->lastInsertId();
+$pitchId = (string) $pdo->query("SELECT r.id FROM resources r JOIN resource_categories c ON c.id = r.category_id
+    WHERE c.code = 'pitch' AND r.is_active = 1 AND r.is_booking_pitch = 0 LIMIT 1")->fetchColumn();
+$firstKey = SpielplusImport::teamKey('Heim', 'E-Junioren');
+$secondKey = SpielplusImport::teamKey('Andere', 'Herren');
+$importer->saveMapping($rows, $firstKey, [$pitchId], '30', '80', $teamId);
+$importer->saveMapping($rows, $secondKey, [$pitchId], '20', '100', $teamId);
+$importer->import($rows, [$firstKey => [$pitchId]], ['id' => $recipient['id'], 'role' => 'manager'], ['0']);
+$pdo->prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
+    ->execute(['sp_name_legacy', 'Alter Name']);
+$pdo->prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
+    ->execute(['sp_team_legacy_1', $pitchId]);
+$pdo->prepare('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
+    ->execute(['spXpair_unrelated', 'unrelated']);
+$before = [
+    'bookings' => (int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn(),
+    'keys' => (int) $pdo->query('SELECT COUNT(*) FROM spielplus_import_keys')->fetchColumn(),
+    'teams' => (int) $pdo->query('SELECT COUNT(*) FROM teams')->fetchColumn(),
+];
+$application = new Application($config, $pdo);
+$_SESSION['user_id'] = $recipient['id'];
+$_SESSION['_auth_password_hash'] = 'test-hash';
+$_SESSION['csrf_token'] = 'test-token';
+$_POST = ['_csrf' => 'test-token'];
+try {
+    (new ReflectionMethod(Application::class, 'handleAction'))->invoke($application, 'spielplus-mappings-clear');
+    throw new LogicException('A manager was allowed to reset import settings.');
+} catch (RuntimeException $exception) {
+    checkSettings(str_contains($exception->getMessage(), 'Rechte'), 'Only admins may reset import settings.');
+}
+$_SESSION['user_id'] = $adminId;
+$_POST['_csrf'] = 'wrong-token';
+try {
+    (new ReflectionMethod(Application::class, 'handleAction'))->invoke($application, 'spielplus-mappings-clear');
+    throw new LogicException('The reset accepted an invalid CSRF token.');
+} catch (RuntimeException $exception) {
+    checkSettings(str_contains($exception->getMessage(), 'Sitzung'), 'The reset must validate its CSRF token.');
+}
+checkSettings($importer->mappings($rows)[$firstKey]['team_id'] === $teamId,
+    'Rejected reset attempts must not change the mappings.');
+$process = proc_open([PHP_BINARY, __FILE__, '--clear-spielplus-mappings', (string) $adminId], [
+    0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w'],
+], $pipes);
+checkSettings(is_resource($process), 'The reset action process must start.');
+fclose($pipes[0]);
+$output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+checkSettings(proc_close($process) === 0, 'The admin reset action failed: ' . $output);
+$resetMappings = $importer->mappings($rows);
+checkSettings($resetMappings[$firstKey]['team_id'] === '' && $resetMappings[$firstKey]['ids'] === []
+    && $resetMappings[$firstKey]['warmup'] === 45 && $resetMappings[$firstKey]['duration'] === 70
+    && $resetMappings[$secondKey]['team_id'] === '' && $resetMappings[$secondKey]['ids'] === []
+    && $resetMappings[$secondKey]['warmup'] === 45 && $resetMappings[$secondKey]['duration'] === 110,
+    'The reset must remove every team mapping and restore the configured time defaults.');
+checkSettings((int) $pdo->query("SELECT COUNT(*) FROM app_settings WHERE LEFT(setting_key, 8)
+    IN ('sp_pair_', 'sp_name_', 'sp_team_')")->fetchColumn() === 0
+    && $pdo->query("SELECT setting_value FROM app_settings WHERE setting_key = 'spXpair_unrelated'")->fetchColumn() === 'unrelated'
+    && $settings->get('booking') === $booking,
+    'Legacy mappings must be removed without touching unrelated settings.');
+checkSettings((int) $pdo->query('SELECT COUNT(*) FROM booking_occurrences')->fetchColumn() === $before['bookings']
+    && (int) $pdo->query('SELECT COUNT(*) FROM spielplus_import_keys')->fetchColumn() === $before['keys']
+    && (int) $pdo->query('SELECT COUNT(*) FROM teams')->fetchColumn() === $before['teams'],
+    'The reset must preserve imported bookings, import keys and teams.');
+$importer->clearMappings();
+unset($_SESSION['user_id'], $_SESSION['_auth_password_hash'], $_SESSION['csrf_token']);
 $mailer = new class implements MailSender {
     public array $messages = [];
     public function send(string $recipient, string $subject, string $html, string $text): void

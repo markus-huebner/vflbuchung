@@ -261,6 +261,11 @@ final class SpielplusImport
         return 'sp_pair_' . substr(hash('sha256', mb_strtolower(trim($age)) . "\0" . mb_strtolower(trim($team))), 0, 40);
     }
 
+    public function clearMappings(): void
+    {
+        $this->pdo->exec("DELETE FROM app_settings WHERE LEFT(setting_key, 8) IN ('sp_pair_', 'sp_name_', 'sp_team_')");
+    }
+
     public static function bookingData(array $row, ?array $timing = null): ?array
     {
         $duration = $timing['duration'] ?? self::duration($row['Mannschaftsart']);

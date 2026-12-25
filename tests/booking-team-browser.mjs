@@ -21,6 +21,11 @@ $users = [
    'status' => 'inactive', 'has_password' => 0, 'team_name' => '', 'team_ids' => [], 'booking_notifications_enabled' => 1],
 ];
 echo App\\Views::users($users, 'csrf', 101, '', '', $teams);
+echo App\\Views::functionalSettings('booking', [
+    'duration_default' => 90, 'duration_match' => 150, 'duration_turnier' => 240,
+    'duration_bus' => 300, 'game_offset' => 60, 'import_young' => 90,
+    'import_other' => 120, 'import_warmup' => 60,
+], 'csrf');
 echo (new ReflectionMethod(App\\Views::class, 'actionConfirmationDialog'))->invoke(null);
 `;
 const html = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r', php], { encoding: 'utf8' });
@@ -145,6 +150,38 @@ try {
       };
     })()`);
     await evaluate(`eval(${JSON.stringify(bundle)})`);
+    const resetConfirmation = await evaluate(`(() => {
+      const form = document.querySelector('form[data-confirm-action="spielplus-reset"]');
+      const dialog = document.querySelector('#action-confirm-dialog');
+      let submissions = 0;
+      const capture = event => {
+        if (event.target === form && !event.defaultPrevented) {
+          submissions++;
+          event.preventDefault();
+        }
+      };
+      document.addEventListener('submit', capture);
+      form.requestSubmit();
+      const opened = dialog.open;
+      const title = dialog.querySelector('[data-confirm-title]').textContent;
+      const message = dialog.querySelector('[data-confirm-message]').textContent;
+      dialog.querySelector('[data-confirm-cancel]').click();
+      const afterCancel = submissions;
+      form.requestSubmit();
+      dialog.querySelector('[data-confirm-submit]').click();
+      document.removeEventListener('submit', capture);
+      return { opened, title, message, afterCancel, submissions, closed: !dialog.open };
+    })()`);
+    assert.equal(resetConfirmation.opened, true);
+    assert.equal(resetConfirmation.title, 'Importeinstellungen löschen?');
+    assert.match(resetConfirmation.message, /Buchungen und allgemeine Vorgaben bleiben erhalten/);
+    assert.equal(resetConfirmation.afterCancel, 0);
+    assert.equal(resetConfirmation.submissions, 1);
+    assert.equal(resetConfirmation.closed, true);
+    if (process.env.SPIELPLUS_RESET_ONLY === '1') {
+      await send('Target.closeTarget', { targetId });
+      continue;
+    }
     const result = await evaluate(`(async () => {
       const waitFor = async predicate => {
         for (let i = 0; i < 80; i++) {

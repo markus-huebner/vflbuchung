@@ -1920,7 +1920,16 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 $html .= '</div></fieldset>';
             }
         }
-        return $html . '<button class="btn btn-primary" type="submit">Speichern</button></form></section>';
+        $html .= '<button class="btn btn-primary" type="submit">Speichern</button></form>';
+        if ($group === 'booking') {
+            $html .= '<hr class="my-4"><h2 class="h5">SpielPlus-Importeinstellungen löschen</h2>'
+                . '<p>Entfernt die Mannschafts- und Platzzuordnungen sowie die gespeicherten Zeiten aller SpielPlus-Mannschaften. '
+                . 'Buchungen und allgemeine Vorgaben bleiben erhalten.</p>'
+                . '<form method="post" action="/?action=spielplus-mappings-clear" data-confirm-action="spielplus-reset">'
+                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+                . '<button class="btn btn-outline-danger" type="submit">Importeinstellungen löschen</button></form>';
+        }
+        return $html . '</section>';
     }
 
     public static function systemSettings(Config $config, array $migrationStatus, string $csrf, array $input = []): string

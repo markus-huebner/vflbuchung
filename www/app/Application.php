@@ -221,6 +221,7 @@ final class Application
                 'database-migrate', 'system-settings-save' => '/?page=system-settings',
                 'functional-settings-save' => '/?page=functional-settings&group='
                     . rawurlencode((string) ($_POST['group'] ?? 'booking')),
+                'spielplus-mappings-clear' => '/?page=functional-settings&group=booking',
                 'spielplus-preview', 'spielplus-import' => '/?page=spielplus',
                 'booking-approve', 'booking-reject', 'booking-delete', 'booking-change-delete', 'request-edit' => '/?page=dashboard',
                 default => '/',
@@ -601,6 +602,14 @@ final class Application
                 unset($_SESSION['_functional_settings_input']);
                 $_SESSION['_flash'] = ['type' => 'info', 'message' => 'Die Einstellungen wurden gespeichert.'];
                 $this->redirect('/?page=functional-settings&group=' . rawurlencode($group));
+
+            case 'spielplus-mappings-clear':
+                $this->requireRole(['admin']);
+                (new SpielplusImport($this->pdo, $this->bookings))->clearMappings();
+                unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'],
+                    $_SESSION['_spielplus_selection'], $_SESSION['_spielplus_filename']);
+                $_SESSION['_flash'] = ['type' => 'info', 'message' => 'Die SpielPlus-Importeinstellungen wurden gelöscht.'];
+                $this->redirect('/?page=functional-settings&group=booking');
 
             case 'database-migrate':
                 $this->requireRole(['admin']);

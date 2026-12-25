@@ -2370,20 +2370,24 @@ function initControls() {
     const action = form.dataset.confirmAction;
     const rejecting = action === 'reject';
     const sendDigest = action === 'send-digest';
+    const spielplusReset = action === 'spielplus-reset';
     actionConfirmDialog.classList.toggle('confirm-mail-dialog', sendDigest);
     const requestDeletion = form.action.includes('booking-delete');
     const ownCancellation = action === 'own-cancel';
     const seriesRequest = form.elements.namedItem('request_scope')?.value === 'series';
     const bookingTypeRemoval = form.action.includes('booking-type-remove');
     const bookingTypeName = form.dataset.confirmItemName || 'Buchungsart';
-    const title = sendDigest ? 'Mails versenden?'
+    const title = spielplusReset ? 'Importeinstellungen löschen?'
+      : sendDigest ? 'Mails versenden?'
       : rejecting
       ? 'Buchungsanfrage ablehnen?'
       : ownCancellation ? 'Buchung stornieren?'
       : bookingTypeRemoval
         ? `Buchungsart "${bookingTypeName}" entfernen?`
         : requestDeletion ? 'Buchungsanfrage löschen?' : 'Buchung löschen?';
-    const message = sendDigest ? 'Diese E-Mails werden für den nächsten Scheduler-Lauf vorgemerkt:'
+    const message = spielplusReset
+      ? 'Alle gespeicherten Mannschafts- und Platzzuordnungen sowie Zeiten für den SpielPlus-Import werden gelöscht. Buchungen und allgemeine Vorgaben bleiben erhalten. Dieser Vorgang kann nicht rückgängig gemacht werden.'
+      : sendDigest ? 'Diese E-Mails werden für den nächsten Scheduler-Lauf vorgemerkt:'
       : rejecting
       ? seriesRequest ? 'Möchten Sie alle offenen Termine dieser Serienanfrage wirklich ablehnen?'
         : 'Möchten Sie diese Buchungsanfrage wirklich ablehnen?'
