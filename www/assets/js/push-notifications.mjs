@@ -26,7 +26,8 @@ export function initPushNotifications(document, window, app) {
       const response = await window.fetch('/?api=push-key');
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Push ist nicht eingerichtet.');
-      const registration = await window.navigator.serviceWorker.register('/service-worker.js');
+      await window.navigator.serviceWorker.register('/service-worker.js');
+      const registration = await window.navigator.serviceWorker.ready;
       let subscription = await registration.pushManager.getSubscription();
       const key = result.publicKey.replace(/-/g, '+').replace(/_/g, '/');
       const bytes = Uint8Array.from(window.atob(key.padEnd(Math.ceil(key.length / 4) * 4, '=')), c => c.charCodeAt(0));

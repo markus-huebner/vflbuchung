@@ -23,7 +23,8 @@ function setup({ permission = 'granted', enabled = true, subscribeFails = false 
       return subscription;
     },
   };
-  const registration = { pushManager: manager };
+  const registration = {};
+  const activeRegistration = { pushManager: manager };
   const preference = { checked: enabled, defaultChecked: enabled };
   const document = {
     querySelector(selector) {
@@ -38,7 +39,8 @@ function setup({ permission = 'granted', enabled = true, subscribeFails = false 
     Notification: { async requestPermission() { actions.push('permission'); return permission; } },
     navigator: { serviceWorker: {
       async register() { actions.push('register'); return registration; },
-      async getRegistration() { return registration; },
+      ready: Promise.resolve(activeRegistration),
+      async getRegistration() { return activeRegistration; },
     } },
     atob: value => Buffer.from(value, 'base64').toString('binary'),
     async fetch(url, options) {
