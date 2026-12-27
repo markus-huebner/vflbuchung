@@ -3536,15 +3536,19 @@ final class BookingService
             $lines[] = $recurrenceChange;
         }
 
+        $series = count($changes) > 1;
+        $modified = [];
+        $added = [];
+        $removed = [];
         foreach ($changes as $change) {
             $before = $change['before'];
             $after = $change['after'];
             if ($before === null) {
-                $lines[] = 'Zusätzlicher Termin: ' . $this->notificationDateTimeLabel($after);
+                $added[] = $this->notificationDateTimeLabel($after);
                 continue;
             }
             if ($after === null) {
-                $lines[] = 'Entfallender Termin: ' . $this->notificationDateTimeLabel($before);
+                $removed[] = $this->notificationDateTimeLabel($before);
                 continue;
             }
 
@@ -3562,10 +3566,20 @@ final class BookingService
                         . ' → ' . ($afterValue !== '' ? $afterValue : '—');
                 }
             }
+            $dateLabel = $this->notificationDateLabel($before);
+            $moved = $dateLabel !== $this->notificationDateLabel($after);
+            if ($moved) {
+                $dateLabel .= ' → ' . $this->notificationDateLabel($after);
+            }
             if (($before['starts_at'] ?? null) !== ($after['starts_at'] ?? null)
                 || ($before['ends_at'] ?? null) !== ($after['ends_at'] ?? null)) {
-                $fields[] = 'Termin: ' . $this->notificationDateTimeLabel($before)
-                    . ' → ' . $this->notificationDateTimeLabel($after);
+                if (!$series) {
+                    $fields[] = 'Termin: ' . $this->notificationDateTimeLabel($before)
+                        . ' → ' . $this->notificationDateTimeLabel($after);
+                } elseif ($this->notificationTimeLabel($before) !== $this->notificationTimeLabel($after)) {
+                    $fields[] = 'Uhrzeit: ' . $this->notificationTimeLabel($before)
+                        . ' → ' . $this->notificationTimeLabel($after);
+                }
             }
             foreach ([
                 'game_start_time' => 'Anstoß',
@@ -3584,12 +3598,60 @@ final class BookingService
                 $fields[] = $label . ': ' . ($beforeValue !== '' ? $beforeValue : '—')
                     . ' → ' . ($afterValue !== '' ? $afterValue : '—');
             }
-            if ($fields !== []) {
+            if ($fields === [] && !($series && $moved)) {
+                continue;
+            }
+            if (!$series) {
                 $lines[] = implode("\n", $fields);
+                continue;
+            }
+            $key = ($moved ? '1' : '0') . implode("\n", $fields);
+            $modified[$key]['moved'] = $moved;
+            $modified[$key]['fields'] = $fields;
+            $modified[$key]['dates'][] = $dateLabel;
+        }
+
+        // Termine mit identischen Änderungen werden gemeinsam aufgeführt.
+        foreach ($modified as $group) {
+            $count = count($group['dates']);
+            $heading = ($count === 1 ? '1 Termin' : $count . ' Termine') . ($group['moved'] ? ' verschoben' : '') . ':';
+            $block = [$heading, implode($group['moved'] ? "\n" : ', ', $group['dates'])];
+            foreach ($group['fields'] as $field) {
+                $block[] = '• ' . $field;
+            }
+            $lines[] = implode("\n", $block);
+        }
+        foreach ([
+            ['Zusätzlicher Termin', 'Zusätzliche Termine', $added],
+            ['Entfallender Termin', 'Entfallende Termine', $removed],
+        ] as [$singular, $plural, $dates]) {
+            if ($dates !== []) {
+                $lines[] = count($dates) === 1
+                    ? $singular . ': ' . $dates[0]
+                    : $plural . ":\n" . implode("\n", $dates);
             }
         }
 
         return $lines === [] ? 'Keine weiteren Angaben geändert.' : implode("\n\n", $lines);
+    }
+
+    private function notificationDateLabel(array $details): string
+    {
+        $zone = new DateTimeZone('Europe/Berlin');
+        $weekdays = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+        $label = static fn(DateTimeImmutable $date): string => $weekdays[(int) $date->format('w')]
+            . ' ' . $date->format('d.m.Y');
+        $start = Recurrence::fromDatabase((string) $details['starts_at'])->setTimezone($zone);
+        $end = Recurrence::fromDatabase((string) $details['ends_at'])->setTimezone($zone);
+        return $start->format('Y-m-d') === $end->format('Y-m-d')
+            ? $label($start) : $label($start) . ' – ' . $label($end);
+    }
+
+    private function notificationTimeLabel(array $details): string
+    {
+        $zone = new DateTimeZone('Europe/Berlin');
+        return Recurrence::fromDatabase((string) $details['starts_at'])->setTimezone($zone)->format('H:i')
+            . '–' . Recurrence::fromDatabase((string) $details['ends_at'])->setTimezone($zone)->format('H:i') . ' Uhr';
     }
 
     private function notificationDateTimeLabel(array $details): string

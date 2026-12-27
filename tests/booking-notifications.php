@@ -835,6 +835,27 @@ if (count($changedSeriesMessages) !== 1
     || str_contains($changedSeriesMessages[0]['text'], $changedUntil->format('Y-m-d'))) {
     throw new RuntimeException('Approval with changed recurrence must format both previous and new series end dates.');
 }
+// Serienänderung: jeder betroffene Termin wird genau einmal mit den gemeinsamen Änderungen genannt.
+$editableSeries = $bookingService->create($seriesInput, ['id' => $recipient['id'], 'role' => 'manager']);
+$sendNow();
+$beforeSeriesEdit = count($mailer->messages);
+$bookingService->editOccurrence($editableSeries['occurrence_id'], array_replace($seriesInput, [
+    'starts_at' => $seriesStart->modify('+1 hour')->format('Y-m-d\TH:i'),
+    'ends_at' => $seriesStart->modify('+150 minutes')->format('Y-m-d\TH:i'),
+    'scope' => 'all',
+]), ['id' => $recipient['id'], 'role' => 'manager']);
+$sendNow();
+$seriesEditText = implode("\n", array_column(array_filter(
+    array_slice($mailer->messages, $beforeSeriesEdit),
+    static fn(array $message): bool => $message['recipient'] === "trainer-{$trainerSuffix}@example.test"
+), 'text'));
+if (substr_count($seriesEditText, '• Uhrzeit: 16:00–17:30 Uhr → 17:00–18:30 Uhr') !== 1
+    || !str_contains($seriesEditText, "3 Termine:\n")
+    || substr_count($seriesEditText, $seriesStart->modify('+1 week')->format('d.m.Y')) !== 1
+    || substr_count($seriesEditText, $seriesStart->modify('+2 weeks')->format('d.m.Y')) !== 1) {
+    throw new RuntimeException('Series changes must list the affected dates once with their shared changes.');
+}
+$pdo->prepare('DELETE FROM booking_groups WHERE id = ?')->execute([$editableSeries['group_id']]);
 $pdo->prepare('DELETE FROM booking_groups WHERE id IN (:request, :booking)')
     ->execute(['request' => $seriesRequest['group_id'], 'booking' => $seriesBooking['group_id']]);
 $service->notify($recipient, 'Vorgemerkte Serie', 'Vorgemerkte Serie', 'pitch',

@@ -288,7 +288,7 @@ body {
 
 .calendar-toolbar.calendar-heading-toolbar {
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: .35rem;
 }
 
@@ -500,17 +500,17 @@ body {
 }
 
 @media (max-width: 420px) {
-  .calendar-toolbar.calendar-heading-toolbar {
-    flex-wrap: wrap;
+  .calendar-toolbar.calendar-heading-toolbar,
+  .calendar-toolbar .calendar-actions {
+    gap: .2rem;
   }
 
-  .calendar-navigation {
-    flex-basis: 100%;
-    order: 2;
-  }
-
-  .calendar-actions {
-    order: 1;
+  .calendar-toolbar .calendar-actions-menu > summary,
+  .calendar-toolbar .booking-create-menu > summary,
+  .calendar-toolbar .calendar-print-button {
+    width: 2.125rem;
+    height: 2.125rem;
+    padding: .2rem;
   }
 }
 
