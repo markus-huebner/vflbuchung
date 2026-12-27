@@ -233,12 +233,15 @@ final class PushService
                     $row['endpoint'], $row['public_key'], $row['auth_token'], $row['content_encoding']
                 );
                 [$heading, $summary] = explode("\n", $row['heading'], 2) + [1 => ''];
+                // Like e-mail links, this signs in the recipient even if someone else is logged in on the device.
+                $token = (new AuthService($this->pdo))->createBookingAccessToken(
+                    (int) $row['recipient_id'],
+                    $row['target_occurrence_id'] === null ? null : (int) $row['target_occurrence_id']
+                );
                 $payload = json_encode([
                     'title' => $summary === '' ? 'VfL Kaufering' : $heading,
                     'body' => $summary === '' ? $heading : $summary,
-                    'url' => $row['target_occurrence_id'] === null
-                        ? '/?page=dashboard'
-                        : '/?page=booking-open&request_id=' . (int) $row['target_occurrence_id'],
+                    'url' => '/?page=booking-access&token=' . $token,
                 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
                 $report = $webPush->sendOneNotification($subscription, $payload);
                 $status = $report->getResponse()?->getStatusCode();

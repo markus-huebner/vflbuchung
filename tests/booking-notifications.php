@@ -323,6 +323,9 @@ if ((new PushService($pdo, $pushConfig, $client))->process($recordSent) !== []
     || $sent !== [[$recipient['id'], "notification-{$suffix}"], [$recipient['id'], "notification-{$suffix}"]]) {
     throw new RuntimeException('A successful push retry must clear the pending delivery.');
 }
+if ((int) $pdo->query('SELECT COUNT(*) FROM booking_access_tokens WHERE user_id = ' . $recipient['id'])->fetchColumn() < 2) {
+    throw new RuntimeException('Push links must carry a login token for their recipient.');
+}
 $push->enqueue($recipient['id'], 'Termin geändert', gmdate('Y-m-d H:i:s', time() + 7200), null, false);
 $_SERVER['REQUEST_METHOD'] = 'GET';
 ob_start();

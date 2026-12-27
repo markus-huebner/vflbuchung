@@ -79,12 +79,12 @@ final class Application
                 [$target, $warning] = $this->bookingTarget($occurrenceId, $user);
                 $_SESSION['_flash'] = $warning ?? [
                     'type' => 'success',
-                    'message' => 'Du bist als ' . $user['email'] . ' angemeldet.',
+                    'message' => 'Du bist als ' . ($user['email'] ?: $user['username']) . ' angemeldet.',
                 ];
                 $this->redirect($target);
             }
 
-            // Target of push notifications; unlike e-mail links it requires a session.
+            // Target of push notifications delivered before they carried an access token.
             if ((string) ($_GET['page'] ?? '') === 'booking-open') {
                 $user = $this->auth->currentUser();
                 if ($user === null) {
