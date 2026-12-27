@@ -8,7 +8,8 @@ import { once } from 'node:events';
 
 const source = readFileSync(new URL('../www/assets/js/app.js', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../www/assets/css/app.css', import.meta.url), 'utf8');
-const functions = source.slice(source.indexOf('function isRecurring('), source.indexOf('function calendarResources()'))
+const functions = source.slice(source.indexOf('function bookingDisplayTitle('), source.indexOf('function renderPrintCabinTable('))
+  + source.slice(source.indexOf('function isRecurring('), source.indexOf('function calendarResources()'))
   + source.slice(source.indexOf('function fitCabinText('), source.indexOf('function renderResourceDay('));
 const profile = await mkdtemp(join(tmpdir(), 'vfl-cabin-card-'));
 const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
@@ -98,5 +99,5 @@ try {
   const exited = once(chrome, 'exit');
   chrome.kill();
   await exited;
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
 }

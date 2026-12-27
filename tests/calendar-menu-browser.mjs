@@ -245,6 +245,11 @@ try {
       assert.equal(await evaluate(`!!document.querySelector('#settings-resources + a ~ a[href="/?page=booking-types"]')`), role === 'admin');
       assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), true);
       assert.equal(await evaluate(`(() => { const r=document.querySelector('#settings-menu .user-actions-menu-items').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);
+      if (role === 'admin') {
+        // The submenu keeps its native state; collapse it for the next check on this page.
+        await evaluate(`document.querySelector('#settings-menu .settings-submenu > summary').click()`);
+        await waitFor(`!document.querySelector('#settings-menu .settings-submenu').open`);
+      }
       await evaluate(`document.querySelector('#settings-menu > summary').focus()`);
       await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
       await waitFor(`!document.querySelector('#settings-menu').open`);
@@ -714,6 +719,7 @@ try {
         const DEFAULT_DAY_END_HOUR = 21;
         const dayHourRange = () => ({ firstHour: DEFAULT_DAY_START_HOUR, lastHour: DEFAULT_DAY_END_HOUR });
         const layoutDayEvents = () => [];
+        const calendarSettings = {};
         const calendarPitches = resources => resources.filter(resource => resource.type === 'pitch');
         let resourceHeadingObserver;
         const names = ['Platz 1 Süd', 'Platz 1 Nord', 'Platz 2', 'Platz 3', 'Platz 4 Ost', 'Platz 4 West', 'Platz 5'];
@@ -733,6 +739,7 @@ try {
         try {
           renderResourceDay();
           return {
+            clientWidth: target.clientWidth,
             scrollable: target.scrollWidth > target.clientWidth,
             columns: [...target.querySelectorAll('.resource-column')].map(column => column.getBoundingClientRect().width),
             touchAction: getComputedStyle(target).touchAction,
@@ -755,11 +762,15 @@ try {
           document.documentElement.style.fontSize = previousFontSize;
         }
       })()`);
-      assert.equal(headings.scrollable, width < 48 + 7 * minimumRem * fontSize);
-      const expectedWidth = Math.max(minimumRem * fontSize, (width - 48) / 7);
+      // Desktop emulation reserves room for the vertical scrollbar inside the given width.
+      const available = headings.clientWidth;
+      assert.ok(available <= width && available >= width - 20, `Unexpected scroll surface width: ${available}`);
+      assert.equal(headings.scrollable, available < 48 + 7 * minimumRem * fontSize);
+      const expectedWidth = Math.max(minimumRem * fontSize, (available - 48) / 7);
       assert.ok(headings.columns.every(column => Math.abs(column - expectedWidth) < 1),
         `${resourceType}: columns must use their minimum or fill the available width: ${headings.columns}`);
-      assert.equal(headings.touchAction, headings.scrollable ? 'pan-x pan-y' : 'pan-y');
+      // With horizontal overflow, vertical drags are driven by calendar-navigation.mjs.
+      assert.equal(headings.touchAction, headings.scrollable ? 'pan-x' : 'pan-y');
       const heights = headings.headings.map(heading => heading.height);
       assert.ok(Math.max(...heights) - Math.min(...heights) < 1, 'Heading rows must stay aligned');
       for (const heading of headings.headings) {
@@ -781,8 +792,10 @@ try {
     for (const width of [280, 390, 1200]) {
       const minimumWidth = resourceType === 'pitch' ? 576 : 960;
       const layout = await evaluate(`(() => {
+        ${appSource.slice(appSource.indexOf('function calendarResources('), appSource.indexOf('function fitCabinText('))}
         ${weekSource}
         const weekStart = date => date;
+        const calendarPitches = resources => resources.filter(resource => resource.type === 'pitch');
         const state = {
           resourceType: '${resourceType}', date: new Date('2026-10-26T12:00:00'), events: [],
           resources: [{ id: 1, name: 'Platz 1 Nord', type: '${resourceType}' }],
@@ -812,9 +825,13 @@ try {
       assert.ok(Math.max(...layout.days) - Math.min(...layout.days) < 1, 'Weekday widths must stay equal');
     }
   }
-  const cardSource = appSource.slice(appSource.indexOf('function eventCard('), appSource.indexOf('function renderResourceDay('));
+  const cardSource = appSource.slice(appSource.indexOf('function bookingDisplayTitle('), appSource.indexOf('function renderPrintCabinTable('))
+    + appSource.slice(appSource.indexOf('function eventCard('), appSource.indexOf('function calendarResources('))
+    + appSource.slice(appSource.indexOf('function fitCabinText('), appSource.indexOf('function renderResourceDay('));
   await evaluate(`(() => {
     const bookingTypeInfo = () => null;
+    const state = { resourceType: 'pitch' };
+    const calendarSelection = null;
     ${cardSource}
     const stage = document.createElement('div');
     stage.id = 'card-density-fixture';

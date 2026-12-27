@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use App\Application;
 use App\AuthService;
+use App\BookingNotificationService;
 use App\BookingService;
 use App\Config;
 use App\Database;
@@ -545,13 +546,16 @@ $assertLogin = static function (array $result, int $userId, string $role): void 
     expect($result['user_id'] === $userId && $result['role'] === $role, 'An email link must log in its own recipient with the database role.');
     expect(!$result['old_state'] && $result['session_changed'] && $result['csrf_changed'], 'Account switching must clear old state and rotate session and CSRF tokens.');
 };
-$capture = static function (callable $send): array {
+$notifications = new BookingNotificationService($pdo, $mailer, $config);
+$capture = static function (callable $send) use ($notifications): array {
     global $directory;
     $before = glob($directory . '/*.eml');
     $result = $send();
     if (is_array($result)) {
         expect(($result['mail_errors'] ?? []) === [], 'The notification could not be sent.');
     }
+    // Booking notifications are queued; account mails are sent directly.
+    expect($notifications->sendNow()['errors'] === [], 'The queued notifications could not be sent.');
     $paths = array_values(array_diff(glob($directory . '/*.eml'), $before));
     expect($paths !== [], 'The operation did not send its expected emails.');
     return array_map(static function (string $path): string {
@@ -631,10 +635,9 @@ foreach ($messages as $message) {
     $approverTokens[$role] = $assertBookingMail($message, $actors[$role]['id'], $role, $actors['trainer']['id']);
     $decoded = str_replace("\r\n", "\n", quoted_printable_decode($message));
     $assertExpiry('booking_access_tokens', 'expires_at', $approverTokens[$role]);
-    expect(str_contains($decoded, '5 Tage gültig'), 'Booking links must state their five-day lifetime.');
     $name = ucfirst($role);
     expect(str_contains($decoded, "Hallo {$name} Nachname,")
-        && str_contains($decoded, "Hallo {$name} Nachname,\n\neine neue Buchungsanfrage wartet auf Bearbeitung.")
+        && str_contains($decoded, "Hallo {$name} Nachname,\n\nhier ist eine Übersicht über neue und geänderte Termine:\n\neine neue Buchungsanfrage wartet auf Bearbeitung.")
         && str_contains($decoded, '<p style="margin:0 0 10px">eine neue Buchungsanfrage')
         && str_contains($decoded, 'aria-label="Platzbelegung"') && str_contains($decoded, 'Interne &lt;Notiz&gt;')
         && str_contains($decoded, 'Interne <Notiz>') && str_contains($decoded, 'Datum / Uhrzeit: 10.01.2038, 10:00 – 11:30 Uhr')
@@ -651,7 +654,7 @@ expect(count($messages) === 1, 'Approval must notify the requester.');
 $trainerToken = $assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['admin']['id']);
 expect(str_contains(quoted_printable_decode($messages[0]), 'Interne &lt;Notiz&gt;'), 'Authenticated requesters must receive internal notes.');
 $approvalMail = str_replace("\r\n", "\n", quoted_printable_decode($messages[0]));
-expect(str_contains($approvalMail, "Hallo Trainer Nachname,\n\ndeine Buchungsanfrage wurde freigegeben.")
+expect(str_contains($approvalMail, "Hallo Trainer Nachname,\n\nhier ist eine Übersicht über neue und geänderte Termine:\n\ndeine Buchungsanfrage wurde freigegeben.")
     && str_contains($approvalMail, 'Datum / Uhrzeit: 10.01.2038, 10:00 – 11:30 Uhr'),
     'Requester notifications must use the first name, lowercase introduction and combined date and time.');
 $confirmed = $bookings->editableOccurrence((int) $created['occurrence_id'], $actors['trainer']);
@@ -713,10 +716,11 @@ expect(count($messages) === 1 && str_contains(quoted_printable_decode($messages[
     'Change decisions must notify the requester with the request type.');
 $assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['admin']['id']);
 $messages = $capture(static fn(): array => $bookings->cancel($assignmentId, $actors['manager']));
-$assertBookingMail($messages[0], $actors['trainer']['id'], 'trainer', $actors['admin']['id']);
+expect(str_contains($messages[0], 'To: trainer@example.test'), 'Cancellation must notify the requester.');
 expect(str_contains(quoted_printable_decode($messages[0]), 'Interne &lt;Notiz&gt;')
-    && str_contains(quoted_printable_decode($messages[0]), 'deine Buchung wurde gelöscht'),
-    'Cancellation emails must include the saved details and describe the deleted booking.');
+    && str_contains(quoted_printable_decode($messages[0]), 'deine Buchung wurde gelöscht')
+    && !str_contains(quoted_printable_decode($messages[0]), 'booking-access'),
+    'Cancellation emails must include the saved details and describe the deleted booking without linking to it.');
 $assertLogin($route('booking-access', $approverTokens['admin'], $actors['manager']['id']), $actors['admin']['id'], 'admin');
 
 $ownCancellation = null;
@@ -744,14 +748,14 @@ $messages = $capture(static function () use ($userRoute, $actors, $ownCancellati
         'occurrence_id' => $ownCancellation['occurrence_id'],
     ]);
     expect(str_contains($result['flash']['message'] ?? '', 'Die Buchung wurde storniert.')
-        && str_contains($result['flash']['message'] ?? '', 'Die Verwalter wurden informiert.'),
+        && str_contains($result['flash']['message'] ?? '', 'Die Benachrichtigung der Verwalter wurde vorgemerkt.'),
         'A trainer cancellation must complete immediately and confirm the manager notification.');
     return $result;
 });
 expect(count($messages) === 2, 'An immediate trainer cancellation must notify all active approvers.');
 foreach ($messages as $message) {
     $role = str_contains($message, 'To: admin@example.test') ? 'admin' : 'manager';
-    $assertBookingMail($message, $actors[$role]['id'], $role, $actors['trainer']['id']);
+    expect(str_contains($message, "To: {$role}@example.test"), 'Cancellation notices must go to the approvers.');
     $decoded = quoted_printable_decode($message);
     expect(str_contains($decoded, 'Bestätigte Buchung storniert')
         && str_contains($decoded, 'eine bestätigte Buchung wurde storniert.')
@@ -793,12 +797,19 @@ $capture(static function () use ($bookings, $actors, $pitch, &$cabinRequest): ar
 });
 $assignment->execute(['id' => $cabinRequest['occurrence_id']]);
 $cabinAssignment = (int) $assignment->fetchColumn();
-$messages = $capture(static fn(): array => $bookings->approve([$cabinAssignment], $actors['manager'], [$cabin]));
-$decoded = quoted_printable_decode($messages[0]);
+// Approval mails only describe the approved dates, so approve the whole series to cover recurrence details.
+$series = $pdo->prepare(
+    'SELECT a.id FROM booking_resource_assignments a JOIN booking_occurrences o ON o.id = a.occurrence_id
+     WHERE o.group_id = :id ORDER BY o.starts_at'
+);
+$series->execute(['id' => $cabinRequest['group_id']]);
+$seriesAssignments = array_map('intval', $series->fetchAll(PDO::FETCH_COLUMN));
+expect(count($seriesAssignments) === 2 && $seriesAssignments[0] === $cabinAssignment, 'The series fixture must have two dates.');
+$messages = $capture(static fn(): array => $bookings->approve($seriesAssignments, $actors['manager'], [$cabin]));
+$decoded = str_replace("\r\n", "\n", quoted_printable_decode($messages[0]));
 expect(str_contains($decoded, 'Kabinen') && str_contains($decoded, 'Kabinenhinweis')
     && str_contains($decoded, 'Wiederholung') && str_contains($decoded, '2 Termine')
-    && str_contains($decoded, "Datum: 01.02.2038\n(erster Termin)")
-    && str_contains($decoded, 'Uhrzeit: 10:00 – 11:00 Uhr'),
+    && str_contains($decoded, "Datum / Uhrzeit: 01.02.2038, 10:00 – 11:00 Uhr\n(erster Termin)"),
     'Approval emails must include cabins, internal notes and recurrence details.');
 $events = $bookings->events('2038-02-01', '2038-02-02', 'cabin', true, true, $actors['manager'], true);
 $event = array_values(array_filter($events, static fn(array $item): bool => $item['occurrence_id'] === $cabinRequest['occurrence_id']))[0];

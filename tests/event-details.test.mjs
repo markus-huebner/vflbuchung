@@ -12,6 +12,7 @@ const application = readFileSync(new URL('../www/app/Application.php', import.me
 const cabinPdf = readFileSync(new URL('../www/app/CabinCalendarPdf.php', import.meta.url), 'utf8');
 const bookingService = readFileSync(new URL('../www/app/BookingService.php', import.meta.url), 'utf8');
 const userService = readFileSync(new URL('../www/app/UserService.php', import.meta.url), 'utf8');
+const bookingNotificationService = readFileSync(new URL('../www/app/BookingNotificationService.php', import.meta.url), 'utf8');
 const authService = readFileSync(new URL('../www/app/AuthService.php', import.meta.url), 'utf8');
 const bookingTypesService = readFileSync(new URL('../www/app/BookingTypeService.php', import.meta.url), 'utf8');
 const bookingTypeLookup = code => ({
@@ -454,7 +455,7 @@ test('request changes refresh the calendar and list without navigating away', as
     await ui.submit();
     assert.equal(ui.dialog.open, false);
     assert.equal(ui.refreshes(), 1);
-    assert.equal(ui.dashboardRefreshes(), kind === 'booking-edit' ? 0 : 1);
+    assert.equal(ui.dashboardRefreshes(), 1);
     assert.equal(ui.navigation.length, 0);
   }
 });
@@ -479,7 +480,8 @@ test('approving a request suppresses the success message but still reports mail 
   });
   await mailFailed.submit();
   assert.equal(mailFailed.announcements.at(-1).type, 'warning');
-  assert.equal(mailFailed.announcements.at(-1).message, 'Die Anfrage wurde freigegeben. Hinweis: E-Mail-Versand fehlgeschlagen.');
+  assert.equal(mailFailed.announcements.at(-1).message,
+    'Die Anfrage wurde freigegeben. Hinweis: Benachrichtigungen konnten nicht vorgemerkt werden.');
 });
 
 const pitch = {
@@ -694,8 +696,9 @@ test('event detail and request titles preserve line breaks', () => {
   ui.show({ ...pitch, team_name: 'U19', title: 'Training\nHinweis' });
   assert.equal(ui.text('title'), 'U19\nTraining\nHinweis');
   assert.match(views, /<h2 class="h5 mb-0 booking-title"[^>]*data-event-title/);
-  assert.match(views, /<strong class="booking-title">'\s*\. Security::escape\(\$requestTitle/);
-  assert.match(views, /class="request-details">'\s*\. Security::escape\(\$date/);
+  assert.match(views, /<strong class="request-summary-title">'\s*\. Security::escape\(\$requestTitle/);
+  assert.match(styles, /\.request-summary-title\s*\{[^}]*white-space:\s*pre-line/s);
+  assert.match(views, /class="request-summary-date">'\s*\. Security::escape\(\$date/);
 });
 
 test('calendar separates match teams with a slash and places notes on the next line', () => {
@@ -1066,7 +1069,7 @@ test('pending requests open the shared booking dialog for editing', () => {
   assert.match(source, /api=request-details/);
   assert.match(source, /editingRequest = \{ \.\.\.data, can_approve: canApprove, approve: false \}/);
   assert.match(submitBookingSource, /const api = isRequestEdit \? 'request-edit'/);
-  assert.match(submitBookingSource, /const shouldRefreshRequestDashboard = hasRequestList && \(isRequestEdit \|\| result\.pending \|\| trainerChange\)/);
+  assert.match(submitBookingSource, /const shouldRefreshRequestDashboard = hasRequestList;/);
   assert.match(submitBookingSource, /await Promise\.all\(updates\)/);
   assert.match(application, /if \(\$api === 'request-dashboard'/);
   assert.match(source, /url\.searchParams\.set\('api', 'request-dashboard'\)/);
@@ -1278,6 +1281,9 @@ test('switching a new booking to match does not prefill the note', () => {
       querySelector: () => ({ addEventListener: (_, listener) => listener() }),
     },
     bookingDates: { setDefaultDuration() {} },
+    bookingSettings: {},
+    app: {},
+    detailsDialog: null,
     bookingDefaultDuration: () => 150,
     editingBooking: null,
     editingRequest: null,
@@ -1305,6 +1311,9 @@ test('switching away from match leaves the default note empty', () => {
       querySelector: () => ({ addEventListener: (_, listener) => listener() }),
     },
     bookingDates: { setDefaultDuration() {} },
+    bookingSettings: {},
+    app: {},
+    detailsDialog: null,
     bookingDefaultDuration: () => 90,
     editingBooking: null,
     editingRequest: null,
@@ -1333,7 +1342,7 @@ test('new bookings start with an empty note and preserve edited notes', () => {
       elements: {
         event_type: { value: '', querySelectorAll: () => [] },
         resource_mode: { value: '' },
-        occurrence_id: {}, title: {}, team_name: {},
+        occurrence_id: {}, title: {}, team_name: {}, until: { dataset: {} },
         combined_title: { value: '', dataset: {} },
       },
       reset() {},
@@ -1347,6 +1356,7 @@ test('new bookings start with an empty note and preserve edited notes', () => {
       bookingForm: form, dialog: { showModal() {} }, editingBooking: null, editingRequest: null,
       document: { querySelector: () => ({ open: true }), querySelectorAll: () => [button] },
       bookingError() {}, bookingDates: { setRange() {}, setDefaultDuration() {} },
+      bookingSettings: {}, app: {}, detailsDialog: null, TIME_PICKER_STEP: 15,
       bookingDefaultDuration: () => 90, state: { date: new Date() },
       localDate: () => '2026-01-01', berlinDateTimeInput: () => '2026-01-01T10:00',
       updateBookingFields() {}, renderResourceChoices() {},
@@ -1481,7 +1491,7 @@ test('ordinary booking email links navigate without a deleted-request warning', 
 
 test('booking request emails include request details and a consistent club layout', () => {
   assert.match(bookingService, /requester\.email AS requester_email/);
-  assert.match(bookingService, /\['Ressource', trim\(\(string\) \(\$details\['resource_names'\]/);
+  assert.match(bookingService, /'Ressource',\s*trim\(\(string\) \(\$details\['resource_names'\]/);
   assert.match(bookingService, /\['Mannschaft', trim\(\(string\) \(\$details\['team_name'\]/);
   assert.doesNotMatch(bookingService, /destination|purpose|driver_name/);
   assert.match(bookingService, /notifyRequesterOfRequest\(\$details, 'freigegeben'\)/);
@@ -1490,8 +1500,8 @@ test('booking request emails include request details and a consistent club layou
   assert.match(bookingService, /notifyRequesterOfRequest\(\$details, 'gelöscht'\)/);
   assert.match(bookingService, /if \(\$email === ''\) \{\s*return \[\];/);
   assert.doesNotMatch(bookingService, /notifyGroupRequester/);
-  assert.match(bookingService, /Mailer::header\(\$label\['heading'\], \$icon\)/);
-  assert.match(bookingService, /Mailer::header\(\$heading, \$icon\)/);
+  assert.match(bookingService, /\$label\['heading'\]/);
+  assert.match(bookingNotificationService, /Mailer::header\(\$heading, \$icon\)/);
 });
 
 test('editing a booking request does not notify approvers', () => {
@@ -1499,7 +1509,8 @@ test('editing a booking request does not notify approvers', () => {
     bookingService.indexOf('public function editPendingRequest('),
     bookingService.indexOf('private function validateBookingInput('),
   );
-  assert.doesNotMatch(requestEditMethod, /notifyApprovers\('updated'/);
+  // Approvers only hear about a trainer's edit if the original notification is no longer queued.
+  assert.match(requestEditMethod, /\$queuedRequestNotifications === \[\] && !\$approve && \$updated !== \[\] && \$actor\['role'\] === 'trainer'\) \{\s*\$mailErrors = \$this->notifyApprovers\('updated'/);
   assert.match(requestEditMethod, /notifyRequesterOfRequest\(\$requestDetails, 'freigegeben'\)/);
 });
 
@@ -1520,7 +1531,7 @@ test('booking-access authentication replaces an existing session with the email 
     authService.indexOf('public function logout('),
   );
   assert.match(tokenAuthentication, /loginAfterEmailVerification\(\(int\) \$access\['user_id'\]\)/);
-  assert.match(authService, /private function replaceEmailSession\(\?int \$userId\): void\s*\{\s*\$_SESSION = \[\];\s*session_regenerate_id\(true\)/);
+  assert.match(authService, /private function replaceEmailSession\(\?int \$userId, \?string \$passwordHash = null\): void\s*\{\s*\$_SESSION = \[\];\s*session_regenerate_id\(true\)/);
   assert.doesNotMatch(tokenAuthentication, /DELETE FROM booking_access_tokens WHERE token_hash/);
   assert.match(application, /'message' => 'Du bist als ' \. \$user\['email'\]/);
 });
@@ -1686,13 +1697,15 @@ test('admins can edit user details without changing the username', () => {
   assert.match(userService, /SET email = :email, name = :name/);
   assert.match(userService, /role = :role, status = :status/);
   assert.match(userService, /Der letzte aktive Administrator kann nicht herabgestuft oder deaktiviert werden/);
-  assert.match(userEditForm, /name="name"/);
-  assert.doesNotMatch(userEditForm, /name="(?:first_name|last_name)"/);
-  assert.match(userEditForm, /name="email"/);
+  assert.match(userEditForm, /self::profileFields\(/);
+  const profileFields = views.slice(views.indexOf('private static function profileFields('));
+  assert.match(profileFields, /name="name"/);
+  assert.doesNotMatch(views, /name="(?:first_name|last_name)"/);
+  assert.match(profileFields, /name="email"/);
   assert.match(userEditForm, /name="role"/);
   assert.match(userEditForm, /name="status"/);
-  assert.match(userEditForm, /id="user-edit-username" readonly tabindex="-1"/);
-  assert.doesNotMatch(userEditForm, /name="username"/);
+  assert.match(userEditForm, /profileFields\(\[\], \$teams, \[\], 'user-edit'\)/);
+  assert.match(profileFields, /\$creating\s*\?\s*' name="username"[^']*'\s*:\s*' readonly tabindex="-1"'/);
   assert.match(views, /data-edit-user/);
   assert.match(views, /aria-label="Benutzer ändern" title="Benutzer ändern" data-edit-user/);
   assert.match(views, /aria-label="Passwort ändern" title="Passwort ändern"/);
@@ -1700,7 +1713,7 @@ test('admins can edit user details without changing the username', () => {
   assert.match(views, /user-mobile-name/);
   assert.match(views, /user-mobile-account/);
   assert.match(views, /user-mobile-role-status/);
-  assert.match(views, /user-mobile-cell"><span>Name<\/span><span>Mannschaft<\/span>/);
+  assert.match(views, /user-mobile-cell"><span>Name<\/span><span>Mannschaften<\/span>/);
   assert.match(views, /user-mobile-cell"><span>Benutzername<\/span><span>E-Mail<\/span>/);
   assert.match(views, /user-mobile-cell"><span>Rolle<\/span><span>Status<\/span>/);
   assert.match(styles, /\.user-management-table\s*\{[^}]*width:\s*100%[^}]*table-layout:\s*auto/s);
@@ -1804,9 +1817,9 @@ test('rejecting a booking request requires confirmation', () => {
 
 test('request overview sorts by submission time and colors statuses', () => {
   assert.match(bookingService, /ORDER BY MAX\(g\.created_at\) DESC, g\.id DESC/);
-  assert.match(views, /'confirmed' => 'request-status-confirmed'/);
-  assert.match(views, /'rejected' => 'request-status-rejected'/);
-  assert.match(views, /default => 'request-status-open'/);
+  assert.match(views, /'confirmed', 'approved' => \['request-status-confirmed'/);
+  assert.match(views, /'rejected' => \['request-status-rejected'/);
+  assert.match(views, /default => \['request-status-open'/);
   assert.match(styles, /\.request-status-open\s*\{[^}]*background:\s*#e9ecef;[^}]*color:\s*#495057;/s);
   assert.match(styles, /\.request-status-confirmed\s*\{[^}]*background:\s*#d1e7dd;[^}]*color:\s*#0f5132;/s);
   assert.match(styles, /\.request-status-rejected\s*\{[^}]*background:\s*#f8d7da;[^}]*color:\s*#842029;/s);

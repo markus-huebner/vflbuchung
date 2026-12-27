@@ -160,7 +160,8 @@ if (!$status['schema_complete']) {
     throw new RuntimeException('The setup did not create the complete application schema.');
 }
 $migrationStatus = $setup->migrationStatus();
-if ($migrationStatus['applied_count'] !== 1 || $migrationStatus['pending_count'] !== 0) {
+$migrationCount = count(glob(getcwd() . '/www/database/migrations/*.php'));
+if ($migrationCount < 1 || $migrationStatus['applied_count'] !== $migrationCount || $migrationStatus['pending_count'] !== 0) {
     throw new RuntimeException('A new installation must record its versioned schema migration.');
 }
 $migrationView = App\Views::databaseMigrations([

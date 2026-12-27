@@ -13,10 +13,11 @@ require '/var/www/app/www/vendor/autoload.php';
 $config = App\\Config::fromEnvironment();
 if ($config->get('APP_ENV') !== 'debug') { throw new RuntimeException('Run only in the debug environment.'); }
 $pdo = App\\Database::connect($config);
-$user = $pdo->query("SELECT id FROM users WHERE status = 'active' AND role IN ('admin', 'manager', 'trainer') ORDER BY id LIMIT 1")->fetchColumn();
+$user = $pdo->query("SELECT id, password_hash FROM users WHERE status = 'active' AND role IN ('admin', 'manager', 'trainer') AND password_hash IS NOT NULL ORDER BY id LIMIT 1")->fetch();
 if ($user === false) { throw new RuntimeException('An active calendar account is required.'); }
 App\\Security::startSession();
-$_SESSION['user_id'] = (int) $user;
+$_SESSION['user_id'] = (int) $user['id'];
+$_SESSION['_auth_password_hash'] = $user['password_hash'];
 echo session_id();
 session_write_close();`).trim();
 assert.match(session, /^[a-zA-Z0-9,-]+$/);
@@ -106,10 +107,13 @@ try {
   })()`);
   await waitFor(`document.querySelector('#recurrence-last-date').value === '31.03.2032' && document.querySelector('#recurrence-preview-status').textContent === ''`);
   console.log('Recurrence preview browser checks passed.');
+  await send('Browser.close');
 } finally {
   if (ws) ws.close();
-  chrome.kill();
-  if (chrome.exitCode === null) await once(chrome, 'exit');
-  await rm(profile, { recursive: true, force: true });
+  if (chrome.exitCode === null) {
+    chrome.kill();
+    await Promise.race([once(chrome, 'exit'), new Promise(resolve => setTimeout(resolve, 3000))]);
+  }
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
   php(`<?php session_name('verein_session'); session_id('${session}'); session_start(); session_destroy();`);
 }

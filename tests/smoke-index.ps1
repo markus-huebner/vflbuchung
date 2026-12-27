@@ -37,21 +37,10 @@ foreach ($categoryName in @("Platz", "Fahrzeug", "Kabine")) {
         throw "The resources API is missing the '$categoryName' category name."
     }
 }
-$southName = "Platz 1 S" + [char]0x00FC + "d"
-$mojibakeSouthName = "Platz 1 S" + [char]0x00C3 + [char]0x00BC + "d"
-if ($resourceNames -contains $mojibakeSouthName) {
-    throw "The resources API returned the south pitch name with corrupted umlauts."
-}
-$expectedResources = @(
-    $southName, "Platz 1 Nord", "Platz 2", "Platz 3",
-    "Platz 4 Ost (5vs5)", "Platz 4 West (7vs7)", "Platz 5", "Vereinsbus",
-    "Kabine 1", "Kabine 2", "Kabine 3", "Kabine 4", "Kabine 5", "Kabine 6",
-    "SZ Kabine 1", "SZ Kabine 2", "SZ Kabine 3", "SZ Kabine 4", "SZ Kabine 5", "SZ Kabine 6"
-)
-foreach ($name in $expectedResources) {
-    if ($resourceNames -notcontains $name) {
-        throw "The resources API is missing '$name'."
-    }
+# Resource names are user data; the seeded names are verified by the database setup test.
+$corrupted = @($resourceNames | Where-Object { $_ -cmatch ([char]0x00C3 + '|' + [char]0xFFFD) })
+if ($corrupted.Count -gt 0) {
+    throw "The resources API returned names with corrupted umlauts: $($corrupted -join ', ')"
 }
 
 $start = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
@@ -59,6 +48,15 @@ $end = [DateTime]::UtcNow.AddDays(7).ToString("yyyy-MM-ddTHH:mm:ssZ")
 $eventsUri = "$BaseUrl/?api=events&type=pitch&start=$([uri]::EscapeDataString($start))&end=$([uri]::EscapeDataString($end))"
 $null = Invoke-RestMethod -Uri $eventsUri
 $cabinEventsUri = "$BaseUrl/?api=events&type=cabin&start=$([uri]::EscapeDataString($start))&end=$([uri]::EscapeDataString($end))"
-$null = Invoke-RestMethod -Uri $cabinEventsUri
+$cabinStatus = $null
+try {
+    $cabinStatus = [int](Invoke-WebRequest -Uri $cabinEventsUri -UseBasicParsing).StatusCode
+} catch {
+    if (-not $_.Exception.Response) { throw }
+    $cabinStatus = [int]$_.Exception.Response.StatusCode
+}
+if ($cabinStatus -ne 401) {
+    throw "Anonymous cabin occupancy requests must return HTTP 401."
+}
 
 Write-Output "Booking system smoke test passed."

@@ -96,6 +96,8 @@ function editData(int $id, array $changes = [], string $scope = 'one'): array
     return array_replace($details, $rule, [
         'starts_at' => (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i'),
         'ends_at' => (new DateTimeImmutable($details['end']))->format('Y-m-d\TH:i'),
+        // The booking form submits HH:MM, the stored value includes seconds.
+        'game_start_time' => substr((string) $details['game_start_time'], 0, 5),
         'scope' => $scope,
     ], $changes);
 }
@@ -107,6 +109,7 @@ $requestEditData = function (int $id, array $actor, array $changes = [], string 
     return array_replace($details, $rule, [
         'starts_at' => (new DateTimeImmutable($details['start']))->format('Y-m-d\TH:i'),
         'ends_at' => (new DateTimeImmutable($details['end']))->format('Y-m-d\TH:i'),
+        'game_start_time' => substr((string) $details['game_start_time'], 0, 5),
         'scope' => $scope,
     ], $changes);
 };
@@ -521,7 +524,7 @@ fails(fn() => createBooking('2031-04-02', [
 $multiDayRequest = createBooking('2031-11-04', [
     'starts_at' => '2031-11-04T10:00', 'ends_at' => '2031-11-06T11:30',
 ], $actors['trainer'])[0];
-$multiDayRequestDetails = $service->editableOccurrence($multiDayRequest, $actors['trainer']);
+$multiDayRequestDetails = $service->editablePendingRequest($multiDayRequest, $actors['trainer']);
 check(
     (new DateTimeImmutable($multiDayRequestDetails['end']))->format('Y-m-d\TH:i') === '2031-11-06T11:30',
     'A multi-day booking request can be created.'
@@ -631,7 +634,9 @@ fails(fn() => createBooking('2031-04-02', [
 fails(fn() => $service->editOccurrence($id, editData($id, [
     'resource_mode' => 'cabin', 'resource_ids' => [$resources['cabin'][0]],
 ]), $manager), 'nur zusammen mit einem Platz');
-$conflicting = editData($id, ['starts_at' => '2031-04-01T12:00', 'ends_at' => '2031-04-01T13:30']);
+$conflicting = editData($id, [
+    'starts_at' => '2031-04-01T12:00', 'ends_at' => '2031-04-01T13:30', 'game_start_time' => '12:30',
+]);
 $service->editOccurrence($id, $conflicting, $manager);
 check(
     str_contains($service->editableOccurrence($id, $admin)['start'], 'T12:00:00'),
@@ -818,7 +823,7 @@ foreach (['destination', 'purpose', 'driver_name'] as $field) {
     check(!array_key_exists($field, $details), "Removed vehicle field $field must not appear in edit details.");
 }
 fails(fn() => $service->editOccurrence($bus, editData($bus, ['frequency' => 'daily', 'limit_type' => 'count', 'count' => 2]), $manager), 'nicht als Serie');
-fails(fn() => $service->editOccurrence($bus, editData($bus, ['title' => '  ']), $manager), 'Mannschaft oder einen Hinweis');
+fails(fn() => $service->editOccurrence($bus, editData($bus, ['title' => '  ']), $manager), 'Fahrtzweck');
 fails(fn() => $service->editOccurrence($bus, editData($bus, ['resource_ids' => [$resources['pitch'][0]]]), $manager), 'Buchungsart');
 $pdo->prepare('UPDATE resources SET is_active = 0 WHERE id = :id')->execute(['id' => $resources['bus'][1]]);
 fails(fn() => $service->editOccurrence($bus, editData($bus), $manager), 'deaktiviert');
@@ -841,7 +846,7 @@ foreach (['training', 'match', 'external', 'bus'] as $eventType) {
         'resource_ids' => [$resources[$isBus ? 'bus' : 'pitch'][0]],
         'cabin_ids' => $isBus ? [] : [$resources['cabin'][0]],
         'title' => 'Parallel ' . $eventType, 'driver_name' => $isBus ? 'Private driver' : null,
-    ];
+    ] + ($eventType === 'match' ? ['game_start_time' => '10:30'] : []);
     $first = createBooking('2033-01-01', $data)[0];
     $second = createBooking('2033-01-01', $data, $manager)[0];
     check($first !== $second, "$eventType: Identical resource and cabin bookings must be accepted.");

@@ -73,7 +73,8 @@ if (count($service->forUser($userId)) !== 2) {
 $service->setActive($secondId, true);
 $html = Views::profile(['name' => 'Trainer', 'teams' => $service->all(true),
     'assigned_teams' => $service->forUser($userId)], 'csrf');
-if (substr_count($html, 'name="team_ids[]"') !== 2 || substr_count($html, ' checked') !== 2) {
+if (substr_count($html, 'name="team_ids[]"') !== 2
+    || preg_match_all('/name="team_ids\[\]" value="\d+" id="[^"]+" checked/', $html) !== 2) {
     throw new RuntimeException('Profile must show all assigned teams.');
 }
 $booking = new BookingService($pdo, new Mailer($config), $config);

@@ -12,7 +12,9 @@ $resource = ['id' => 1, 'type' => 'pitch', 'name' => 'Platz A', 'is_active' => 1
 $user = ['id' => 2, 'name' => 'Anna Beispiel',
     'email' => 'sehrlangeemailadresse@example.test', 'username' => 'anna', 'team_name' => 'U17 <Heim>',
     'role' => 'trainer', 'status' => 'active', 'has_password' => 1,
-    'login_activity_available' => true, 'last_login_at' => '2026-12-25 07:30:00'];
+    'login_activity_available' => true, 'last_login_at' => '2026-12-25 07:30:00',
+    'teams' => [['id' => 5, 'name' => 'U17 <Heim>', 'is_active' => 1], ['id' => 6, 'name' => 'U15', 'is_active' => 1]],
+    'assigned_teams' => [['id' => 5, 'name' => 'U17 <Heim>']]];
 $user2 = ['id' => 4, 'name' => 'Jörg Müller',
     'email' => null, 'username' => 'joerg', 'team_name' => null, 'role' => 'manager',
     'status' => 'inactive', 'has_password' => 1,
@@ -78,7 +80,9 @@ try {
   const { frameTree } = await command('Page.getFrameTree');
   const evaluate = async expression => {
     const response = await command('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
+    if (response.exceptionDetails) {
+      throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
+    }
     return response.result.value;
   };
   const checkUserActionWidths = async context => {
@@ -280,11 +284,13 @@ try {
     menu.querySelector('[data-own-profile]').click();
     const dialog = document.querySelector('#own-profile-dialog');
     return { open: dialog.open, menuOpen: menu.open, action: dialog.querySelector('form').getAttribute('action'),
-      name: dialog.querySelector('[name="name"]').value, team: dialog.querySelector('[name="team_name"]').value,
+      name: dialog.querySelector('[name="name"]').value,
+      teams: [...dialog.querySelectorAll('[name="team_ids[]"]')].map(input =>
+        [input.value, input.labels[0].textContent, input.checked]),
       username: dialog.querySelector('#profile-username').readOnly };
   })()`);
   assert.deepEqual(profileDialog, { open: true, menuOpen: false, action: '/?action=profile-update',
-    name: 'Anna Beispiel', team: 'U17 <Heim>', username: true });
+    name: 'Anna Beispiel', teams: [['5', 'U17 <Heim>', true], ['6', 'U15', false]], username: true });
   const profileButtons = await evaluate(`Array.from(document.querySelectorAll('#own-profile-dialog .dialog-footer button'), button => ({
     text: button.textContent.trim(), left: button.getBoundingClientRect().left, right: button.getBoundingClientRect().right
   }))`);
@@ -340,5 +346,5 @@ try {
   if (ws) ws.close();
   chrome.kill();
   await once(chrome, 'exit').catch(() => {});
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
 }

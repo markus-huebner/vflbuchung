@@ -13,10 +13,11 @@ require '/var/www/app/www/vendor/autoload.php';
 $config = App\\Config::fromEnvironment();
 if ($config->get('APP_ENV') !== 'debug') { throw new RuntimeException('Run this browser check only in the debug environment.'); }
 $pdo = App\\Database::connect($config);
-$user = $pdo->query("SELECT id FROM users WHERE status = 'active' AND role IN ('admin', 'manager', 'trainer') ORDER BY id LIMIT 1")->fetchColumn();
+$user = $pdo->query("SELECT id, password_hash FROM users WHERE status = 'active' AND role IN ('admin', 'manager', 'trainer') AND password_hash IS NOT NULL ORDER BY id LIMIT 1")->fetch();
 if ($user === false) { throw new RuntimeException('An active calendar account is required for this read-only check.'); }
 App\\Security::startSession();
-$_SESSION['user_id'] = (int) $user;
+$_SESSION['user_id'] = (int) $user['id'];
+$_SESSION['_auth_password_hash'] = $user['password_hash'];
 echo session_id();
 session_write_close();`).trim();
 assert.match(session, /^[a-zA-Z0-9,-]+$/, 'The temporary local browser session could not be created');

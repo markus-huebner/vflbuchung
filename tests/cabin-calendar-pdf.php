@@ -174,7 +174,7 @@ checkPdf($class->getConstant('TOURNAMENT_MIN_FONT_SIZE') / $class->getConstant('
     'The minimum tournament font must be at least 19 points on A4.');
 checkPdf($layout !== null && count($layout['rows']) === 4 && $layout['font_size'] >= 40, 'Four rows need a readable minimum font size.');
 checkPdf($header['lines'] === ['KABINE 1'], 'The cabin heading must be uppercase.');
-checkPdf($layout['rows'][0]['title_lines'] === ['U13 – VFL KAUFERING']
+checkPdf($layout['rows'][0]['title_lines'] === ['U13', 'VFL KAUFERING']
     && $layout['rows'][0]['time'] === '08:00 - 08:45 UHR'
     && $layout['rows'][0]['label_lines'] === ['GAST'],
     'The title, time and cabin text must be retained for their separate lines.');

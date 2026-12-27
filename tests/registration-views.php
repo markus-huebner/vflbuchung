@@ -25,11 +25,13 @@ $requests = [
 $html = Views::registrations($requests, 'csrf-token', 'manager');
 checkRegistrationView(substr_count($html, '<table ') === 1, 'All registrations must share one table for aligned columns.');
 checkRegistrationView(str_contains($html, '<div class="table-responsive">'), 'The table must remain usable on narrow screens.');
-foreach (['Name', 'E-Mail', 'Benutzername', 'Benutzerrolle', 'Aktionen'] as $label) {
+foreach (['Name', 'E-Mail', 'Mannschaft', 'Benutzername', 'Benutzerrolle', 'Aktionen'] as $label) {
     checkRegistrationView(substr_count($html, '<th scope="col">' . $label . '</th>') === 1, "$label must head a shared column.");
 }
-checkRegistrationView(str_contains($html, '<tr><td data-label="Name">Anna &lt;Test&gt;</td><td data-label="E-Mail">anna@example.test</td><td data-label="Benutzername">anna</td>'), 'First registration must appear in one row with mobile labels.');
-checkRegistrationView(str_contains($html, '<tr><td data-label="Name">Ben</td><td data-label="E-Mail">ben@example.test</td><td data-label="Benutzername">ben</td>'), 'Second registration must appear in one row with mobile labels.');
+checkRegistrationView(str_contains($html, '<tr><td data-label="Name">Anna &lt;Test&gt;</td><td data-label="E-Mail">anna@example.test</td><td data-label="Mannschaft">—</td><td data-label="Benutzername">anna</td>'), 'First registration must appear in one row with mobile labels.');
+checkRegistrationView(str_contains($html, '<tr><td data-label="Name">Ben</td><td data-label="E-Mail">ben@example.test</td><td data-label="Mannschaft">—</td><td data-label="Benutzername">ben</td>'), 'Second registration must appear in one row with mobile labels.');
+checkRegistrationView(str_contains(Views::registrations([['team_name' => 'U19 <A>'] + $requests[0]], 'csrf-token', 'manager'),
+    '<td data-label="Mannschaft">U19 &lt;A&gt;</td>'), 'Requested teams must be shown escaped.');
 checkRegistrationView(str_contains($html, '&lt;Test&gt;') && !str_contains($html, '<Test>'), 'Registration data must be escaped.');
 checkRegistrationView(!str_contains($html, 'Beantragt:'), 'The requested role must not be displayed.');
 checkRegistrationView(!str_contains($html, '<option value="admin"'), 'Managers must not be able to select the admin role.');
@@ -51,16 +53,22 @@ checkRegistrationView(str_contains(Views::registrations([], 'csrf-token', 'admin
 
 $user = ['id' => 4, 'name' => 'Anna <Test>', 'username' => 'anna', 'email' => 'anna@example.test',
     'role' => 'trainer', 'status' => 'active', 'has_password' => 1];
+// The user management page holds the edit, invite and create dialogs.
 foreach ([
-    Views::register('csrf-token'),
-    Views::setup('csrf-token'),
-    Views::profile($user, 'csrf-token'),
-    Views::users([$user], 'csrf-token', 1),
-    Views::users([], 'csrf-token', 1, '', 'invite'),
-    Views::users([], 'csrf-token', 1, '', 'create'),
-] as $form) {
-    checkRegistrationView(substr_count($form, 'name="name"') === 1
-        && !str_contains($form, 'name="first_name"') && !str_contains($form, 'name="last_name"'),
+    [Views::register('csrf-token'), 1],
+    [Views::setup('csrf-token'), 1],
+    [Views::profile($user, 'csrf-token'), 1],
+    [Views::users([$user], 'csrf-token', 1), 3],
+    [Views::users([], 'csrf-token', 1, '', 'invite'), 3],
+    [Views::users([], 'csrf-token', 1, '', 'create'), 3],
+] as [$html, $formCount]) {
+    preg_match_all('/<form\b.*?<\/form>/s', $html, $forms);
+    $nameCounts = array_values(array_filter(array_map(
+        static fn(string $form): int => substr_count($form, 'name="name"'),
+        $forms[0]
+    )));
+    checkRegistrationView($nameCounts === array_fill(0, $formCount, 1)
+        && !str_contains($html, 'name="first_name"') && !str_contains($html, 'name="last_name"'),
         'Each user form must contain exactly one name field.');
 }
 checkRegistrationView(str_contains(Views::users([$user], 'csrf-token', 1), 'data-user-name="Anna &lt;Test&gt;"'),

@@ -376,8 +376,8 @@ test('calendar dashboard has an adjustable split that remains usable on narrow s
   assert.match(calendarJs, /resizer\.addEventListener\('keydown'/);
   assert.match(views, /<h2 class="h4">Buchungsanfragen<\/h2>/);
   assert.match(views, /request-row-actions/);
-  assert.match(calendarCss, /\.request-row-actions\s*\{[^}]*display:\s*grid;[^}]*width:\s*max-content;[^}]*grid-template-columns:\s*max-content;[^}]*align-items:\s*stretch/s);
-  assert.match(calendarJs, /const shouldRefreshRequestDashboard = hasRequestList && \(isRequestEdit \|\| result\.pending \|\| trainerChange\)/);
+  assert.match(calendarCss, /\.request-row-actions\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
+  assert.match(calendarJs, /const shouldRefreshRequestDashboard = hasRequestList;/);
   assert.match(calendarJs, /await Promise\.all\(updates\)/);
 });
 
@@ -391,7 +391,7 @@ test('calendar resource selection persists in the current window session', () =>
   assert.match(views, /data-calendar-menu-option/);
   assert.doesNotMatch(views, /id="calendar-resource-switcher"/);
   assert.match(calendarJs, /option\.checked = option\.dataset\.calendarResource === state\.resourceType/);
-  assert.match(calendarCss, /\.request-row-actions\s+\.btn\s*\{[^}]*width:\s*100%/s);
+  assert.match(calendarCss, /\.request-row-actions\s+\.btn\s*\{[^}]*min-height:\s*2rem/s);
   const bookingDialog = views.slice(
     views.indexOf('private static function bookingDialog('),
     views.indexOf('private static function eventDialog('),

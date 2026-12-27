@@ -142,21 +142,21 @@ function checkRequiredTitle(DOMXPath $xpath, string $form, bool $checkNonWhitesp
     check($fields->length === 1, 'The dialog must offer one title field.');
     $field = $fields->item(0);
     check($field instanceof DOMElement, 'The title field must be a textarea element.');
-    check($field->hasAttribute('required'), 'The team / note field must be required.');
+    check($field->hasAttribute('required'), 'The note field must be required.');
     if ($checkNonWhitespace) {
         check(
             $field->hasAttribute('data-required-non-whitespace'),
-            'Whitespace-only team / note values must be rejected.'
+            'Whitespace-only note values must be rejected.'
         );
     }
-    check($field->getAttribute('rows') === '1', 'The team / note field must start on one line.');
+    check($field->getAttribute('rows') === '1', 'The note field must start on one line.');
     check(
-        $field->getAttribute('placeholder') === 'Mannschaft bzw. Mannschaft / Gegner',
-        'The team / note field must show the correct hint.'
+        $xpath->evaluate('string(' . $form . '//label[@for="' . $field->getAttribute('id') . '"])') === 'Hinweis',
+        'The title field must be labelled Hinweis.'
     );
     check(
-        $xpath->evaluate('string(' . $form . '//label[@for="' . $field->getAttribute('id') . '"])') === 'Mannschaft / Hinweis',
-        'The title field must be labelled Mannschaft / Hinweis.'
+        $xpath->query($form . '//select[@name="team_id"]')->length === 1,
+        'The team must be selected in its own field.'
     );
 }
 
@@ -196,8 +196,10 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
         "$role: The obsolete booking selection is still displayed."
     );
     check(
-        $xpath->query($form . '//*[@name="opponent" or @name="match_venue"]')->length === 0,
-        "$role: Match-specific fields are still offered."
+        $xpath->query($form . '//*[@name="match_venue"]')->length === 0
+            && $xpath->query($form . '//*[@name="opponent"]')->length === 1
+            && $xpath->query($form . '//*[@data-booking-opponent][@hidden]//input[@name="opponent"][@disabled][@maxlength="120"][not(@required)]')->length === 1,
+        "$role: Only one optional, initially hidden and disabled opponent field may be offered."
     );
     check(
         $xpath->query($form . '//*[@data-event-type-field and @data-event-type-field!="bus"]')->length === 1
@@ -214,7 +216,7 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
         $categories[] = $option->getAttribute('value');
     }
     check(
-        $categories === ($role === 'trainer' ? ['training', 'match'] : ['training', 'match', 'external']),
+        $categories === ($role === 'trainer' ? ['training', 'match', 'turnier'] : ['training', 'match', 'turnier', 'external']),
         "$role: Incorrect pitch booking categories."
     );
     check(
@@ -229,7 +231,7 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
     }
     check(
         $xpath->query($form . '//div[contains(concat(" ", normalize-space(@class), " "), " col-12 ")][.//textarea[@name="combined_title"]]')->length === 1,
-        "$role: The Mannschaft / Hinweis field must span the booking dialog."
+        "$role: The note field must span the booking dialog."
     );
     checkDateTimeFields($xpath, $form);
     checkRequiredTitle($xpath, $form);
@@ -684,7 +686,7 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
         'system-settings',
     ] as $page) {
         check(
-            $accountXPath->query('//nav//details[@id="settings-menu"]//a[@href="/?' . $page . '"]')->length
+            $accountXPath->query('//nav//details[@id="settings-menu"]//a[@href="/?page=' . $page . '"]')->length
                 === ($role === 'admin' ? 1 : 0),
             "$role: Only admins may see $page in the settings submenu."
         );
@@ -720,7 +722,7 @@ check(
     $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="name"]')->length === 1
         && $profileXPath->query('//form[@action="/?action=profile-update"]//input[@name="username"]')->length === 0
         && $profileXPath->query('//form[@action="/?action=profile-update"]//input[@readonly and @tabindex="-1" and @value="test.user"]')->length === 1
-        && $profileFieldIds === ['profile-username', 'profile-name', 'profile-team-name', 'profile-email'],
+        && $profileFieldIds === ['profile-username', 'profile-name', 'profile-email', 'profile-booking-notifications'],
     'The profile must put the read-only, keyboard-skipped username first, followed by editable fields.'
 );
 $setupHtml = Views::setup('test-csrf');
@@ -869,13 +871,18 @@ check(
     'Admin user forms must collect a single name.'
 );
 $validateDetails = new ReflectionMethod(BookingService::class, 'validateEventDetails');
+$slot = [new DateTimeImmutable('2038-01-10 10:00'), new DateTimeImmutable('2038-01-10 11:30')];
 foreach (['training', 'match', 'external', 'bus'] as $eventType) {
+    $isBus = $eventType === 'bus';
+    $input = $eventType === 'match' ? ['game_start_time' => '10:30'] : [];
     foreach ([null, '', " \t\n", "\u{00A0}\u{2003}"] as $title) {
         try {
-            $validateDetails->invoke($service, ['title' => $title, 'purpose' => 'Vehicle purpose'], $eventType);
+            $validateDetails->invoke($service, $input + ['title' => $title, 'purpose' => 'Vehicle purpose'], $eventType, ...$slot);
         } catch (RuntimeException $exception) {
             check(
-                $exception->getMessage() === 'Bitte gib eine Mannschaft oder einen Hinweis an.',
+                $exception->getMessage() === ($isBus
+                    ? 'Bitte gib einen Fahrtzweck an.'
+                    : 'Bitte gib eine Mannschaft oder einen Hinweis an.'),
                 "$eventType: Missing titles must report the required-field error."
             );
             continue;
@@ -883,14 +890,14 @@ foreach (['training', 'match', 'external', 'bus'] as $eventType) {
         throw new RuntimeException("$eventType: The server accepted an empty title.");
     }
     foreach (['  Test team  ' => 'Test team', str_repeat('ä', 180) => str_repeat('ä', 180)] as $title => $expected) {
-        $details = $validateDetails->invoke($service, ['title' => $title], $eventType);
+        $details = $validateDetails->invoke($service, $input + ['title' => $title], $eventType, ...$slot);
         check($details['title'] === $expected, "$eventType: Valid titles must be retained and trimmed.");
     }
     try {
-        $validateDetails->invoke($service, ['title' => str_repeat('ä', 181)], $eventType);
+        $validateDetails->invoke($service, $input + ['title' => str_repeat('ä', 181)], $eventType, ...$slot);
     } catch (RuntimeException $exception) {
         check(
-            $exception->getMessage() === 'Mannschaft / Hinweis darf höchstens 180 Zeichen lang sein.',
+            $exception->getMessage() === ($isBus ? 'Fahrtzweck' : 'Hinweis') . ' darf höchstens 180 Zeichen lang sein.',
             "$eventType: Enforce the existing 180-character title limit."
         );
         continue;
@@ -917,6 +924,11 @@ foreach ($buttonPages as $html) {
     $xpath = new DOMXPath($document);
     foreach ($xpath->query('//button[@type="submit"]') as $button) {
         $label = trim($button->textContent);
+        // The queued-mail count and object distinguish this from the request decisions beside it.
+        if ($xpath->query('ancestor::form[@action="/?action=booking-notifications-send"]', $button)->length === 1) {
+            check(preg_match('/\AMails versenden \(\d+\)\z/', $label) === 1, "Unexpected mail button label: $label");
+            continue;
+        }
         check(
             preg_match('/\s/u', $label) !== 1,
             "Submit buttons must use one word unless needed to distinguish actions: $label"
