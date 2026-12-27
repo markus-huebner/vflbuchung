@@ -20,7 +20,7 @@ docker compose build web
 docker compose run --rm --no-deps web php -r 'require "www/vendor/autoload.php"; $config = \App\Config::fromEnvironment(); (new \App\DatabaseSetup(\App\Database::connect($config)))->migrate();'
 ```
 
-In Produktion werden Migrationen nicht automatisch beim normalen Anwendungsstart ausgeführt.
+In Produktion werden Migrationen nicht automatisch beim normalen Anwendungsstart ausgeführt. Einzige Ausnahme: Fehlen die Tabellen, ohne die angemeldete Benutzer die Anwendung nicht laden können, werden nur die beiden Push- und Beta-Benutzer-Migrationen nachgeholt (der Datenbankbenutzer benötigt dafür das Recht `CREATE`). Sie bleiben in der Liste als ausstehend, bis ein Administrator die Migrationen ausführt.
 
 ## 2. VAPID-Schlüsselpaar erzeugen
 

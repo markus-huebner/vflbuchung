@@ -16,13 +16,8 @@ final class AuthService
     ) {
     }
 
-    public function currentUser(): ?array
+    private function findActiveUser(int $id): array|false
     {
-        $id = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
-        if ($id === false || $id === null) {
-            return null;
-        }
-
         $statement = $this->pdo->prepare(
             "SELECT u.id, u.email, u.username, u.name, u.team_name, u.role, u.password_hash,
                     u.booking_notifications_enabled, COALESCE(p.enabled, 1) AS push_notifications_enabled,
@@ -32,7 +27,29 @@ final class AuthService
              WHERE u.id = :id AND u.status = 'active'"
         );
         $statement->execute(['id' => $id]);
-        $user = $statement->fetch();
+
+        return $statement->fetch();
+    }
+
+    public function currentUser(): ?array
+    {
+        $id = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($id === false || $id === null) {
+            return null;
+        }
+
+        try {
+            $user = $this->findActiveUser($id);
+        } catch (\PDOException $exception) {
+            if ($exception->getCode() !== '42S02') {
+                throw $exception;
+            }
+            // Without these tables nobody, including admins, can reach the migration page.
+            $setup = new DatabaseSetup($this->pdo);
+            $setup->createPushTables();
+            $setup->createBetaUsers();
+            $user = $this->findActiveUser($id);
+        }
         if ($user === false || !is_string($user['password_hash'])
             || !is_string($_SESSION[self::SESSION_PASSWORD_HASH] ?? null)
             || !hash_equals($user['password_hash'], $_SESSION[self::SESSION_PASSWORD_HASH])) {
