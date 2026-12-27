@@ -87,7 +87,7 @@ Wird die Beta-Markierung eines Kontos entfernt, werden ausstehende Nachrichten v
 
 Nach Aktivierung eine Aktion auslösen, die eine Push-Benachrichtigung erzeugt, und anschließend den Output beziehungsweise das Log des Push-Schedulers prüfen. Push-Nachrichten werden unabhängig von E-Mails vorgemerkt und beim nächsten Scheduler-Lauf verarbeitet. Fehlgeschlagene Übertragungen werden bis zum Terminbeginn erneut versucht; abgelaufene Geräteabos werden gelöscht.
 
-Eine erfolgreiche Übergabe im Scheduler-Log bestätigt nur, dass der Push-Dienst die Nachricht angenommen hat. Sie garantiert nicht, dass die Nachricht auf dem Gerät angezeigt wurde. Auf dem Sperrbildschirm erscheint nur die Art des Ereignisses, keine Buchungsdetails.
+Eine erfolgreiche Übergabe im Scheduler-Log bestätigt nur, dass der Push-Dienst die Nachricht angenommen hat. Sie garantiert nicht, dass die Nachricht auf dem Gerät angezeigt wurde. Die Nachricht nennt die Art des Ereignisses, Kategorie, Termin und Ressource beziehungsweise die Änderungen (alt → neu); diese Angaben können auch auf dem Sperrbildschirm erscheinen. Interne Notizen, Begründungen und Namen der Anfragenden werden nicht übertragen. Ein Tipp auf die Nachricht öffnet den Termin oder die Buchungsanfrage, bei Bedarf nach der Anmeldung.
 
 ## Fehlerprüfung
 

@@ -90,8 +90,20 @@ final class PushService
         $statement->execute(['user_id' => $userId, 'hash' => hash('sha256', $endpoint, true)]);
     }
 
-    public function enqueue(int $userId, string $heading, string $expiresAt, ?int $occurrenceId, bool $requiresAction): void
-    {
+    public function enqueue(
+        int $userId,
+        string $heading,
+        string $expiresAt,
+        ?int $occurrenceId,
+        bool $requiresAction,
+        string $summary = ''
+    ): void {
+        if ($summary !== '') {
+            $heading .= "\n" . $summary;
+        }
+        if (mb_strlen($heading) > 255) {
+            $heading = mb_substr($heading, 0, 254) . '…';
+        }
         $statement = $this->pdo->prepare(
             "INSERT INTO push_deliveries
                 (subscription_id, heading, target_occurrence_id, requires_action, expires_at, next_attempt_at)
@@ -159,10 +171,13 @@ final class PushService
                 $subscription = new Subscription(
                     $row['endpoint'], $row['public_key'], $row['auth_token'], $row['content_encoding']
                 );
+                [$heading, $summary] = explode("\n", $row['heading'], 2) + [1 => ''];
                 $payload = json_encode([
-                    'title' => 'VfL Kaufering',
-                    'body' => $row['heading'],
-                    'url' => '/?page=dashboard',
+                    'title' => $summary === '' ? 'VfL Kaufering' : $heading,
+                    'body' => $summary === '' ? $heading : $summary,
+                    'url' => $row['target_occurrence_id'] === null
+                        ? '/?page=dashboard'
+                        : '/?page=booking-open&request_id=' . (int) $row['target_occurrence_id'],
                 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
                 $report = $webPush->sendOneNotification($subscription, $payload);
                 $status = $report->getResponse()?->getStatusCode();

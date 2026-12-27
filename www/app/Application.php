@@ -76,37 +76,26 @@ final class Application
                 if ($user === null) {
                     throw new RuntimeException('Das Benutzerkonto ist nicht mehr aktiv.');
                 }
-                $target = '/?page=dashboard';
-                $flash = [
+                [$target, $warning] = $this->bookingTarget($occurrenceId, $user);
+                $_SESSION['_flash'] = $warning ?? [
                     'type' => 'success',
                     'message' => 'Du bist als ' . $user['email'] . ' angemeldet.',
                 ];
-                if ($occurrenceId !== null) {
-                    $booking = $this->bookings->bookingLinkDetails($occurrenceId, $user);
-                    if ($booking === null) {
-                        $flash = [
-                            'type' => 'warning',
-                            'message' => 'Der verlinkte Termin ist nicht mehr verfügbar.',
-                        ];
-                    } else {
-                        if ($booking['is_request']) {
-                            $includeClosed = $booking['status'] !== 'pending';
-                            $requestPage = $this->bookings->requestPageForOccurrence(
-                                $occurrenceId,
-                                $user,
-                                $includeClosed
-                            );
-                            if ($includeClosed) {
-                                $target .= '&requests=all';
-                            }
-                            if ($requestPage !== null) {
-                                $target .= '&requests_page=' . $requestPage;
-                            }
-                        }
-                        $target .= '&request_id=' . $occurrenceId;
-                    }
+                $this->redirect($target);
+            }
+
+            // Target of push notifications; unlike e-mail links it requires a session.
+            if ((string) ($_GET['page'] ?? '') === 'booking-open') {
+                $user = $this->auth->currentUser();
+                if ($user === null) {
+                    $_SESSION['_login_destination'] = $this->loginDestination($_GET);
+                    $this->redirect('/?page=login');
                 }
-                $_SESSION['_flash'] = $flash;
+                $occurrenceId = filter_var($_GET['request_id'] ?? null, FILTER_VALIDATE_INT);
+                [$target, $warning] = $this->bookingTarget($occurrenceId === false ? null : $occurrenceId, $user);
+                if ($warning !== null) {
+                    $_SESSION['_flash'] = $warning;
+                }
                 $this->redirect($target);
             }
 
@@ -1578,9 +1567,34 @@ final class Application
         return $statement->fetchColumn() === '1';
     }
 
+    /** @return array{0: string, 1: ?array} Redirect target and optional warning. */
+    private function bookingTarget(?int $occurrenceId, array $user): array
+    {
+        $target = '/?page=dashboard';
+        if ($occurrenceId === null) {
+            return [$target, null];
+        }
+        $booking = $this->bookings->bookingLinkDetails($occurrenceId, $user);
+        if ($booking === null) {
+            return [$target, ['type' => 'warning', 'message' => 'Der verlinkte Termin ist nicht mehr verfügbar.']];
+        }
+        if ($booking['is_request']) {
+            $includeClosed = $booking['status'] !== 'pending';
+            $requestPage = $this->bookings->requestPageForOccurrence($occurrenceId, $user, $includeClosed);
+            if ($includeClosed) {
+                $target .= '&requests=all';
+            }
+            if ($requestPage !== null) {
+                $target .= '&requests_page=' . $requestPage;
+            }
+        }
+        return [$target . '&request_id=' . $occurrenceId, null];
+    }
+
     private function loginDestination(array $query): ?array
     {
         $allowedParameters = [
+            'booking-open' => ['request_id'],
             'booking-mails' => ['mail_page', 'queued_page'],
             'dashboard' => ['requests', 'requests_page', 'request_id'],
             'registrations' => [],

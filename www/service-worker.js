@@ -3,7 +3,7 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(data?.title || 'VfL Kaufering', {
     body: data?.body || 'Es gibt eine neue Benachrichtigung.',
     icon: '/assets/images/push-192.png',
-    data: { url: '/?page=dashboard' },
+    data: { url: data?.url || '/?page=dashboard' },
   }));
 });
 

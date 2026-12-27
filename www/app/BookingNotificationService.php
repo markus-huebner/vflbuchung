@@ -72,7 +72,7 @@ final class BookingNotificationService
         if ($queuePush) {
             (new PushService($this->pdo, $this->config))->enqueue(
                 (int) $recipient['id'], $heading, $impact->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
-                $targetOccurrenceId, $requiresAction
+                $targetOccurrenceId, $requiresAction, $this->pushSummary($body)
             );
         }
         $email = trim((string) ($recipient['email'] ?? ''));
@@ -126,9 +126,11 @@ final class BookingNotificationService
                AND requires_action = 1 AND status IN ('pending', 'sending'){$typeFilter}"
         );
         $statement->execute(['occurrence_id' => $occurrenceId]);
+        // Push deliveries keep the details in further lines below the heading.
+        $pushTypeFilter = str_replace('AND heading', "AND SUBSTRING_INDEX(heading, '\\n', 1)", $typeFilter);
         $statement = $this->pdo->prepare(
             "DELETE FROM push_deliveries WHERE target_occurrence_id = :occurrence_id
-             AND requires_action = 1{$typeFilter}"
+             AND requires_action = 1{$pushTypeFilter}"
         );
         $statement->execute(['occurrence_id' => $occurrenceId]);
     }
@@ -810,6 +812,22 @@ final class BookingNotificationService
             }
         }
         return $details;
+    }
+
+    /** Visible on lock screens: internal notes, reasons and requester names stay out. */
+    private function pushSummary(string $body): string
+    {
+        if (!str_starts_with($body, self::NOTICE_PREFIX)) {
+            return '';
+        }
+        $fields = array_column($this->noticeDetails($body)['fields'], 1, 0);
+        $changes = $fields['Änderungen'] ?? $fields['Angefragte Änderung'] ?? '';
+        $lines = [
+            implode(' · ', array_filter([$fields['Kategorie'] ?? '', $fields['Gegner'] ?? ''])),
+            str_replace("\n", ' ', $fields['Datum / Uhrzeit'] ?? ''),
+            $changes === '' ? ($fields['Ressource'] ?? '') : preg_replace('/\s*\n\s*/', ' · ', $changes),
+        ];
+        return implode("\n", array_filter($lines));
     }
 
     private function bookingUrl(AuthService $auth, int $recipientId, mixed $targetOccurrenceId): ?string

@@ -167,8 +167,17 @@ if ($push->process() !== [] || (int) $pdo->query('SELECT COUNT(*) FROM push_deli
 }
 $pdo->exec('DELETE FROM push_deliveries');
 $setBeta(true);
-$service->notify($recipient, 'Push only', 'Neue Buchungsanfrage', 'pitch', 'Text',
-    (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'), 123, true);
+$service->notify($recipient, 'Push only', 'Neue Buchungsanfrage', 'pitch', BookingNotificationService::noticeBody('Text', [
+    ['Kategorie', 'Training / E1'],
+    ['Datum / Uhrzeit', "04.01.2027, 18:00 – 19:30 Uhr\n(erster Termin)"],
+    ['Ressource', 'Platz 2'],
+    ['Interne Notiz', 'geheim'],
+    ['Angefragt von', 'Person'],
+]), (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'), 123, true);
+$queuedPush = $pdo->query('SELECT heading FROM push_deliveries')->fetchColumn();
+if ($queuedPush !== "Neue Buchungsanfrage\nTraining / E1\n04.01.2027, 18:00 – 19:30 Uhr (erster Termin)\nPlatz 2") {
+    throw new RuntimeException('Push must name the appointment without notes or requester: ' . $queuedPush);
+}
 $push->subscribe($recipient['id'], $subscription);
 if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 1) {
     throw new RuntimeException('Refreshing a device must retain its pending notifications.');
