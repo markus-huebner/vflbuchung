@@ -150,8 +150,8 @@ try {
       const navigation = document.querySelector('.calendar-navigation');
       const original = label.textContent;
       const originalReserve = reserve.textContent;
-      const sizes = ['Do 01.01.2026', 'Mo 31.12.2026', 'Mo 01.01.–So 07.01.', 'Mo 28.12.–So 03.01.'].map((value, index) => {
-        reserve.textContent = index < 2 ? 'Mo 00.00.0000' : 'Mo 00.00.–Mo 00.00.';
+      const sizes = ['Do 01.01.2026', 'Mo 31.12.2026', '01.01.–07.01.', '28.12.–03.01.'].map((value, index) => {
+        reserve.textContent = index < 2 ? 'Mo 00.00.0000' : '00.00.–00.00.';
         label.textContent = value;
         const rect = picker.getBoundingClientRect();
         return { width: rect.width, height: rect.height, clipped: label.scrollWidth > label.clientWidth };
@@ -168,12 +168,11 @@ try {
         arrow: picker.textContent.includes('⌄'),
       };
     })()`);
-    assert.match(metrics.original, /^(So|Mo|Di|Mi|Do|Fr|Sa) \d{2}\.\d{2}\.(?:\d{4}|–(?:So|Mo|Di|Mi|Do|Fr|Sa) \d{2}\.\d{2}\.)$/);
+    assert.match(metrics.original, /^(?:(?:So|Mo|Di|Mi|Do|Fr|Sa) \d{2}\.\d{2}\.\d{4}|\d{2}\.\d{2}\.–\d{2}\.\d{2}\.)$/);
     assert.equal(metrics.navigationFits, true, 'Calendar navigation must fit without horizontal scrolling');
     assert.equal(metrics.arrow, false);
     assert.equal(metrics.sizes[0].width, metrics.sizes[1].width, 'Day widths must remain stable');
     assert.equal(metrics.sizes[2].width, metrics.sizes[3].width, 'Week widths must remain stable');
-    assert.ok(metrics.sizes[0].width < metrics.sizes[2].width - metrics.rootSize, 'Day control must not reserve space for a week');
     for (const size of metrics.sizes) {
       assert.equal(size.height, metrics.previousHeight);
       assert.equal(size.height, metrics.nextHeight);

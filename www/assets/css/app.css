@@ -512,6 +512,10 @@ body {
     height: 2.125rem;
     padding: .2rem;
   }
+
+  .calendar-navigation .calendar-date-button svg {
+    display: none;
+  }
 }
 
 @media (hover: none) {

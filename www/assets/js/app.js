@@ -337,9 +337,10 @@ function renderCalendar() {
       ? start.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
       : `${start.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' })} – ${endLabel.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })}`;
     label.parentElement.querySelector('.calendar-date-reserve').textContent = state.view === 'day'
-      ? 'Mo 00.00.0000' : 'Mo 00.00.–Mo 00.00.';
+      ? 'Mo 00.00.0000' : '00.00.–00.00.';
+    // Die Woche läuft immer von Montag bis Sonntag; ohne Wochentage bleibt die Toolbar einzeilig.
     label.textContent = state.view === 'day'
-      ? formatCalendarDate(start, true) : `${formatCalendarDate(start)}–${formatCalendarDate(endLabel)}`;
+      ? formatCalendarDate(start, true) : `${formatCalendarDate(start).slice(3)}–${formatCalendarDate(endLabel).slice(3)}`;
     const picker = document.querySelector('#calendar-date-picker');
     picker.title = fullLabel;
     picker.setAttribute('aria-label', `Datum auswählen: ${fullLabel}`);
