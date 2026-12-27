@@ -42,6 +42,21 @@ final class FakeNotificationMailer implements MailSender
 $pdo = Database::connect($config);
 $setup = new DatabaseSetup($pdo);
 $setup->initialize(false);
+$pdo->exec("INSERT INTO users (username, name, role, status) VALUES ('legacy-push-test', 'Legacy Device', 'trainer', 'active')");
+$legacyUserId = (int) $pdo->lastInsertId();
+$pdo->prepare(
+    "INSERT INTO push_subscriptions (user_id, endpoint, endpoint_hash, public_key, auth_token, content_encoding)
+     VALUES (?, 'https://example.test/legacy', ?, 'key', 'auth', 'aes128gcm')"
+)->execute([$legacyUserId, hash('sha256', 'https://example.test/legacy', true)]);
+$pdo->exec('ALTER TABLE push_subscriptions DROP COLUMN device_label, DROP COLUMN registered_at');
+$pdo->exec("DELETE FROM schema_migrations WHERE migration = '20261227_03_push_device_metadata.php'");
+$setup->migrate();
+$legacyDevices = (new PushService($pdo, $config))->devices($legacyUserId);
+if (count($legacyDevices) !== 1 || $legacyDevices[0]['label'] !== 'Unbekanntes Gerät / Browser'
+    || $legacyDevices[0]['registered_at'] !== null) {
+    throw new RuntimeException('Migrating push devices must preserve existing subscriptions without inventing metadata.');
+}
+$pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$legacyUserId]);
 $suffix = bin2hex(random_bytes(5));
 $insertUser = $pdo->prepare(
     "INSERT INTO users (email, username, name, role, status)
@@ -83,11 +98,35 @@ try {
         throw $exception;
     }
 }
+try {
+    $api->invoke($application, 'push-devices');
+    throw new LogicException('A non-beta user must not list push devices.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'Beta-Benutzer')) {
+        throw $exception;
+    }
+}
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST = ['_csrf' => $_SESSION['csrf_token'], 'subscription' => '{}'];
 try {
     $api->invoke($application, 'push-subscribe');
     throw new LogicException('A non-beta user must not subscribe through the API.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'Beta-Benutzer')) {
+        throw $exception;
+    }
+}
+try {
+    $api->invoke($application, 'push-status');
+    throw new LogicException('A non-beta user must not query push status.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'Beta-Benutzer')) {
+        throw $exception;
+    }
+}
+try {
+    $api->invoke($application, 'push-device-remove');
+    throw new LogicException('A non-beta user must not remove push devices.');
 } catch (RuntimeException $exception) {
     if (!str_contains($exception->getMessage(), 'Beta-Benutzer')) {
         throw $exception;
@@ -123,9 +162,10 @@ $keyResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERR
 if (($keyResponse['publicKey'] ?? null) !== $vapid['publicKey']) {
     throw new RuntimeException('An active beta user must be able to obtain the push key.');
 }
-$users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name'], '', null, null, false);
+$users->updateOwnPushNotifications($recipient['id'], false);
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST = ['_csrf' => $_SESSION['csrf_token'], 'subscription' => json_encode($subscription, JSON_THROW_ON_ERROR)];
+$_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36';
 ob_start();
 $api->invoke($application, 'push-subscribe');
 $subscribeResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
@@ -134,9 +174,41 @@ if (($subscribeResponse['success'] ?? false) !== true
     || (int) $pdo->query('SELECT COUNT(*) FROM push_subscriptions')->fetchColumn() !== 1) {
     throw new RuntimeException('Subscribing must enable push for the account and register the device together.');
 }
+$_POST = ['_csrf' => $_SESSION['csrf_token'], 'endpoint' => $subscription['endpoint']];
+ob_start();
+$api->invoke($application, 'push-status');
+$statusResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
+if (($statusResponse['registered'] ?? null) !== true || $push->subscriptionId(0, $subscription['endpoint']) !== null) {
+    throw new RuntimeException('Push status must be scoped to the current account and device.');
+}
+$_POST['endpoint'] .= '-other';
+ob_start();
+$api->invoke($application, 'push-status');
+$statusResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
+if (($statusResponse['registered'] ?? null) !== false) {
+    throw new RuntimeException('An unknown push device must be reported as unregistered.');
+}
+$deviceId = (int) $push->subscriptionId($recipient['id'], $subscription['endpoint']);
+$deviceList = $push->devices($recipient['id']);
+if (count($deviceList) !== 1 || $deviceList[0]['id'] !== $deviceId
+    || $deviceList[0]['label'] !== 'Chrome · Android' || $deviceList[0]['registered_at'] === null
+    || array_key_exists('endpoint', $deviceList[0])) {
+    throw new RuntimeException('Device management must show browser metadata without exposing the endpoint.');
+}
+try {
+    $push->removeDevice(0, $deviceId);
+    throw new LogicException('A user must not be able to remove another user’s device.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'nicht gefunden')) {
+        throw $exception;
+    }
+}
+if ($push->subscriptionId($recipient['id'], $subscription['endpoint']) !== $deviceId) {
+    throw new RuntimeException('Another user must not be able to remove this device.');
+}
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_POST = [];
-$users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name'], '', null, null, false);
+$users->updateOwnPushNotifications($recipient['id'], false);
 $push->subscribe($recipient['id'], $subscription);
 if ((int) $pdo->query('SELECT enabled FROM push_preferences WHERE user_id = ' . $recipient['id'])->fetchColumn() !== 1
     || (int) $pdo->query('SELECT COUNT(*) FROM push_subscriptions')->fetchColumn() !== 1) {
@@ -195,11 +267,9 @@ if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !==
 $service->cancelPendingActionNotifications(123, 'booking');
 $service->notify($recipient, 'Disable pending', 'Termin geändert', 'pitch', 'Text',
     (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'));
-(new UserService($pdo, new Mailer($config), $config))->updateOwnProfile(
-    $recipient['id'], $recipient['email'], $recipient['name'], '', null, null, false
-);
+$users->updateOwnPushNotifications($recipient['id'], false);
 if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 0) {
-    throw new RuntimeException('Disabling push in the profile must remove pending deliveries.');
+    throw new RuntimeException('Disabling push in the push settings must remove pending deliveries.');
 }
 $service->notify($recipient, 'Disabled push', 'Termin geändert', 'pitch', 'Text',
     (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'));
@@ -253,6 +323,26 @@ if ((new PushService($pdo, $pushConfig, $client))->process($recordSent) !== []
     || $sent !== [[$recipient['id'], "notification-{$suffix}"], [$recipient['id'], "notification-{$suffix}"]]) {
     throw new RuntimeException('A successful push retry must clear the pending delivery.');
 }
+$push->enqueue($recipient['id'], 'Termin geändert', gmdate('Y-m-d H:i:s', time() + 7200), null, false);
+$_SERVER['REQUEST_METHOD'] = 'GET';
+ob_start();
+$api->invoke($application, 'push-devices');
+$deviceResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
+if (count($deviceResponse['devices'] ?? []) !== 2) {
+    throw new RuntimeException('The device list API must show all registered devices.');
+}
+$removedId = $deviceResponse['devices'][0]['id'];
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = ['_csrf' => $_SESSION['csrf_token'], 'id' => $removedId];
+ob_start();
+$api->invoke($application, 'push-device-remove');
+$removeResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
+if (($removeResponse['success'] ?? false) !== true || count($push->devices($recipient['id'])) !== 1
+    || (int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 1) {
+    throw new RuntimeException('Removing one device must discard only its queued notifications.');
+}
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_POST = [];
 foreach ($endpoints as $endpoint) {
     $push->unsubscribe($recipient['id'], $endpoint);
 }
@@ -601,12 +691,18 @@ if (count($mailer->messages) !== $messageCount + 1) {
 }
 
 $users = new UserService($pdo, new Mailer($config), $config);
-$betaProfile = Views::profile(['name' => 'Tester', 'is_beta_user' => true], 'csrf');
-$regularProfile = Views::profile(['name' => 'Tester', 'is_beta_user' => false], 'csrf');
-if (!str_contains($betaProfile, 'data-push-controls') || !str_contains($betaProfile, 'name="push_notifications_enabled"')
-    || str_contains($regularProfile, 'data-push-controls') || str_contains($regularProfile, 'name="push_notifications_enabled"')
+$betaUser = ['name' => 'Tester', 'role' => 'trainer', 'is_beta_user' => true, 'push_notifications_enabled' => false];
+$betaLayout = Views::layout('Test', '', $betaUser, 'csrf', 'http://localhost');
+$regularLayout = Views::layout('Test', '', array_merge($betaUser, ['is_beta_user' => false]), 'csrf', 'http://localhost');
+$betaProfile = Views::profile($betaUser, 'csrf');
+if (!str_contains($betaLayout, 'data-own-push') || !str_contains($betaLayout, '>Beta</span>')
+    || !str_contains($betaLayout, 'id="own-push-dialog"') || !str_contains($betaLayout, 'data-push-controls')
+    || !str_contains($betaLayout, 'action="/?action=push-settings-update"')
+    || !str_contains($betaLayout, 'id="profile-push-notifications" name="push_notifications_enabled" value="1">')
+    || str_contains($regularLayout, 'data-own-push') || str_contains($regularLayout, 'id="own-push-dialog"')
+    || str_contains($betaProfile, 'data-push-controls') || str_contains($betaProfile, 'name="push_notifications_enabled"')
     || str_contains($betaProfile, 'name="is_beta_user"')) {
-    throw new RuntimeException('Only beta users may see push controls, and the beta flag is not editable in the profile.');
+    throw new RuntimeException('Push settings must be separate from the profile and visible only to beta users.');
 }
 $profile = static fn(int $enabled): string => Views::profile([
     'name' => 'Notification Tester', 'username' => 'test', 'email' => 'notifications@example.test',
@@ -1565,6 +1661,59 @@ try {
             throw new RuntimeException('The link details endpoint must accept the request owner.');
         }
     }
+    $insertUser->execute([
+        'email' => "push-settings-{$suffix}@example.test",
+        'username' => "push-settings-{$suffix}",
+        'name' => 'Push Settings Tester',
+    ]);
+    $pushUserId = (int) $pdo->lastInsertId();
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([
+        password_hash('Test password 1234!', PASSWORD_DEFAULT), $pushUserId,
+    ]);
+    $pdo->prepare('INSERT INTO beta_users (user_id) VALUES (?)')->execute([$pushUserId]);
+    $token = (new App\AuthService($pdo))->createBookingAccessToken($pushUserId);
+    [, $headers] = $httpGet('/?page=booking-access&token=' . $token);
+    $cookie = '';
+    foreach ($headers as $header) {
+        if (preg_match('/^Set-Cookie:\s*([^;]+)/i', $header, $match)) {
+            $cookie = $match[1];
+        }
+    }
+    if ($cookie === '') {
+        throw new RuntimeException('The push settings test must obtain an authenticated session.');
+    }
+    [$page] = $httpGet('/', $cookie);
+    if (!preg_match('/<meta name="csrf-token" content="([^"]+)">/', $page, $csrfMatch)) {
+        throw new RuntimeException('The push settings test must obtain a CSRF token.');
+    }
+    $postSettings = static function (array $values) use ($address, $cookie, $csrfMatch): array {
+        $context = stream_context_create(['http' => [
+            'method' => 'POST', 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 5,
+            'header' => "Cookie: {$cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\n",
+            'content' => http_build_query(['_csrf' => $csrfMatch[1]] + $values),
+        ]]);
+        $body = file_get_contents('http://' . $address . '/?action=push-settings-update', false, $context);
+        if ($body === false) {
+            throw new RuntimeException('The push settings request failed.');
+        }
+        return $http_response_header;
+    };
+    $preference = $pdo->prepare('SELECT enabled FROM push_preferences WHERE user_id = ?');
+    foreach ([false, true] as $enabled) {
+        $headers = $postSettings($enabled ? ['push_notifications_enabled' => '1'] : []);
+        $preference->execute([$pushUserId]);
+        if (!str_contains($headers[0], '303') || (int) $preference->fetchColumn() !== (int) $enabled) {
+            throw new RuntimeException('A beta user must be able to save push settings independently.');
+        }
+    }
+    $pdo->prepare('DELETE FROM beta_users WHERE user_id = ?')->execute([$pushUserId]);
+    $postSettings([]);
+    $preference->execute([$pushUserId]);
+    [$page] = $httpGet('/', $cookie);
+    if ((int) $preference->fetchColumn() !== 1 || !str_contains($page, 'nur für Beta-Benutzer verfügbar')) {
+        throw new RuntimeException('A non-beta user must not save push settings.');
+    }
+    $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$pushUserId]);
 } finally {
     proc_terminate($server);
     proc_close($server);

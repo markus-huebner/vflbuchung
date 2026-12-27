@@ -28,7 +28,7 @@ final class PushService
         return $this->config->get('WEB_PUSH_PUBLIC_KEY');
     }
 
-    public function subscribe(int $userId, array $data): void
+    public function subscribe(int $userId, array $data, string $userAgent = ''): void
     {
         $this->publicKey();
         $endpoint = $data['endpoint'] ?? null;
@@ -42,6 +42,7 @@ final class PushService
             throw new RuntimeException('Die Push-Anmeldung ist ungültig oder wird nicht unterstützt.');
         }
         $hash = hash('sha256', $endpoint, true);
+        $deviceLabel = self::deviceLabel($userAgent);
         $this->pdo->beginTransaction();
         try {
             $eligible = $this->pdo->prepare(
@@ -57,18 +58,20 @@ final class PushService
             $existing = $find->fetch(PDO::FETCH_ASSOC);
             if ($existing !== false && (int) $existing['user_id'] === $userId) {
                 $this->pdo->prepare(
-                    'UPDATE push_subscriptions SET public_key = ?, auth_token = ?, content_encoding = ? WHERE id = ?'
-                )->execute([$publicKey, $auth, $encoding, $existing['id']]);
+                    'UPDATE push_subscriptions SET public_key = ?, auth_token = ?, content_encoding = ?,
+                     device_label = ?, registered_at = COALESCE(registered_at, UTC_TIMESTAMP()) WHERE id = ?'
+                )->execute([$publicKey, $auth, $encoding, $deviceLabel, $existing['id']]);
             } else {
                 $delete = $this->pdo->prepare('DELETE FROM push_subscriptions WHERE endpoint_hash = :hash');
                 $delete->execute(['hash' => $hash]);
                 $insert = $this->pdo->prepare(
-                    'INSERT INTO push_subscriptions (user_id, endpoint, endpoint_hash, public_key, auth_token, content_encoding)
-                     VALUES (:user_id, :endpoint, :endpoint_hash, :public_key, :auth_token, :content_encoding)'
+                    'INSERT INTO push_subscriptions (user_id, endpoint, endpoint_hash, public_key, auth_token, content_encoding, device_label, registered_at)
+                     VALUES (:user_id, :endpoint, :endpoint_hash, :public_key, :auth_token, :content_encoding, :device_label, UTC_TIMESTAMP())'
                 );
                 $insert->execute([
                     'user_id' => $userId, 'endpoint' => $endpoint, 'endpoint_hash' => $hash,
                     'public_key' => $publicKey, 'auth_token' => $auth, 'content_encoding' => $encoding,
+                    'device_label' => $deviceLabel,
                 ]);
             }
             $this->pdo->prepare(
@@ -80,6 +83,64 @@ final class PushService
             $this->pdo->rollBack();
             throw $exception;
         }
+    }
+
+    public function subscriptionId(int $userId, string $endpoint): ?int
+    {
+        if ($endpoint === '' || strlen($endpoint) > 2048) {
+            throw new RuntimeException('Die Push-Gerätekennung ist ungültig.');
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT id FROM push_subscriptions WHERE user_id = :user_id AND endpoint_hash = :hash'
+        );
+        $statement->execute(['user_id' => $userId, 'hash' => hash('sha256', $endpoint, true)]);
+        $id = $statement->fetchColumn();
+        return $id === false ? null : (int) $id;
+    }
+
+    public function devices(int $userId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT id, device_label, registered_at FROM push_subscriptions WHERE user_id = ? ORDER BY id DESC'
+        );
+        $statement->execute([$userId]);
+        return array_map(static fn(array $row): array => [
+            'id' => (int) $row['id'],
+            'label' => $row['device_label'] ?? 'Unbekanntes Gerät / Browser',
+            'registered_at' => $row['registered_at'] === null ? null : str_replace(' ', 'T', $row['registered_at']) . 'Z',
+        ], $statement->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    public function removeDevice(int $userId, int $id): void
+    {
+        $statement = $this->pdo->prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND id = ?');
+        $statement->execute([$userId, $id]);
+        if ($statement->rowCount() !== 1) {
+            throw new RuntimeException('Das Gerät wurde nicht gefunden.');
+        }
+    }
+
+    private static function deviceLabel(string $userAgent): string
+    {
+        $browser = match (true) {
+            str_contains($userAgent, 'Edg/') || str_contains($userAgent, 'EdgA/') || str_contains($userAgent, 'EdgiOS/') => 'Edge',
+            str_contains($userAgent, 'SamsungBrowser/') => 'Samsung Internet',
+            str_contains($userAgent, 'OPR/') || str_contains($userAgent, 'Opera') => 'Opera',
+            str_contains($userAgent, 'Firefox/') || str_contains($userAgent, 'FxiOS/') => 'Firefox',
+            str_contains($userAgent, 'Chrome/') || str_contains($userAgent, 'CriOS/') => 'Chrome',
+            str_contains($userAgent, 'Safari/') => 'Safari',
+            default => 'Unbekannter Browser',
+        };
+        $device = match (true) {
+            str_contains($userAgent, 'Android') => 'Android',
+            str_contains($userAgent, 'iPad') => 'iPad',
+            str_contains($userAgent, 'iPhone') || str_contains($userAgent, 'iPod') => 'iPhone',
+            str_contains($userAgent, 'Windows') => 'Windows',
+            str_contains($userAgent, 'Macintosh') => 'macOS',
+            str_contains($userAgent, 'Linux') => 'Linux',
+            default => 'Unbekanntes Gerät',
+        };
+        return $browser . ' · ' . $device;
     }
 
     public function unsubscribe(int $userId, string $endpoint): void

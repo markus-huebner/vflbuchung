@@ -260,6 +260,14 @@ final class DatabaseSetup
         );
     }
 
+    public function addPushDeviceMetadata(): void
+    {
+        $this->pdo->exec(
+            'ALTER TABLE push_subscriptions ADD COLUMN device_label VARCHAR(120) NULL,
+             ADD COLUMN registered_at DATETIME NULL'
+        );
+    }
+
     public function createBetaUsers(): void
     {
         $this->pdo->exec(

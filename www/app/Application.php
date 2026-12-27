@@ -198,6 +198,7 @@ final class Application
                 'user-invite' => '/?page=users&form=invite',
                 'user-create' => '/?page=users&form=create',
                 'profile-update' => '/',
+                'push-settings-update' => '/',
                 'profile-password' => '/',
                 'user-update', 'user-password', 'user-role', 'user-deactivate', 'user-delete' => '/?page=users',
                 'resource-save' => trim((string) ($_POST['id'] ?? '')) === ''
@@ -287,11 +288,36 @@ final class Application
             return;
         }
 
-        if (in_array($api, ['push-subscribe', 'push-unsubscribe'], true)
+        if ($api === 'push-devices' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $actor = $this->requireUser();
+            if (!(bool) $actor['is_beta_user']) {
+                throw new RuntimeException('Push-Benachrichtigungen sind nur für Beta-Benutzer verfügbar.');
+            }
+            echo json_encode(['devices' => (new PushService($this->pdo, $this->config))->devices((int) $actor['id'])], JSON_THROW_ON_ERROR);
+            return;
+        }
+
+        if (in_array($api, ['push-subscribe', 'push-unsubscribe', 'push-status', 'push-device-remove'], true)
             && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             Security::verifyCsrf($_POST['_csrf'] ?? null);
             $actor = $this->requireUser();
             $push = new PushService($this->pdo, $this->config);
+            if ($api === 'push-status') {
+                if (!(bool) $actor['is_beta_user']) {
+                    throw new RuntimeException('Push-Benachrichtigungen sind nur für Beta-Benutzer verfügbar.');
+                }
+                $id = $push->subscriptionId((int) $actor['id'], (string) ($_POST['endpoint'] ?? ''));
+                echo json_encode(['registered' => $id !== null, 'device_id' => $id], JSON_THROW_ON_ERROR);
+                return;
+            }
+            if ($api === 'push-device-remove') {
+                if (!(bool) $actor['is_beta_user']) {
+                    throw new RuntimeException('Push-Benachrichtigungen sind nur für Beta-Benutzer verfügbar.');
+                }
+                $push->removeDevice((int) $actor['id'], $this->positiveId($_POST['id'] ?? null));
+                echo json_encode(['success' => true], JSON_THROW_ON_ERROR);
+                return;
+            }
             if ($api === 'push-subscribe') {
                 if (!(bool) $actor['is_beta_user']) {
                     throw new RuntimeException('Push-Benachrichtigungen sind nur für Beta-Benutzer verfügbar.');
@@ -300,7 +326,7 @@ final class Application
                 if (!is_array($data)) {
                     throw new RuntimeException('Die Push-Anmeldung ist ungültig.');
                 }
-                $push->subscribe((int) $actor['id'], $data);
+                $push->subscribe((int) $actor['id'], $data, (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
             } else {
                 $push->unsubscribe((int) $actor['id'], (string) ($_POST['endpoint'] ?? ''));
             }
@@ -860,10 +886,18 @@ final class Application
                     (string) ($_POST['name'] ?? ''),
                     '',
                     $this->postedIds('team_ids'),
-                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null,
-                    isset($_POST['push_notifications_present']) ? isset($_POST['push_notifications_enabled']) : null
+                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Daten wurden gespeichert.'];
+                $this->redirect('/');
+
+            case 'push-settings-update':
+                $actor = $this->requireUser();
+                if (empty($actor['is_beta_user'])) {
+                    throw new RuntimeException('Push-Benachrichtigungen sind nur für Beta-Benutzer verfügbar.');
+                }
+                $this->users->updateOwnPushNotifications((int) $actor['id'], isset($_POST['push_notifications_enabled']));
+                $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Push-Einstellungen wurden gespeichert.'];
                 $this->redirect('/');
 
             case 'user-password':

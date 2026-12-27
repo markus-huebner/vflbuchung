@@ -76,10 +76,12 @@ Der Cronjob-Benutzer benötigt Schreibzugriff auf `www/config`, damit der Schedu
 ## 5. Konten und Geräte freischalten
 
 1. Ein Administrator markiert das Konto in der Benutzerverwaltung als **Beta-Benutzer**.
-2. Der Benutzer öffnet sein Profil auf dem gewünschten Gerät und wählt **Push auf diesem Gerät aktivieren**.
+2. Der Benutzer öffnet im Benutzermenü **Push-Benachrichtigungen** auf dem gewünschten Gerät und wählt **Push auf diesem Gerät aktivieren**.
 3. Der Benutzer erlaubt Push-Benachrichtigungen im Browser.
 
-Die Gerätefreigabe erfolgt pro Gerät. Auf iPhones ab iOS 16.4 muss die Website zuerst über **Zum Home-Bildschirm** hinzugefügt und anschließend von dort geöffnet werden.
+Die Gerätefreigabe erfolgt pro Gerät. Der Button und der Status zeigen, ob das aktuelle Gerät für das angemeldete Konto registriert ist; eine fehlende Browserberechtigung wird zusätzlich angezeigt. Die Kontoeinstellung gilt unabhängig davon für alle Geräte. Auf iPhones ab iOS 16.4 muss die Website zuerst über **Zum Home-Bildschirm** hinzugefügt und anschließend von dort geöffnet werden.
+
+Unter **Registrierte Geräte und Browser** lassen sich die Geräte des eigenen Kontos einzeln entfernen. Dabei werden auch deren vorgemerkte Push-Nachrichten verworfen; bereits an einen Push-Dienst übergebene Nachrichten können noch ankommen. Die Browserberechtigung auf anderen Geräten bleibt bestehen. Neue Einträge zeigen, soweit erkennbar, Browser und Betriebssystem sowie den Registrierungszeitpunkt. Vor dem Update registrierte Geräte bleiben erhalten, haben aber zunächst keine Gerätebezeichnung und kein Registrierungsdatum; nach erneuter Aktivierung werden diese Angaben erfasst.
 
 Wird die Beta-Markierung eines Kontos entfernt, werden ausstehende Nachrichten verworfen und neue nicht mehr versendet. Gerätefreigaben bleiben bei einer späteren erneuten Freischaltung erhalten.
 

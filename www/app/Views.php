@@ -25,6 +25,7 @@ final class Views
                 . '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>'
                 . '</summary><div class="user-actions-menu-items">'
                 . '<button type="button" data-own-profile>Mein Profil</button>'
+                . (empty($user['is_beta_user']) ? '' : '<button type="button" data-own-push>Push-Benachrichtigungen <span class="badge text-bg-secondary">Beta</span></button>')
                 . '<button type="button" data-own-password>Passwort ändern</button>'
                 . '<form method="post" action="/?action=logout" class="m-0"><input type="hidden" name="_csrf" value="' . Security::escape($csrfToken) . '"><button type="submit">Abmelden</button></form>'
                 . '</div></details>';
@@ -106,6 +107,7 @@ final class Views
 ' . self::actionConfirmationDialog() . '
 ' . self::mailFeedbackDialog() . '
 ' . ($user !== null ? self::profile($user, $csrfToken) : '') . '
+' . (!empty($user['is_beta_user']) ? self::pushSettings($user, $csrfToken) : '') . '
 ' . ($user !== null ? self::passwordDialog($csrfToken, true) : '') . '
 ' . (in_array(($user['role'] ?? ''), ['admin', 'manager'], true)
     ? self::deletePeriodDialog($csrfToken)
@@ -1574,10 +1576,29 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<p class="text-secondary">Hier kannst du deinen Namen, deine Mannschaft und deine E-Mail-Adresse ändern.</p>'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . self::profileFields($user, $user['teams'] ?? [], array_column($user['assigned_teams'] ?? [], 'id'), 'profile')
-            . (empty($user['is_beta_user']) ? '' : '<div class="mb-3" data-push-controls>'
-            . '<button class="btn btn-outline-secondary" type="button" data-push-enable>Push auf diesem Gerät aktivieren</button> '
-            . '<button class="btn btn-outline-secondary" type="button" data-push-disable>Push auf diesem Gerät deaktivieren</button>'
-            . '<p class="form-text" data-push-status role="status" aria-live="polite"></p></div>')
+            . '</div><div class="dialog-footer">'
+            . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
+            . '<button class="btn btn-success" type="submit">Speichern</button>'
+            . '</div></form></dialog>';
+    }
+
+    private static function pushSettings(array $user, string $csrf): string
+    {
+        return '<dialog id="own-push-dialog" aria-labelledby="own-push-title">'
+            . '<form method="post" action="/?action=push-settings-update">'
+            . '<div class="dialog-header"><h2 id="own-push-title" class="h5 mb-0">Push-Benachrichtigungen <span class="badge text-bg-secondary">Beta</span></h2>'
+            . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
+            . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . self::pushPreferenceField($user, 'profile')
+            . '<div class="mb-3" data-push-controls>'
+            . '<button class="btn btn-outline-secondary" type="button" data-push-toggle disabled>Push-Status wird geprüft …</button>'
+            . '<p class="form-text" data-push-status role="status" aria-live="polite">Der Gerätestatus wird geprüft.</p></div>'
+            . '<section class="mt-4" aria-labelledby="push-devices-title" data-push-devices>'
+            . '<h3 id="push-devices-title" class="h6">Registrierte Geräte und Browser</h3>'
+            . '<p class="form-text">Entfernte Geräte erhalten keine neuen Push-Nachrichten. Die Browserberechtigung bleibt bestehen.</p>'
+            . '<p class="form-text" data-push-devices-status role="status" aria-live="polite">Geräte werden geladen …</p>'
+            . '<ul class="list-group" data-push-devices-list></ul>'
+            . '<button class="btn btn-link px-0" type="button" data-push-devices-refresh>Liste aktualisieren</button></section>'
             . '</div><div class="dialog-footer">'
             . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button class="btn btn-success" type="submit">Speichern</button>'
@@ -1609,11 +1630,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . ((bool) ($user['booking_notifications_enabled'] ?? true) ? ' checked' : '') . '>'
             . '<label class="form-check-label" for="' . $prefix . '-booking-notifications">E-Mail-Benachrichtigungen zu Buchungen erhalten</label>'
             . '<div class="form-text">Beim Abschalten werden vorgemerkte Buchungsmails verworfen. Einladungen und Passwort-Reset bleiben möglich.</div></div>')
-            . ($creating || ($prefix === 'profile' && empty($user['is_beta_user'])) ? '' : '<input type="hidden" name="push_notifications_present" value="1">'
-            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="' . $prefix . '-push-notifications" name="push_notifications_enabled" value="1"'
-            . ((bool) ($user['push_notifications_enabled'] ?? true) ? ' checked' : '') . '>'
-            . '<label class="form-check-label" for="' . $prefix . '-push-notifications">Push-Benachrichtigungen zu Buchungen erlauben</label>'
-            . '<div class="form-text">Nur für Beta-Benutzer; die Freigabe auf jedem Gerät ist zusätzlich erforderlich. Beim Abschalten werden vorgemerkte Push-Nachrichten verworfen.</div></div>')
+            . ($creating || $prefix === 'profile' ? '' : self::pushPreferenceField($user, $prefix))
             . '<div data-profile-team-picker>'
             . self::teamChoices($teams, $selectedTeams, $prefix . '-team')
             . '<fieldset class="mb-3" data-profile-team-controls hidden><legend class="form-label fs-6">Mannschaften (optional)</legend>'
@@ -1622,6 +1639,15 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<p class="form-text" data-profile-team-empty hidden>Es sind keine Mannschaften vorhanden.</p>'
             . '<p class="text-danger mt-2 mb-0" role="status" aria-live="polite" data-profile-team-error hidden></p>'
             . '</fieldset></div>';
+    }
+
+    private static function pushPreferenceField(array $user, string $prefix): string
+    {
+        return '<input type="hidden" name="push_notifications_present" value="1">'
+            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="' . $prefix . '-push-notifications" name="push_notifications_enabled" value="1"'
+            . ((bool) ($user['push_notifications_enabled'] ?? true) ? ' checked' : '') . '>'
+            . '<label class="form-check-label" for="' . $prefix . '-push-notifications">Push-Benachrichtigungen zu Buchungen erlauben</label>'
+            . '<div class="form-text">Nur für Beta-Benutzer; die Freigabe auf jedem Gerät ist zusätzlich erforderlich. Beim Abschalten werden vorgemerkte Push-Nachrichten verworfen.</div></div>';
     }
 
     private static function userCreateDialog(string $csrf, array $teams, bool $invite, bool $open, string $error): string

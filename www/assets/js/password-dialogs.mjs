@@ -2,7 +2,8 @@ export function initPasswordDialogs(root = document) {
   const userDialog = root.querySelector('#user-password-dialog');
   const ownDialog = root.querySelector('#own-password-dialog');
   const profileDialog = root.querySelector('#own-profile-dialog');
-  [userDialog, ownDialog, profileDialog].forEach((dialog) => {
+  const pushDialog = root.querySelector('#own-push-dialog');
+  [userDialog, ownDialog, profileDialog, pushDialog].forEach((dialog) => {
     dialog?.addEventListener('close', () => dialog.querySelector('form').reset());
   });
   root.querySelectorAll('[data-user-password]').forEach((button) => {
@@ -13,7 +14,7 @@ export function initPasswordDialogs(root = document) {
       userDialog.showModal();
     });
   });
-  [['[data-own-password]', ownDialog], ['[data-own-profile]', profileDialog]].forEach(([selector, dialog]) => {
+  [['[data-own-password]', ownDialog], ['[data-own-profile]', profileDialog], ['[data-own-push]', pushDialog]].forEach(([selector, dialog]) => {
     root.querySelector(selector)?.addEventListener('click', () => {
       const menu = root.querySelector('#user-menu');
       if (menu) menu.open = false;

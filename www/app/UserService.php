@@ -653,7 +653,7 @@ final class UserService
         }
     }
 
-    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = '', ?array $teamIds = null, ?bool $bookingNotificationsEnabled = null, ?bool $pushNotificationsEnabled = null): void
+    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = '', ?array $teamIds = null, ?bool $bookingNotificationsEnabled = null): void
     {
         $email = AuthService::normalizeOptionalEmail($email);
         $name = AuthService::validateName($name);
@@ -678,9 +678,6 @@ final class UserService
             if ($bookingNotificationsEnabled !== null) {
                 $this->setBookingNotifications($userId, $bookingNotificationsEnabled);
             }
-            if ($pushNotificationsEnabled !== null) {
-                $this->setPushNotifications($userId, $pushNotificationsEnabled);
-            }
             $this->pdo->commit();
         } catch (\PDOException $exception) {
             if ($this->pdo->inTransaction()) {
@@ -690,6 +687,20 @@ final class UserService
                 throw new RuntimeException('Diese E-Mail-Adresse ist bereits vergeben.', 0, $exception);
             }
             throw $exception;
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public function updateOwnPushNotifications(int $userId, bool $enabled): void
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $this->setPushNotifications($userId, $enabled);
+            $this->pdo->commit();
         } catch (\Throwable $exception) {
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
