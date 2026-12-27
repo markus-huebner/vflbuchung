@@ -39,6 +39,10 @@ final class DatabaseSetup
 
     private const DROP_ORDER = [
         'schema_migrations',
+        'push_deliveries',
+        'push_subscriptions',
+        'push_preferences',
+        'beta_users',
         'booking_overrides',
         'booking_notification_digest_runs',
         'booking_notification_deliveries',
@@ -205,6 +209,64 @@ final class DatabaseSetup
                 PRIMARY KEY (id),
                 KEY idx_notification_deliveries_sent (sent_at, id),
                 CONSTRAINT fk_notification_deliveries_recipient FOREIGN KEY (recipient_id)
+                    REFERENCES users (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        );
+    }
+
+    public function createPushTables(): void
+    {
+        $this->pdo->exec(
+            "CREATE TABLE IF NOT EXISTS push_preferences (
+                user_id BIGINT UNSIGNED NOT NULL,
+                enabled TINYINT(1) NOT NULL DEFAULT 1,
+                PRIMARY KEY (user_id),
+                CONSTRAINT fk_push_preferences_user FOREIGN KEY (user_id)
+                    REFERENCES users (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        );
+        $this->pdo->exec(
+            "CREATE TABLE IF NOT EXISTS push_subscriptions (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                user_id BIGINT UNSIGNED NOT NULL,
+                endpoint TEXT NOT NULL,
+                endpoint_hash BINARY(32) NOT NULL,
+                public_key VARCHAR(255) NOT NULL,
+                auth_token VARCHAR(255) NOT NULL,
+                content_encoding VARCHAR(20) NOT NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_push_endpoint (endpoint_hash),
+                KEY idx_push_subscriptions_user (user_id),
+                CONSTRAINT fk_push_subscription_user FOREIGN KEY (user_id)
+                    REFERENCES users (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        );
+        $this->pdo->exec(
+            "CREATE TABLE IF NOT EXISTS push_deliveries (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                subscription_id BIGINT UNSIGNED NOT NULL,
+                heading VARCHAR(255) NOT NULL,
+                target_occurrence_id BIGINT UNSIGNED NULL,
+                requires_action TINYINT(1) NOT NULL DEFAULT 0,
+                expires_at DATETIME NOT NULL,
+                next_attempt_at DATETIME NOT NULL,
+                attempts INT UNSIGNED NOT NULL DEFAULT 0,
+                PRIMARY KEY (id),
+                KEY idx_push_due (next_attempt_at),
+                KEY idx_push_action (target_occurrence_id, requires_action),
+                CONSTRAINT fk_push_delivery_subscription FOREIGN KEY (subscription_id)
+                    REFERENCES push_subscriptions (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        );
+    }
+
+    public function createBetaUsers(): void
+    {
+        $this->pdo->exec(
+            "CREATE TABLE IF NOT EXISTS beta_users (
+                user_id BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (user_id),
+                CONSTRAINT fk_beta_users_user FOREIGN KEY (user_id)
                     REFERENCES users (id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
         );

@@ -489,9 +489,12 @@ final class UserService
             : 'NULL AS last_login_at';
         $users = $this->pdo->query(
             "SELECT u.id, u.email, u.username, u.name, u.team_name, u.role, u.status, u.created_at,
-                    u.booking_notifications_enabled, u.password_hash IS NOT NULL AS has_password,
+                    u.booking_notifications_enabled, COALESCE(p.enabled, 1) AS push_notifications_enabled,
+                    (b.user_id IS NOT NULL) AS is_beta_user,
+                    u.password_hash IS NOT NULL AS has_password,
                     {$loginActivityColumn}
-             FROM users u
+             FROM users u LEFT JOIN push_preferences p ON p.user_id = u.id
+             LEFT JOIN beta_users b ON b.user_id = u.id
              WHERE u.is_initial_admin = 0 ORDER BY u.name, u.id"
         )->fetchAll();
         $assignments = (new TeamService($this->pdo))->assignments();
@@ -520,7 +523,9 @@ final class UserService
         int $actorId,
         string $teamName = '',
         ?array $teamIds = null,
-        ?bool $bookingNotificationsEnabled = null
+        ?bool $bookingNotificationsEnabled = null,
+        ?bool $pushNotificationsEnabled = null,
+        ?bool $isBetaUser = null
     ): void {
         if (!in_array($role, ['admin', 'manager', 'trainer'], true)) {
             throw new RuntimeException('Rolle ungültig.');
@@ -617,6 +622,20 @@ final class UserService
             if ($bookingNotificationsEnabled !== null) {
                 $this->setBookingNotifications($id, $bookingNotificationsEnabled);
             }
+            if ($pushNotificationsEnabled !== null) {
+                $this->setPushNotifications($id, $pushNotificationsEnabled);
+            }
+            if ($isBetaUser !== null) {
+                if ($isBetaUser) {
+                    $this->pdo->prepare('INSERT IGNORE INTO beta_users (user_id) VALUES (:id)')->execute(['id' => $id]);
+                } else {
+                    $this->pdo->prepare('DELETE FROM beta_users WHERE user_id = :id')->execute(['id' => $id]);
+                    $this->pdo->prepare(
+                        'DELETE d FROM push_deliveries d JOIN push_subscriptions s ON s.id = d.subscription_id
+                         WHERE s.user_id = :id'
+                    )->execute(['id' => $id]);
+                }
+            }
             $this->pdo->commit();
         } catch (\PDOException $exception) {
             if ($this->pdo->inTransaction()) {
@@ -634,7 +653,7 @@ final class UserService
         }
     }
 
-    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = '', ?array $teamIds = null, ?bool $bookingNotificationsEnabled = null): void
+    public function updateOwnProfile(int $userId, string $email, string $name, string $teamName = '', ?array $teamIds = null, ?bool $bookingNotificationsEnabled = null, ?bool $pushNotificationsEnabled = null): void
     {
         $email = AuthService::normalizeOptionalEmail($email);
         $name = AuthService::validateName($name);
@@ -658,6 +677,9 @@ final class UserService
             }
             if ($bookingNotificationsEnabled !== null) {
                 $this->setBookingNotifications($userId, $bookingNotificationsEnabled);
+            }
+            if ($pushNotificationsEnabled !== null) {
+                $this->setPushNotifications($userId, $pushNotificationsEnabled);
             }
             $this->pdo->commit();
         } catch (\PDOException $exception) {
@@ -684,6 +706,20 @@ final class UserService
             $this->pdo->prepare(
                 "UPDATE booking_notifications SET status = 'cancelled', claimed_at = NULL
                  WHERE recipient_id = :id AND status IN ('pending', 'sending')"
+            )->execute(['id' => $userId]);
+        }
+    }
+
+    private function setPushNotifications(int $userId, bool $enabled): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO push_preferences (user_id, enabled) VALUES (:id, :enabled)
+             ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)'
+        )->execute(['id' => $userId, 'enabled' => (int) $enabled]);
+        if (!$enabled) {
+            $this->pdo->prepare(
+                'DELETE d FROM push_deliveries d JOIN push_subscriptions s ON s.id = d.subscription_id
+                 WHERE s.user_id = :id'
             )->execute(['id' => $userId]);
         }
     }

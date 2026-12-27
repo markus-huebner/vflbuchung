@@ -26,15 +26,38 @@ Die [Online-Anleitungen](docs/bedienungsanleitung/README.md) sind in drei eigene
 
 3. Öffne [http://localhost:8100](http://localhost:8100). Wenn die Datenbank nicht erreichbar ist, öffnet sich zuerst ein Verbindungsassistent. Er erfasst Anwendungs- und Mail-Absenderdaten sowie Host, Port, Datenbankname und Zugangsdaten eines bereits angelegten MySQL-Datenbankbenutzers. Ein Root-Passwort wird nicht abgefragt. Nach einem erfolgreichen Verbindungstest kannst du die Angaben prüfen oder korrigieren und anschließend geschützt speichern. Die Einstellungen bleiben in einem separaten Docker-Volume erhalten. Bei einer leeren Datenbank öffnet sich danach die Einrichtung von Schema und erstem Administratorkonto; dafür ist kein Setup-Schlüssel erforderlich. Ein erkanntes aktuelles Datenbankschema wird nicht automatisch verändert; bei vorhandenen Anwendungstabellen kannst du die Daten behalten oder nach ausdrücklicher Bestätigung alle Anwendungstabellen neu anlegen lassen.
 
-Die lokale Oberfläche läuft auf Port `8100`; phpMyAdmin ist unter `http://localhost:8101` und Mailpit unter `http://localhost:8103` erreichbar. MySQL ist auf Host-Port `8102` erreichbar. E-Mails werden lokal abgefangen und nicht an echte Empfänger versendet. Der Container `notification-scheduler` startet den zentralen Scheduler zur vollen Minute; läuft eine Aufgabe länger, erfolgt der nächste Start zur nächsten vollen Minute nach ihrem Ende. Der Scheduler verarbeitet auch die Sammelmails zu den eingestellten Uhrzeiten (standardmäßig ab 16:00 Uhr) und löscht abgelaufene Anmeldeereignisse.
+Die lokale Oberfläche läuft auf Port `8100`; phpMyAdmin ist unter `http://localhost:8101` und Mailpit unter `http://localhost:8103` erreichbar. MySQL ist auf Host-Port `8102` erreichbar. E-Mails werden lokal abgefangen und nicht an echte Empfänger versendet. Der Container `notification-scheduler` startet den E-Mail-Scheduler alle zehn Minuten; `push-scheduler` startet den Push-Scheduler jede Minute. Beide starten auch beim Containerstart. Dauert ein Lauf länger als das jeweilige Intervall, erfolgt der nächste Start zum nächsten passenden Zeitraster nach seinem Ende. Der E-Mail-Scheduler verarbeitet auch die Sammelmails zu den eingestellten Uhrzeiten (standardmäßig ab 16:00 Uhr) und löscht abgelaufene Anmeldeereignisse.
 
-In Installationen ohne Docker den zentralen Scheduler alle fünf Minuten per Cronjob starten. Den Crontab mit `crontab -e` bearbeiten und beispielsweise für eine gehostete Installation eintragen:
+In Installationen ohne Docker beide Scheduler per Cronjob starten. Den Crontab mit `crontab -e` bearbeiten und beispielsweise für eine gehostete Installation eintragen:
 
 ```cron
-*/5 * * * * /usr/bin/php /home/BENUTZER/htdocs/scripts/scheduler.php >> /home/BENUTZER/scheduler.log 2>&1
+*/10 * * * * /usr/bin/php /home/BENUTZER/htdocs/scripts/scheduler.php >> /home/BENUTZER/scheduler.log 2>&1
+* * * * * /usr/bin/php /home/BENUTZER/htdocs/scripts/push-scheduler.php >> /home/BENUTZER/push-scheduler.log 2>&1
 ```
 
-`/usr/bin/php` und die Pfade sind an den Hoster anzupassen; bei einer lokalen Installation verweist das Skript beispielsweise auf `/pfad/zur/installation/www/scripts/scheduler.php`. Der Cronjob-Benutzer benötigt Schreibzugriff auf `www/config`; dort verhindert `scheduler.lock` überlappende Scheduler-Läufe. Der Scheduler benötigt GNU `timeout` aus Coreutils im `PATH`: Nach insgesamt einer Stunde beendet es die laufende Aufgabe und ihre Prozessgruppe zwangsweise. Der Abbruch wird protokolliert und die Sperre freigegeben; beim nächsten Lauf werden liegen gebliebene Benachrichtigungen erneut verarbeitet. Anmeldeereignisse, die älter als sieben Tage sind, werden ebenfalls gelöscht. Bei einem Abbruch während der Mailübergabe sind doppelte Zustellungen nicht ausgeschlossen. Vorhandene Cronjobs für `booking-notifications.php` durch den Scheduler-Aufruf ersetzen, nicht zusätzlich betreiben. Aufgabenfehler werden protokolliert und mit einem Exitcode ungleich null gemeldet.
+`/usr/bin/php` und die Pfade sind an den Hoster anzupassen; bei einer lokalen Installation liegen die Skripte unter `/pfad/zur/installation/www/scripts/`. Der Cronjob-Benutzer benötigt Schreibzugriff auf `www/config`; dort verhindern `scheduler.lock` und `push-scheduler.lock` unabhängig voneinander überlappende Läufe desselben Schedulers. Beide Scheduler benötigen GNU `timeout` aus Coreutils im `PATH`: Nach insgesamt einer Stunde beendet es die laufende Aufgabe und ihre Prozessgruppe zwangsweise. Der Abbruch wird protokolliert und die Sperre freigegeben; beim nächsten Lauf werden liegen gebliebene Benachrichtigungen erneut verarbeitet. Anmeldeereignisse, die älter als sieben Tage sind, werden ebenfalls gelöscht. Bei einem Abbruch während der Mailübergabe sind doppelte Zustellungen nicht ausgeschlossen. Vorhandene Scheduler-Cronjobs auf die beiden obigen Einträge umstellen und die Einzelskripte `booking-notifications.php` und `push-notifications.php` nicht zusätzlich betreiben. Aufgabenfehler werden protokolliert und mit einem Exitcode ungleich null gemeldet.
+
+### Push-Benachrichtigungen
+
+Die vollständige Anleitung für Servervoraussetzungen, Migration, VAPID-Schlüssel, Scheduler und Geräteaktivierung steht unter [Push-Benachrichtigungen einrichten](docs/push-benachrichtigungen-einrichten.md).
+
+Push benötigt HTTPS (lokal ist `localhost` eine Ausnahme), PHP mit cURL und OpenSSL sowie einen minütlich laufenden Scheduler. Ein Administrator muss das Konto zunächst in der Benutzerverwaltung als **Beta-Benutzer** markieren; neue und bestehende Konten sind standardmäßig nicht freigeschaltet. Auf iPhones ab iOS 16.4 muss die Seite über „Zum Home-Bildschirm“ hinzugefügt und von dort geöffnet werden. Im Profil aktiviert **Push auf diesem Gerät aktivieren** nach Zustimmung im Browser sowohl das Konto als auch das jeweilige Gerät. Die Benutzerverwaltung kann die Erlaubnis für das Konto ebenfalls ändern; die Gerätefreigabe kann nur auf dem jeweiligen Gerät erfolgen. Wird die Beta-Markierung entfernt, werden ausstehende Push-Nachrichten verworfen und keine weiteren versendet; bereits an einen Push-Dienst übergebene Nachrichten können noch ankommen. Die Gerätefreigaben bleiben für eine erneute Freischaltung erhalten. Push wird unabhängig von E-Mails vorgemerkt und zum nächsten Scheduler-Lauf gesendet. Fehlgeschlagene Übertragungen werden bis zum Terminbeginn erneut versucht; abgelaufene Geräteabos werden gelöscht. Auf dem Sperrbildschirm erscheint nur die Art des Ereignisses, keine Buchungsdetails.
+
+Der Scheduler protokolliert für jede erfolgreiche Übergabe an einen Push-Dienst den Benutzernamen und die Benutzer-ID, jedoch keine Gerätekennung. Die Übergabe bestätigt nicht, dass die Nachricht auf dem Gerät angezeigt wurde.
+
+Vor der Inbetriebnahme muss ein Administrator die Datenbankmigration ausführen und ein dauerhaftes VAPID-Schlüsselpaar erzeugen. Unter Docker beispielsweise:
+
+```powershell
+docker compose exec web php -r 'require "www/vendor/autoload.php"; $keys = \Minishlink\WebPush\VAPID::createVapidKeys(); echo "WEB_PUSH_PUBLIC_KEY=".$keys["publicKey"].PHP_EOL."WEB_PUSH_PRIVATE_KEY=".$keys["privateKey"].PHP_EOL;'
+```
+
+Die ausgegebenen Werte zusammen mit `WEB_PUSH_SUBJECT=mailto:admin@example.org` in der geschützten Konfiguration (`www/config/.env` oder bei Docker in der lokalen Compose-`.env`) eintragen und Web- und Scheduler-Container neu erstellen. Die Kontaktadresse muss zum Betreiber gehören. Den privaten Schlüssel geheim halten und nicht in Git einchecken; ein Schlüsselwechsel erfordert eine erneute Aktivierung auf allen Geräten. Bei Updates müssen die Migrationen in Produktion vor Verwendung der neuen Version vom Administrator ausgeführt werden. Im lokalen `debug`-Betrieb führt der Push-Scheduler sie automatisch aus.
+
+Für ein Docker-Update kann der Administrator nach `docker compose build web` die Migration vor dem Neustart ausführen:
+
+```powershell
+docker compose run --rm --no-deps web php -r 'require "www/vendor/autoload.php"; $config = \App\Config::fromEnvironment(); (new \App\DatabaseSetup(\App\Database::connect($config)))->migrate();'
+```
 
 ### Direktlinks zu den Belegungsansichten
 
@@ -167,7 +190,7 @@ npm ci
 npm run build
 ```
 
-Erzeuge die Abhängigkeiten mit `composer install --working-dir=www --no-dev --optimize-autoloader`. Übertrage die Laufzeitdateien aus `www/` einschließlich aller `.htaccess`-Dateien nach `htdocs/`, aber keine lokale Konfiguration oder Laufzeitdaten. Composer-Dateien werden zur Ausführung nicht benötigt. Prüfe zuerst die Zugriffssperren wie oben beschrieben und lege erst danach die aktive Produktionskonfiguration als `htdocs/config/.env` ab. Bei Updates vorhandene `config/.env` und `storage/` sichern und erhalten; auch den Cronjob auf `htdocs/scripts/scheduler.php` umstellen. Die Beispiel-Dateien bleiben im Repository-Stamm.
+Erzeuge die Abhängigkeiten mit `composer install --working-dir=www --no-dev --optimize-autoloader`. Übertrage die Laufzeitdateien aus `www/` einschließlich aller `.htaccess`-Dateien nach `htdocs/`, aber keine lokale Konfiguration oder Laufzeitdaten. Composer-Dateien werden zur Ausführung nicht benötigt. Prüfe zuerst die Zugriffssperren wie oben beschrieben und lege erst danach die aktive Produktionskonfiguration als `htdocs/config/.env` ab. Bei Updates vorhandene `config/.env` und `storage/` sichern und erhalten; auch die Cronjobs wie oben beschrieben auf beide Scheduler umstellen. Die Beispiel-Dateien bleiben im Repository-Stamm.
 
 ## Datenbankinstallation
 

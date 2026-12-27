@@ -93,6 +93,8 @@ final class Views
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <meta name="csrf-token" content="' . Security::escape($csrfToken) . '">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/assets/images/push-192.png">
     <title>' . Security::escape($title) . ' · VfL Kaufering</title>
     <link rel="stylesheet" href="/assets/build/app.css?v=' . Security::escape($assetVersion) . '">
     <script>window.VereinApp=' . $appData . ';</script>
@@ -1412,6 +1414,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $roleLabels = ['admin' => 'Admin', 'manager' => 'Verwalter', 'trainer' => 'Trainer'];
             $statusLabels = ['active' => 'Aktiv', 'invited' => 'Eingeladen', 'inactive' => 'Deaktiviert'];
             $fullName = (string) $user['name'];
+            $betaBadge = !empty($user['is_beta_user']) ? ' <span class="badge text-bg-secondary">Beta</span>' : '';
             $teamName = (string) ($user['team_name'] ?? '');
             $displayTeam = $teamName !== '' ? $teamName : '—';
             $loginActivityAvailable = (bool) ($user['login_activity_available'] ?? false);
@@ -1422,7 +1425,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     ? 'Noch nicht erfasst'
                     : (new \DateTimeImmutable((string) $lastLoginAt, new \DateTimeZone('UTC')))
                         ->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('d.m.Y, H:i'));
-            $rows .= '<tr data-user-search-row><td class="user-desktop-cell fw-semibold">' . Security::escape($fullName)
+            $rows .= '<tr data-user-search-row><td class="user-desktop-cell fw-semibold">' . Security::escape($fullName) . $betaBadge
                 . '</td><td class="user-desktop-cell">' . Security::escape($displayTeam)
                 . '</td><td class="user-desktop-cell">' . Security::escape((string) ($user['email'] ?? '—'))
                 . '</td><td class="user-desktop-cell">' . Security::escape((string) ($user['username'] ?? '—'))
@@ -1430,7 +1433,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '</td><td class="user-desktop-cell">' . Security::escape($statusLabels[$user['status']] ?? $user['status'])
                 . '</td><td class="user-desktop-cell">' . Security::escape($lastLogin)
                 . '</td><td class="user-mobile-cell user-mobile-name">'
-                . '<div data-label="Name">' . Security::escape($fullName) . '</div>'
+                . '<div data-label="Name">' . Security::escape($fullName) . $betaBadge . '</div>'
                 . '<div data-label="Mannschaften">' . Security::escape($displayTeam) . '</div></td>'
                 . '<td class="user-mobile-cell user-mobile-account">'
                 . '<div data-label="Benutzername">' . Security::escape((string) ($user['username'] ?? '—')) . '</div>'
@@ -1449,6 +1452,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 . '" data-user-role="' . Security::escape((string) $user['role'])
                 . '" data-user-status="' . Security::escape((string) $user['status'])
                 . '" data-user-booking-notifications="' . ((bool) ($user['booking_notifications_enabled'] ?? true) ? 'true' : 'false')
+                . '" data-user-push-notifications="' . ((bool) ($user['push_notifications_enabled'] ?? true) ? 'true' : 'false')
+                . '" data-user-beta="' . (!empty($user['is_beta_user']) ? 'true' : 'false')
                 . '" data-user-has-password="' . ((bool) $user['has_password'] ? 'true' : 'false')
                 . '" data-user-self="' . ($id === $actorId ? 'true' : 'false')
                 . '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20l4-.8L19 8.2 15.8 5 4.8 16zM14 6.8l3.2 3.2"/></svg></button>'
@@ -1537,6 +1542,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf)
             . '"><input type="hidden" name="id">'
             . self::profileFields([], $teams, [], 'user-edit')
+            . '<input type="hidden" name="beta_user_present" value="1">'
+            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="user-edit-beta" name="is_beta_user" value="1">'
+            . '<label class="form-check-label" for="user-edit-beta">Beta-Benutzer</label>'
+            . '<div class="form-text">Nur Beta-Benutzer können Push-Benachrichtigungen verwenden.</div></div>'
             . '<label class="form-label" for="user-edit-role">Rolle</label>'
             . '<select class="form-select mb-2" id="user-edit-role" name="role">'
             . '<option value="admin">Admin</option><option value="manager">Verwalter</option>'
@@ -1565,6 +1574,10 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<p class="text-secondary">Hier kannst du deinen Namen, deine Mannschaft und deine E-Mail-Adresse ändern.</p>'
             . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . self::profileFields($user, $user['teams'] ?? [], array_column($user['assigned_teams'] ?? [], 'id'), 'profile')
+            . (empty($user['is_beta_user']) ? '' : '<div class="mb-3" data-push-controls>'
+            . '<button class="btn btn-outline-secondary" type="button" data-push-enable>Push auf diesem Gerät aktivieren</button> '
+            . '<button class="btn btn-outline-secondary" type="button" data-push-disable>Push auf diesem Gerät deaktivieren</button>'
+            . '<p class="form-text" data-push-status role="status" aria-live="polite"></p></div>')
             . '</div><div class="dialog-footer">'
             . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button class="btn btn-success" type="submit">Speichern</button>'
@@ -1596,6 +1609,11 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . ((bool) ($user['booking_notifications_enabled'] ?? true) ? ' checked' : '') . '>'
             . '<label class="form-check-label" for="' . $prefix . '-booking-notifications">E-Mail-Benachrichtigungen zu Buchungen erhalten</label>'
             . '<div class="form-text">Beim Abschalten werden vorgemerkte Buchungsmails verworfen. Einladungen und Passwort-Reset bleiben möglich.</div></div>')
+            . ($creating || ($prefix === 'profile' && empty($user['is_beta_user'])) ? '' : '<input type="hidden" name="push_notifications_present" value="1">'
+            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="' . $prefix . '-push-notifications" name="push_notifications_enabled" value="1"'
+            . ((bool) ($user['push_notifications_enabled'] ?? true) ? ' checked' : '') . '>'
+            . '<label class="form-check-label" for="' . $prefix . '-push-notifications">Push-Benachrichtigungen zu Buchungen erlauben</label>'
+            . '<div class="form-text">Nur für Beta-Benutzer; die Freigabe auf jedem Gerät ist zusätzlich erforderlich. Beim Abschalten werden vorgemerkte Push-Nachrichten verworfen.</div></div>')
             . '<div data-profile-team-picker>'
             . self::teamChoices($teams, $selectedTeams, $prefix . '-team')
             . '<fieldset class="mb-3" data-profile-team-controls hidden><legend class="form-label fs-6">Mannschaften (optional)</legend>'

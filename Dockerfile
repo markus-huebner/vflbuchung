@@ -6,9 +6,9 @@ RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoload
 
 FROM php:8.2-apache
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libfreetype6 libfreetype6-dev libjpeg62-turbo libjpeg62-turbo-dev libonig-dev libpng16-16 libpng-dev msmtp \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libcurl4-openssl-dev libfreetype6 libfreetype6-dev libgmp-dev libjpeg62-turbo libjpeg62-turbo-dev libonig-dev libpng16-16 libpng-dev msmtp \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
-    && docker-php-ext-install gd mbstring mysqli pdo_mysql \
+    && docker-php-ext-install curl gd gmp mbstring mysqli pdo_mysql \
     && apt-get purge -y --auto-remove libfreetype6-dev libjpeg62-turbo-dev libonig-dev libpng-dev \
     && rm -rf /var/lib/apt/lists/* \
     && a2enmod rewrite headers

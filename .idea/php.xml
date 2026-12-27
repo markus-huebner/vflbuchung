@@ -14,6 +14,24 @@
       <path value="$PROJECT_DIR$/www/vendor/myclabs/deep-copy" />
       <path value="$PROJECT_DIR$/www/vendor/mpdf/mpdf" />
       <path value="$PROJECT_DIR$/www/vendor/mpdf/psr-http-message-shim" />
+      <path value="$PROJECT_DIR$/www/vendor/ralouphie/getallheaders" />
+      <path value="$PROJECT_DIR$/www/vendor/psr/http-client" />
+      <path value="$PROJECT_DIR$/www/vendor/symfony/polyfill-intl-normalizer" />
+      <path value="$PROJECT_DIR$/www/vendor/symfony/polyfill-php80" />
+      <path value="$PROJECT_DIR$/www/vendor/symfony/deprecation-contracts" />
+      <path value="$PROJECT_DIR$/www/vendor/symfony/polyfill-php82" />
+      <path value="$PROJECT_DIR$/www/vendor/web-token/jwt-unsecured" />
+      <path value="$PROJECT_DIR$/www/vendor/web-token/jwt-library" />
+      <path value="$PROJECT_DIR$/www/vendor/web-token/jwt-rsa15" />
+      <path value="$PROJECT_DIR$/www/vendor/minishlink/web-push" />
+      <path value="$PROJECT_DIR$/www/vendor/guzzlehttp/guzzle" />
+      <path value="$PROJECT_DIR$/www/vendor/psr/clock" />
+      <path value="$PROJECT_DIR$/www/vendor/psr/http-factory" />
+      <path value="$PROJECT_DIR$/www/vendor/guzzlehttp/psr7" />
+      <path value="$PROJECT_DIR$/www/vendor/spomky-labs/pki-framework" />
+      <path value="$PROJECT_DIR$/www/vendor/brick/math" />
+      <path value="$PROJECT_DIR$/www/vendor/guzzlehttp/promises" />
+      <path value="$PROJECT_DIR$/www/vendor/spomky-labs/base64url" />
     </include_path>
   </component>
   <component name="PhpUnit">

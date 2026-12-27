@@ -15,6 +15,9 @@ x-app-environment: &app-environment
   MAIL_USERNAME: ${MAIL_USERNAME:-}
   MAIL_PASSWORD: ${MAIL_PASSWORD:-}
   MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-}
+  WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+  WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+  WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
 
 services:
   web:
@@ -39,7 +42,7 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    command: ["sh", "-c", "while true; do php www/scripts/scheduler.php; sleep $$((60 - $$(date +%s) % 60)); done"]
+    command: ["sh", "-c", "while true; do php www/scripts/scheduler.php; sleep $$((600 - $$(date +%s) % 600)); done"]
     volumes:
       - setup_config:/var/www/app/www/config
       - ./docker/php-mail.ini:/usr/local/etc/php/conf.d/mail.ini:ro
@@ -49,6 +52,19 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+
+  push-scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do php www/scripts/push-scheduler.php; sleep $$((60 - $$(date +%s) % 60)); done"]
+    volumes:
+      - setup_config:/var/www/app/www/config
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
 
   db:
     image: mysql:8.0

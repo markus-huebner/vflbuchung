@@ -3,13 +3,19 @@ declare(strict_types=1);
 
 use App\BookingNotificationService;
 use App\BookingService;
+use App\Application;
 use App\Config;
 use App\Database;
 use App\DatabaseSetup;
 use App\MailSender;
 use App\Mailer;
+use App\PushService;
 use App\UserService;
 use App\Views;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\Psr7\Response;
+use Minishlink\WebPush\VAPID;
+use Minishlink\WebPush\WebPush;
 
 require getcwd() . '/www/vendor/autoload.php';
 
@@ -51,8 +57,196 @@ $recipient = [
     'email' => "notifications-{$suffix}@example.test",
     'name' => 'Notification Tester',
 ];
+$pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+    ->execute([password_hash('Test password 1234!', PASSWORD_DEFAULT), $recipient['id']]);
 $mailer = new FakeNotificationMailer();
 $service = new BookingNotificationService($pdo, $mailer, $config);
+$vapid = VAPID::createVapidKeys();
+$pushConfig = $config->withOverrides([
+    'WEB_PUSH_PUBLIC_KEY' => $vapid['publicKey'],
+    'WEB_PUSH_PRIVATE_KEY' => $vapid['privateKey'],
+    'WEB_PUSH_SUBJECT' => 'mailto:admin@example.test',
+]);
+$push = new PushService($pdo, $pushConfig);
+$_SESSION = [
+    'user_id' => $recipient['id'],
+    '_auth_password_hash' => $pdo->query('SELECT password_hash FROM users WHERE id = ' . $recipient['id'])->fetchColumn(),
+];
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$application = new Application($pushConfig, $pdo);
+$api = new ReflectionMethod(Application::class, 'handleApi');
+try {
+    $api->invoke($application, 'push-key');
+    throw new LogicException('A non-beta user must not obtain the push key through the API.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'Beta-Benutzer')) {
+        throw $exception;
+    }
+}
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = ['_csrf' => $_SESSION['csrf_token'], 'subscription' => '{}'];
+try {
+    $api->invoke($application, 'push-subscribe');
+    throw new LogicException('A non-beta user must not subscribe through the API.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'Beta-Benutzer')) {
+        throw $exception;
+    }
+}
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_POST = [];
+$base64url = static fn(string $bytes): string => rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
+$subscription = [
+    'endpoint' => 'https://fcm.googleapis.com/fcm/send/test-' . $suffix,
+    'keys' => ['p256dh' => VAPID::createVapidKeys()['publicKey'], 'auth' => $base64url(random_bytes(16))],
+    'contentEncoding' => 'aes128gcm',
+];
+try {
+    $push->subscribe($recipient['id'], $subscription);
+    throw new LogicException('A non-beta user must not be able to subscribe.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'Beta-Benutzer')) {
+        throw $exception;
+    }
+}
+$users = new UserService($pdo, new Mailer($config), $config);
+$setBeta = static function (bool $enabled) use ($users, $recipient): void {
+    $users->updateDetails(
+        $recipient['id'], $recipient['email'], $recipient['name'], 'manager', 'active',
+        0, '', null, null, null, $enabled
+    );
+};
+$setBeta(true);
+ob_start();
+$api->invoke($application, 'push-key');
+$keyResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
+if (($keyResponse['publicKey'] ?? null) !== $vapid['publicKey']) {
+    throw new RuntimeException('An active beta user must be able to obtain the push key.');
+}
+$users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name'], '', null, null, false);
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = ['_csrf' => $_SESSION['csrf_token'], 'subscription' => json_encode($subscription, JSON_THROW_ON_ERROR)];
+ob_start();
+$api->invoke($application, 'push-subscribe');
+$subscribeResponse = json_decode((string) ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
+if (($subscribeResponse['success'] ?? false) !== true
+    || (int) $pdo->query('SELECT enabled FROM push_preferences WHERE user_id = ' . $recipient['id'])->fetchColumn() !== 1
+    || (int) $pdo->query('SELECT COUNT(*) FROM push_subscriptions')->fetchColumn() !== 1) {
+    throw new RuntimeException('Subscribing must enable push for the account and register the device together.');
+}
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_POST = [];
+$users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name'], '', null, null, false);
+$push->subscribe($recipient['id'], $subscription);
+if ((int) $pdo->query('SELECT enabled FROM push_preferences WHERE user_id = ' . $recipient['id'])->fetchColumn() !== 1
+    || (int) $pdo->query('SELECT COUNT(*) FROM push_subscriptions')->fetchColumn() !== 1) {
+    throw new RuntimeException('Activating an existing device must re-enable push without duplicating it.');
+}
+$pdo->prepare('UPDATE users SET booking_notifications_enabled = 0 WHERE id = ?')->execute([$recipient['id']]);
+$service->notify($recipient, 'Push only', 'Neue Buchungsanfrage', 'pitch', 'Text',
+    (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'), 123, true);
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 1
+    || (int) $pdo->query('SELECT COUNT(*) FROM booking_notifications')->fetchColumn() !== 0) {
+    throw new RuntimeException('Push must be queued independently of disabled email.');
+}
+$setBeta(false);
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 0) {
+    throw new RuntimeException('Removing beta access must discard pending push deliveries.');
+}
+$service->notify($recipient, 'Not beta', 'Neue Buchungsanfrage', 'pitch', 'Text',
+    (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'), 123, true);
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 0) {
+    throw new RuntimeException('A non-beta user must not receive new push deliveries.');
+}
+$pdo->exec(
+    "INSERT INTO push_deliveries (subscription_id, heading, expires_at, next_attempt_at)
+     SELECT id, 'Stale', DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 DAY), UTC_TIMESTAMP() FROM push_subscriptions"
+);
+if ($push->process() !== [] || (int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 1) {
+    throw new RuntimeException('The scheduler must not deliver stale non-beta notifications.');
+}
+$pdo->exec('DELETE FROM push_deliveries');
+$setBeta(true);
+$service->notify($recipient, 'Push only', 'Neue Buchungsanfrage', 'pitch', 'Text',
+    (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'), 123, true);
+$push->subscribe($recipient['id'], $subscription);
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 1) {
+    throw new RuntimeException('Refreshing a device must retain its pending notifications.');
+}
+$service->cancelPendingActionNotifications(123, 'booking');
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 0) {
+    throw new RuntimeException('Closed requests must not send stale push notifications.');
+}
+$service->notify(['id' => $recipient['id'], 'email' => '', 'name' => $recipient['name']],
+    'No email', 'Neue Buchungsanfrage', 'pitch', 'Text',
+    (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'), 123, true);
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 1) {
+    throw new RuntimeException('A user without email must still receive push notifications.');
+}
+$service->cancelPendingActionNotifications(123, 'booking');
+$service->notify($recipient, 'Disable pending', 'Termin geändert', 'pitch', 'Text',
+    (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'));
+(new UserService($pdo, new Mailer($config), $config))->updateOwnProfile(
+    $recipient['id'], $recipient['email'], $recipient['name'], '', null, null, false
+);
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 0) {
+    throw new RuntimeException('Disabling push in the profile must remove pending deliveries.');
+}
+$service->notify($recipient, 'Disabled push', 'Termin geändert', 'pitch', 'Text',
+    (new DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'));
+if ((int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 0) {
+    throw new RuntimeException('Disabled push must not queue a notification.');
+}
+$badSubscription = $subscription;
+$badSubscription['endpoint'] = 'https://127.0.0.1/private';
+try {
+    $push->subscribe($recipient['id'], $badSubscription);
+    throw new RuntimeException('An internal push endpoint must be rejected.');
+} catch (RuntimeException $exception) {
+    if ($exception->getMessage() === 'An internal push endpoint must be rejected.') {
+        throw $exception;
+    }
+}
+if ((int) $pdo->query('SELECT enabled FROM push_preferences WHERE user_id = ' . $recipient['id'])->fetchColumn() !== 0) {
+    throw new RuntimeException('A failed subscription must not enable push for the account.');
+}
+$push->unsubscribe($recipient['id'], $subscription['endpoint']);
+$pdo->prepare('DELETE FROM push_preferences WHERE user_id = ?')->execute([$recipient['id']]);
+$pdo->prepare('UPDATE users SET booking_notifications_enabled = 1 WHERE id = ?')->execute([$recipient['id']]);
+$endpoints = [];
+foreach (range(1, 3) as $number) {
+    $device = $subscription;
+    $device['endpoint'] .= '-' . $number;
+    $endpoints[] = $device['endpoint'];
+    $push->subscribe($recipient['id'], $device);
+}
+$push->enqueue($recipient['id'], 'Termin geändert', gmdate('Y-m-d H:i:s', time() + 7200), null, false);
+$mock = new MockHandler([new Response(201), new Response(503), new Response(410)]);
+$client = new WebPush(['VAPID' => $vapid + ['subject' => 'mailto:admin@example.test']], [], 10, ['handler' => $mock]);
+$sent = [];
+$recordSent = static function (int $userId, string $username) use (&$sent): void {
+    $sent[] = [$userId, $username];
+};
+$errors = (new PushService($pdo, $pushConfig, $client))->process($recordSent);
+if (count($errors) !== 1 || (int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 1
+    || (int) $pdo->query('SELECT COUNT(*) FROM push_subscriptions')->fetchColumn() !== 2
+    || (int) $pdo->query('SELECT attempts FROM push_deliveries')->fetchColumn() !== 1
+    || $sent !== [[$recipient['id'], "notification-{$suffix}"]]) {
+    throw new RuntimeException('Push must retry failures, remove expired subscriptions and retain successful deliveries only once: '
+        . json_encode(['errors' => $errors, 'deliveries' => $pdo->query('SELECT attempts FROM push_deliveries')->fetchAll(),
+            'subscriptions' => $pdo->query('SELECT COUNT(*) FROM push_subscriptions')->fetchColumn()], JSON_THROW_ON_ERROR));
+}
+$pdo->exec('UPDATE push_deliveries SET next_attempt_at = UTC_TIMESTAMP()');
+$client = new WebPush(['VAPID' => $vapid + ['subject' => 'mailto:admin@example.test']], [], 10,
+    ['handler' => new MockHandler([new Response(201)])]);
+if ((new PushService($pdo, $pushConfig, $client))->process($recordSent) !== []
+    || (int) $pdo->query('SELECT COUNT(*) FROM push_deliveries')->fetchColumn() !== 0
+    || $sent !== [[$recipient['id'], "notification-{$suffix}"], [$recipient['id'], "notification-{$suffix}"]]) {
+    throw new RuntimeException('A successful push retry must clear the pending delivery.');
+}
+foreach ($endpoints as $endpoint) {
+    $push->unsubscribe($recipient['id'], $endpoint);
+}
 $zone = new DateTimeZone('Europe/Berlin');
 $future = static fn(int $hours): string => (new DateTimeImmutable('now', $zone))
     ->modify(($hours >= 0 ? '+' : '') . $hours . ' hours')
@@ -398,6 +592,13 @@ if (count($mailer->messages) !== $messageCount + 1) {
 }
 
 $users = new UserService($pdo, new Mailer($config), $config);
+$betaProfile = Views::profile(['name' => 'Tester', 'is_beta_user' => true], 'csrf');
+$regularProfile = Views::profile(['name' => 'Tester', 'is_beta_user' => false], 'csrf');
+if (!str_contains($betaProfile, 'data-push-controls') || !str_contains($betaProfile, 'name="push_notifications_enabled"')
+    || str_contains($regularProfile, 'data-push-controls') || str_contains($regularProfile, 'name="push_notifications_enabled"')
+    || str_contains($betaProfile, 'name="is_beta_user"')) {
+    throw new RuntimeException('Only beta users may see push controls, and the beta flag is not editable in the profile.');
+}
 $profile = static fn(int $enabled): string => Views::profile([
     'name' => 'Notification Tester', 'username' => 'test', 'email' => 'notifications@example.test',
     'booking_notifications_enabled' => $enabled,
@@ -411,7 +612,10 @@ $users->updateOwnProfile($recipient['id'], $recipient['email'], $recipient['name
 $userRows = $users->all();
 $userView = Views::users($userRows, 'csrf', 0);
 if (!str_contains($userView, 'data-user-booking-notifications="false"')
-    || !str_contains($userView, 'id="user-edit-booking-notifications" name="booking_notifications_enabled"')) {
+    || !str_contains($userView, 'id="user-edit-booking-notifications" name="booking_notifications_enabled"')
+    || !str_contains($userView, 'data-user-beta="true"')
+    || !str_contains($userView, 'name="is_beta_user"')
+    || !str_contains($userView, '>Beta</span>')) {
     throw new RuntimeException('User administration must display the saved booking notification preference.');
 }
 $notify('Abgeschaltet dringend', $future(1));

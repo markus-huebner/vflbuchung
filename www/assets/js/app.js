@@ -23,10 +23,12 @@ import { initProfileTeamPicker } from './profile-team-picker.mjs';
 import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
 import { initSpielplusPreview } from './spielplus-preview.mjs';
 import { initSystemSettings } from './system-settings.mjs';
+import { initPushNotifications } from './push-notifications.mjs';
 
 initSpielplusPreview(document);
 
 const app = window.VereinApp || {};
+initPushNotifications(document, window, app);
 const bookingSettings = app.bookingSettings || {};
 const calendarSettings = app.calendarSettings || {};
 const state = {
@@ -2066,6 +2068,8 @@ function initControls() {
       const nameField = userEditForm?.querySelector('[name="name"]');
       const emailField = userEditForm?.querySelector('[name="email"]');
       const notificationsField = userEditForm?.querySelector('[name="booking_notifications_enabled"]');
+      const pushNotificationsField = userEditForm?.querySelector('[name="push_notifications_enabled"]');
+      const betaUserField = userEditForm?.querySelector('[name="is_beta_user"]');
       const usernameField = userEditForm?.querySelector('#user-edit-username');
       const roleField = userEditForm?.querySelector('[name="role"]');
       const statusField = userEditForm?.querySelector('[name="status"]');
@@ -2083,6 +2087,8 @@ function initControls() {
       userTeamPicker?.setSelected(teamIds);
       emailField.value = button.dataset.userEmail;
       notificationsField.checked = button.dataset.userBookingNotifications === 'true';
+      if (pushNotificationsField) pushNotificationsField.checked = button.dataset.userPushNotifications === 'true';
+      if (betaUserField) betaUserField.checked = button.dataset.userBeta === 'true';
       usernameField.value = button.dataset.userUsername;
       roleField.value = button.dataset.userRole;
       const isSelf = button.dataset.userSelf === 'true';

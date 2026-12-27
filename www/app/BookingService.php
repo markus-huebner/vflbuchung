@@ -2711,6 +2711,8 @@ final class BookingService
             );
             if ($queuedRequestNotifications === [] && !$approve && $updated !== [] && $actor['role'] === 'trainer') {
                 $mailErrors = $this->notifyApprovers('updated', $occurrenceId);
+            } elseif ($queuedRequestNotifications !== [] && !$approve && $updated !== [] && $actor['role'] === 'trainer') {
+                $mailErrors = array_merge($mailErrors, $this->notifyApprovers('updated', $occurrenceId, null, null, false, [], true, false));
             }
         }
         if ($approvalGroupId !== null) {
@@ -3806,7 +3808,7 @@ final class BookingService
                 $details['recurrence_rule'] = null;
             }
             $errors = array_merge($errors, $this->notifyApprovers(
-                'updated', $occurrenceIds[0], $details, $recipients, false, $schedules
+                'updated', $occurrenceIds[0], $details, $recipients, false, $schedules, false
             ));
         }
         return $errors;
@@ -3833,7 +3835,6 @@ final class BookingService
                  JOIN user_teams ut ON ut.user_id = u.id
                  JOIN teams t ON t.id = ut.team_id
                  WHERE u.status = 'active' AND u.role = 'trainer'
-                   AND u.email IS NOT NULL AND u.email <> ''
                    AND t.name IN ({$placeholders})"
             );
             $statement->execute($teamNames);
@@ -3846,8 +3847,7 @@ final class BookingService
         if ($requesterId > 0) {
             $statement = $this->pdo->prepare(
                 "SELECT id, email, name FROM users
-                 WHERE id = :id AND role = 'trainer' AND status = 'active'
-                   AND email IS NOT NULL AND email <> ''"
+                 WHERE id = :id AND role = 'trainer' AND status = 'active'"
             );
             $statement->execute(['id' => $requesterId]);
             $requester = $statement->fetch(PDO::FETCH_ASSOC);
@@ -3957,7 +3957,9 @@ final class BookingService
         ?array $details = null,
         ?array $recipientIds = null,
         bool $cancelExisting = true,
-        array $deliverySchedules = []
+        array $deliverySchedules = [],
+        bool $queuePush = true,
+        bool $queueMail = true
     ): array {
         if (!in_array($action, ['created', 'updated', 'deleted', 'cancelled'], true)) {
             throw new RuntimeException('Der Benachrichtigungsanlass ist ungültig.');
@@ -3978,7 +3980,7 @@ final class BookingService
         $recipients = $this->pdo->query(
             "SELECT DISTINCT id, email, name
              FROM users
-             WHERE status = 'active' AND email IS NOT NULL AND email <> ''
+             WHERE status = 'active'
                AND role IN ('admin', 'manager')"
         )->fetchAll();
         if ($recipientIds !== null) {
@@ -4037,7 +4039,9 @@ final class BookingService
                     $this->notificationImpactAt((string) ($details['impact_at'] ?? $details['starts_at'])),
                     $targetOccurrenceId,
                     in_array($action, ['created', 'updated'], true),
-                    $deliverySchedules[(int) $recipient['id']] ?? null
+                    $deliverySchedules[(int) $recipient['id']] ?? null,
+                    $queuePush,
+                    $queueMail
                 ));
             } catch (Throwable $exception) {
                 error_log('Booking notification failed: ' . $exception->getMessage());
@@ -4051,7 +4055,7 @@ final class BookingService
     private function notifyRequesterOfRequest(array $details, string $state, string $reason = ''): array
     {
         $email = trim((string) ($details['requester_email'] ?? ''));
-        if ($email === '') {
+        if ((int) ($details['requester_id'] ?? 0) <= 0) {
             return [];
         }
 
@@ -4116,7 +4120,7 @@ final class BookingService
     private function notifyRequesterOfApprovedChange(array $details, array $change): array
     {
         $email = trim((string) ($details['requester_email'] ?? ''));
-        if ($email === '') {
+        if ((int) ($details['requester_id'] ?? 0) <= 0) {
             return [];
         }
 

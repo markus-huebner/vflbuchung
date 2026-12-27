@@ -27,6 +27,9 @@ final class SystemSettings
         }
         $values = [];
         foreach (EnvironmentFile::KEYS as $key) {
+            if (in_array($key, ['WEB_PUSH_PUBLIC_KEY', 'WEB_PUSH_PRIVATE_KEY', 'WEB_PUSH_SUBJECT'], true)) {
+                continue;
+            }
             $value = in_array($key, self::GROUPS[$group], true)
                 ? ($input[$key] ?? '')
                 : ($this->config->has($key) ? $this->config->get($key) : '');

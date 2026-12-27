@@ -1498,7 +1498,7 @@ test('booking request emails include request details and a consistent club layou
   assert.match(bookingService, /notifyRequesterOfRequest\(\$requestDetails, 'freigegeben'\)/);
   assert.match(bookingService, /notifyRequesterOfRequest\(\$details, 'abgelehnt', \$reason\)/);
   assert.match(bookingService, /notifyRequesterOfRequest\(\$details, 'gelöscht'\)/);
-  assert.match(bookingService, /if \(\$email === ''\) \{\s*return \[\];/);
+  assert.match(bookingNotificationService, /if \(\$email === '' \|\| !\$queueMail\)/);
   assert.doesNotMatch(bookingService, /notifyGroupRequester/);
   assert.match(bookingService, /\$label\['heading'\]/);
   assert.match(bookingNotificationService, /Mailer::header\(\$heading, \$icon\)/);
@@ -1734,6 +1734,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
   );
   const fields = Object.fromEntries([
     '[name="id"]', '[name="name"]', '[name="email"]', '[name="booking_notifications_enabled"]',
+    '[name="is_beta_user"]',
     '#user-edit-username', '[name="role"]',
   ].map(key => [key, { value: '', focus() {} }]));
   const options = ['active', 'invited', 'inactive'].map(value => ({ value, hidden: false, disabled: false }));
@@ -1751,10 +1752,10 @@ test('user editor locks unavailable status and the signed-in administrator role'
     { self: 'false', status: 'invited', password: 'false', statusLocked: false },
     { self: 'true', status: 'active', password: 'true', statusLocked: true },
   ];
-  const buttons = scenarios.map(({ self, status, password }) => ({
+  const buttons = scenarios.map(({ self, status, password }, index) => ({
     dataset: { userId: '1', userName: 'Name', userEmail: '',
       userUsername: 'user', userRole: 'admin', userStatus: status, userSelf: self, userHasPassword: password,
-      userTeamIds: '[2,3]', userBookingNotifications: 'false' },
+      userTeamIds: '[2,3]', userBookingNotifications: 'false', userBeta: index % 2 === 0 ? 'true' : 'false' },
     addEventListener: (_, listener) => listeners.push(listener),
   }));
   const dialog = { showModal() {} };
@@ -1772,6 +1773,7 @@ test('user editor locks unavailable status and the signed-in administrator role'
     listener();
     assert.deepEqual(teams.map(team => team.checked), [false, true, true]);
     assert.equal(fields['[name="booking_notifications_enabled"]'].checked, false);
+    assert.equal(fields['[name="is_beta_user"]'].checked, index % 2 === 0);
     const scenario = scenarios[index];
     assert.equal(fields['[name="status"]'].disabled, scenario.statusLocked);
     assert.equal(fields['#user-edit-locked-status'].disabled, !scenario.statusLocked);

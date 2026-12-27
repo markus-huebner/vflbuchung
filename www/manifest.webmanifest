@@ -1,0 +1,10 @@
+{
+  "name": "VfL Kaufering Belegungsplan",
+  "short_name": "VfL Belegung",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    { "src": "/assets/images/push-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/assets/images/push-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

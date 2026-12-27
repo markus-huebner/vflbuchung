@@ -8,6 +8,9 @@ use RuntimeException;
 final class EnvironmentFile
 {
     public const OPTIONAL_KEYS = [
+        'WEB_PUSH_PUBLIC_KEY',
+        'WEB_PUSH_PRIVATE_KEY',
+        'WEB_PUSH_SUBJECT',
         'MAIL_TRANSPORT',
         'MAIL_HOST',
         'MAIL_PORT',
@@ -18,6 +21,9 @@ final class EnvironmentFile
     ];
 
     public const KEYS = [
+        'WEB_PUSH_PUBLIC_KEY',
+        'WEB_PUSH_PRIVATE_KEY',
+        'WEB_PUSH_SUBJECT',
         'APP_ENV',
         'APP_URL',
         'DB_HOST',

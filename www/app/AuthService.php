@@ -24,9 +24,12 @@ final class AuthService
         }
 
         $statement = $this->pdo->prepare(
-            "SELECT id, email, username, name, team_name, role, password_hash, booking_notifications_enabled
-             FROM users
-             WHERE id = :id AND status = 'active'"
+            "SELECT u.id, u.email, u.username, u.name, u.team_name, u.role, u.password_hash,
+                    u.booking_notifications_enabled, COALESCE(p.enabled, 1) AS push_notifications_enabled,
+                    (b.user_id IS NOT NULL) AS is_beta_user
+             FROM users u LEFT JOIN push_preferences p ON p.user_id = u.id
+             LEFT JOIN beta_users b ON b.user_id = u.id
+             WHERE u.id = :id AND u.status = 'active'"
         );
         $statement->execute(['id' => $id]);
         $user = $statement->fetch();

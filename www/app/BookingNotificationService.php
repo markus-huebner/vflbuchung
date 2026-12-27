@@ -56,12 +56,10 @@ final class BookingNotificationService
         string $impactAt,
         ?int $targetOccurrenceId = null,
         bool $requiresAction = false,
-        ?array $deliverySchedule = null
+        ?array $deliverySchedule = null,
+        bool $queuePush = true,
+        bool $queueMail = true
     ): array {
-        $email = trim((string) ($recipient['email'] ?? ''));
-        if ($email === '') {
-            return [];
-        }
         if (!in_array($icon, ['pitch', 'vehicle', 'cabin'], true)) {
             throw new \RuntimeException('Das E-Mail-Symbol ist ungültig.');
         }
@@ -69,6 +67,16 @@ final class BookingNotificationService
         $now = new DateTimeImmutable('now', new DateTimeZone(self::TIME_ZONE));
         $impact = new DateTimeImmutable($impactAt, new DateTimeZone(self::TIME_ZONE));
         if ($impact <= $now) {
+            return [];
+        }
+        if ($queuePush) {
+            (new PushService($this->pdo, $this->config))->enqueue(
+                (int) $recipient['id'], $heading, $impact->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
+                $targetOccurrenceId, $requiresAction
+            );
+        }
+        $email = trim((string) ($recipient['email'] ?? ''));
+        if ($email === '' || !$queueMail) {
             return [];
         }
         $digestAt = $this->nextDigestAt($now);
@@ -116,6 +124,11 @@ final class BookingNotificationService
              SET status = 'cancelled'
              WHERE target_occurrence_id = :occurrence_id
                AND requires_action = 1 AND status IN ('pending', 'sending'){$typeFilter}"
+        );
+        $statement->execute(['occurrence_id' => $occurrenceId]);
+        $statement = $this->pdo->prepare(
+            "DELETE FROM push_deliveries WHERE target_occurrence_id = :occurrence_id
+             AND requires_action = 1{$typeFilter}"
         );
         $statement->execute(['occurrence_id' => $occurrenceId]);
     }

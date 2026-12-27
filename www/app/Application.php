@@ -289,6 +289,36 @@ final class Application
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
 
+        if ($api === 'push-key' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $actor = $this->requireUser();
+            if (!(bool) $actor['is_beta_user']) {
+                throw new RuntimeException('Push-Benachrichtigungen sind nur für Beta-Benutzer verfügbar.');
+            }
+            echo json_encode(['publicKey' => (new PushService($this->pdo, $this->config))->publicKey()], JSON_THROW_ON_ERROR);
+            return;
+        }
+
+        if (in_array($api, ['push-subscribe', 'push-unsubscribe'], true)
+            && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            Security::verifyCsrf($_POST['_csrf'] ?? null);
+            $actor = $this->requireUser();
+            $push = new PushService($this->pdo, $this->config);
+            if ($api === 'push-subscribe') {
+                if (!(bool) $actor['is_beta_user']) {
+                    throw new RuntimeException('Push-Benachrichtigungen sind nur für Beta-Benutzer verfügbar.');
+                }
+                $data = json_decode((string) ($_POST['subscription'] ?? ''), true, 8, JSON_THROW_ON_ERROR);
+                if (!is_array($data)) {
+                    throw new RuntimeException('Die Push-Anmeldung ist ungültig.');
+                }
+                $push->subscribe((int) $actor['id'], $data);
+            } else {
+                $push->unsubscribe((int) $actor['id'], (string) ($_POST['endpoint'] ?? ''));
+            }
+            echo json_encode(['success' => true], JSON_THROW_ON_ERROR);
+            return;
+        }
+
         if (in_array($api, ['system-settings-database-test', 'system-settings-database-save',
             'system-settings-mail-test', 'system-settings-mail-save'], true)
             && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
@@ -841,7 +871,8 @@ final class Application
                     (string) ($_POST['name'] ?? ''),
                     '',
                     $this->postedIds('team_ids'),
-                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null
+                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null,
+                    isset($_POST['push_notifications_present']) ? isset($_POST['push_notifications_enabled']) : null
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Deine Daten wurden gespeichert.'];
                 $this->redirect('/');
@@ -879,7 +910,9 @@ final class Application
                     (int) $actor['id'],
                     '',
                     $this->postedIds('team_ids'),
-                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null
+                    isset($_POST['booking_notifications_present']) ? isset($_POST['booking_notifications_enabled']) : null,
+                    isset($_POST['push_notifications_present']) ? isset($_POST['push_notifications_enabled']) : null,
+                    isset($_POST['beta_user_present']) ? isset($_POST['is_beta_user']) : null
                 );
                 $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Benutzerdaten wurden gespeichert.'];
                 $this->redirect('/?page=users');

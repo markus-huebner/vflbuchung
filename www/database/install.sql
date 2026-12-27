@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uq_users_invite_token (invite_token_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS beta_users (
+    user_id BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (user_id),
+    CONSTRAINT fk_beta_users_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     migration VARCHAR(255) NOT NULL,
     applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
