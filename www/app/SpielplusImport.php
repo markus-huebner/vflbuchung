@@ -639,7 +639,9 @@ final class SpielplusImport
                     $booking['cabin_rows'] = array_map(static fn(array $cabin): array => [
                         'id' => (string) $cabin['id'], 'name' => '', 'label' => $cabin['label'] ?? '',
                     ], $details['cabins_detail']);
-                    $this->bookings->editOccurrence((int) $existing['occurrence_id'], $booking, $actor);
+                    $this->bookings->withoutPushNotifications(fn() =>
+                        $this->bookings->editOccurrence((int) $existing['occurrence_id'], $booking, $actor)
+                    );
                     if ($original !== null) {
                         $updateKey->execute([$source, $key]);
                     }
@@ -649,7 +651,9 @@ final class SpielplusImport
                 if ($team['team_id'] !== '') {
                     $booking['team_id'] = $team['team_id'];
                 }
-                $result = $this->bookings->create($booking, $actor);
+                $result = $this->bookings->withoutPushNotifications(fn() =>
+                    $this->bookings->create($booking, $actor)
+                );
                 $markImport->execute([$result['occurrence_id']]);
                 if ($key !== null) {
                     try {

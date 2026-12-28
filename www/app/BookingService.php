@@ -13,6 +13,7 @@ final class BookingService
 {
     private BookingTypeService $bookingTypes;
     private BookingNotificationService $notifications;
+    private bool $pushNotificationsEnabled = true;
 
     public function __construct(
         private readonly PDO $pdo,
@@ -22,6 +23,17 @@ final class BookingService
     ) {
         $this->bookingTypes = $bookingTypes ?? new BookingTypeService($pdo);
         $this->notifications = new BookingNotificationService($pdo, $mailer, $config);
+    }
+
+    public function withoutPushNotifications(callable $operation): mixed
+    {
+        $previous = $this->pushNotificationsEnabled;
+        $this->pushNotificationsEnabled = false;
+        try {
+            return $operation();
+        } finally {
+            $this->pushNotificationsEnabled = $previous;
+        }
     }
 
     public function create(array $data, array $actor, ?array &$timings = null): array
@@ -3870,7 +3882,10 @@ final class BookingService
                     $icon,
                     $body,
                     $this->notificationImpactAt($impactAt),
-                    $targetOccurrenceId
+                    $targetOccurrenceId,
+                    false,
+                    null,
+                    $this->pushNotificationsEnabled
                 ));
             } catch (Throwable $exception) {
                 error_log('Trainer booking notification failed: ' . $exception->getMessage());
@@ -4040,7 +4055,7 @@ final class BookingService
                     $targetOccurrenceId,
                     in_array($action, ['created', 'updated'], true),
                     $deliverySchedules[(int) $recipient['id']] ?? null,
-                    $queuePush,
+                    $queuePush && $this->pushNotificationsEnabled,
                     $queueMail
                 ));
             } catch (Throwable $exception) {
@@ -4113,7 +4128,10 @@ final class BookingService
             ),
             $this->notificationImpactAt((string) $details['starts_at']),
             in_array($state, ['freigegeben', 'abgelehnt'], true) && isset($details['id'])
-                ? (int) $details['id'] : null
+                ? (int) $details['id'] : null,
+            false,
+            null,
+            $this->pushNotificationsEnabled
         );
     }
 
@@ -4144,7 +4162,10 @@ final class BookingService
                 [['Änderungen', (string) ($change['requester_body'] ?? $change['body'])]]
             ),
             $this->notificationImpactAt((string) $change['impact_at']),
-            $change['target_occurrence_id']
+            $change['target_occurrence_id'],
+            false,
+            null,
+            $this->pushNotificationsEnabled
         );
     }
 

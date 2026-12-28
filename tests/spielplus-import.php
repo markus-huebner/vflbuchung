@@ -495,4 +495,36 @@ check($importer->import($localOther, [$otherTeamKey => [$pitch]], $actor, ['0'])
     'A local game must be importable even when the VfL is the away team.');
 check($importer->classify([$rows[3]])[0]['status'] === 'Bereits importiert',
     'The local game with another home team must be recorded as imported.');
+$notificationSuffix = bin2hex(random_bytes(5));
+$notificationEmail = "spielplus-{$notificationSuffix}@example.test";
+$pdo->prepare(
+    "INSERT INTO users (email, username, name, role, status)
+     VALUES (?, ?, 'SpielPlus Trainer', 'trainer', 'active')"
+)->execute([$notificationEmail, "spielplus-{$notificationSuffix}"]);
+$notificationTrainerId = (int) $pdo->lastInsertId();
+$pdo->prepare('INSERT INTO user_teams (user_id, team_id) VALUES (?, ?)')->execute([$notificationTrainerId, $e1]);
+$endpoint = "https://example.test/spielplus-{$notificationSuffix}";
+$pdo->prepare(
+    'INSERT INTO push_subscriptions (user_id, endpoint, endpoint_hash, public_key, auth_token, content_encoding)
+     VALUES (?, ?, ?, ?, ?, ?)'
+)->execute([$notificationTrainerId, $endpoint, hash('sha256', $endpoint, true), 'key', 'auth', 'aes128gcm']);
+$futureDate = (new DateTimeImmutable('+30 days'))->format('d.m.Y');
+$notificationRows = SpielplusImport::parse(
+    $header . "E-Junioren\tSportzentrum\tKaufering\t{$futureDate}\t18:00\tspielplus-notification-test\tVfL Kaufering\tTSV Gegner\n"
+);
+$notificationTeamKey = SpielplusImport::teamKey('VfL Kaufering', 'E-Junioren');
+$importer->saveMapping($notificationRows, $notificationTeamKey, [$pitch], '30', '75', $e1);
+$notificationRows = $importer->classify($notificationRows);
+$importer->import($notificationRows, [$notificationTeamKey => [$pitch]], $actor, ['0']);
+$queuedEmails = $pdo->prepare(
+    "SELECT COUNT(*) FROM booking_notifications WHERE recipient_id = ? AND heading = 'Neuer Termin angelegt'"
+);
+$queuedEmails->execute([$notificationTrainerId]);
+$queuedPushes = $pdo->prepare(
+    'SELECT COUNT(*) FROM push_deliveries d
+     JOIN push_subscriptions s ON s.id = d.subscription_id WHERE s.user_id = ?'
+);
+$queuedPushes->execute([$notificationTrainerId]);
+check((int) $queuedEmails->fetchColumn() === 1 && (int) $queuedPushes->fetchColumn() === 0,
+    'Importing a game must queue its email notification without creating a push notification.');
 echo "SpielPlus import checks passed.\n";
