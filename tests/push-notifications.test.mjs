@@ -85,32 +85,30 @@ async function waitReady(button) {
 test('one button follows device registration through activation and deactivation', async () => {
   const { listeners, button, status, actions, preference } = setup({ enabled: false });
   await waitReady(button);
-  assert.equal(button.textContent, 'Push auf diesem Gerät aktivieren');
+  assert.equal(button.textContent, 'Auf diesem Gerät aktivieren');
   assert.match(status.textContent, /deaktiviert/);
   await listeners.click();
   assert.equal(actions[0], 'permission');
   assert.ok(actions.includes('/?api=push-subscribe'));
   assert.equal(preference.checked, true);
   assert.equal(preference.defaultChecked, true);
-  assert.equal(button.textContent, 'Push auf diesem Gerät deaktivieren');
+  assert.equal(button.textContent, 'Auf diesem Gerät deaktivieren');
   assert.match(status.textContent, /aktiviert/);
   await listeners.click();
   assert.ok(actions.includes('/?api=push-unsubscribe'));
   assert.ok(actions.includes('unsubscribe'));
-  assert.equal(button.textContent, 'Push auf diesem Gerät aktivieren');
-  assert.match(status.textContent, /deaktiviert/);
+  assert.equal(button.textContent, 'Auf diesem Gerät aktivieren');
 });
 
 test('existing subscriptions are checked for the current user and refreshed on opening', async () => {
-  const { listeners, button, status, dialog, setRegistered } = setup({ initialSubscription: true, registered: true });
+  const { listeners, button, dialog, setRegistered } = setup({ initialSubscription: true, registered: true });
   await waitReady(button);
-  assert.equal(button.textContent, 'Push auf diesem Gerät deaktivieren');
+  assert.equal(button.textContent, 'Auf diesem Gerät deaktivieren');
   setRegistered(false);
   dialog.open = true;
   listeners.toggle();
   await waitReady(button);
-  assert.equal(button.textContent, 'Push auf diesem Gerät aktivieren');
-  assert.match(status.textContent, /deaktiviert/);
+  assert.equal(button.textContent, 'Auf diesem Gerät aktivieren');
 });
 
 test('permission denial and failed registration remain actionable and preserve account preference', async () => {
@@ -120,7 +118,7 @@ test('permission denial and failed registration remain actionable and preserve a
     await listeners.click();
     assert.equal(preference.checked, false);
     assert.equal(preference.defaultChecked, false);
-    assert.equal(button.textContent, 'Push auf diesem Gerät aktivieren');
+    assert.equal(button.textContent, 'Auf diesem Gerät aktivieren');
     assert.match(status.textContent, /nicht erteilt|Registrierung fehlgeschlagen/);
   }
 });
@@ -128,7 +126,7 @@ test('permission denial and failed registration remain actionable and preserve a
 test('status failures offer retry rather than guessing registration state', async () => {
   const { listeners, button, status, actions } = setup({ initialSubscription: true, statusFails: true });
   await waitReady(button);
-  assert.match(button.textContent, /erneut prüfen/);
+  assert.match(button.textContent, /Erneut prüfen/);
   assert.match(status.textContent, /Status nicht verfügbar/);
   await listeners.click();
   assert.equal(actions.filter(action => action === '/?api=push-status').length, 2);
@@ -137,7 +135,7 @@ test('status failures offer retry rather than guessing registration state', asyn
 test('missing browser permission and unsupported environments are explained', async () => {
   const denied = setup({ initialSubscription: true, registered: true, permission: 'denied' });
   await waitReady(denied.button);
-  assert.equal(denied.button.textContent, 'Push auf diesem Gerät deaktivieren');
+  assert.equal(denied.button.textContent, 'Auf diesem Gerät deaktivieren');
   assert.match(denied.status.textContent, /berechtigung.*fehlt/);
   const unsupported = setup({ supported: false });
   assert.equal(unsupported.button.disabled, true);

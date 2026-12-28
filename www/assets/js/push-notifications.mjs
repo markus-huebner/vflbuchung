@@ -25,7 +25,7 @@ export function initPushNotifications(document, window, app) {
   if (!supported) {
     button.disabled = true;
     button.textContent = 'Push nicht verfügbar';
-    status.textContent = 'Push wird hier nicht unterstützt. Auf dem iPhone muss die Seite zum Home-Bildschirm hinzugefügt und von dort geöffnet werden.';
+    status.textContent = 'Hier nicht unterstützt. iPhone: vom Home-Bildschirm öffnen.';
     void devices.refresh();
     return;
   }
@@ -43,7 +43,7 @@ export function initPushNotifications(document, window, app) {
     if (busy) return;
     busy = true;
     button.disabled = true;
-    button.textContent = 'Push-Status wird geprüft …';
+    button.textContent = 'Wird geprüft …';
     try {
       const registration = await window.navigator.serviceWorker.getRegistration('/');
       const subscription = await registration?.pushManager.getSubscription();
@@ -60,16 +60,16 @@ export function initPushNotifications(document, window, app) {
       }
       devices.setCurrent(currentDeviceId);
       state = registered ? 'active' : 'inactive';
-      button.textContent = `Push auf diesem Gerät ${registered ? 'deaktivieren' : 'aktivieren'}`;
+      button.textContent = `Auf diesem Gerät ${registered ? 'deaktivieren' : 'aktivieren'}`;
       const deviceStatus = registered && window.Notification.permission !== 'granted'
-        ? 'Das Gerät ist registriert, aber die Benachrichtigungsberechtigung im Browser fehlt.'
+        ? 'Browserberechtigung fehlt.'
         : `Push ist auf diesem Gerät ${registered ? 'aktiviert' : 'deaktiviert'}.`;
-      status.textContent = message ? `${message} ${deviceStatus}` : deviceStatus;
+      status.textContent = [message, deviceStatus].filter(Boolean).join(' ');
     } catch (error) {
       currentDeviceId = null;
       devices.setCurrent(null);
       state = 'retry';
-      button.textContent = 'Push-Status erneut prüfen';
+      button.textContent = 'Erneut prüfen';
       status.textContent = [message, error.message || 'Der Push-Status konnte nicht geprüft werden.'].filter(Boolean).join(' ');
     } finally {
       busy = false;

@@ -12,7 +12,7 @@ Die Anfrageübersicht zeigt standardmäßig deine offenen Anfragen. **Alle Anfra
 
 Das Symbol vor jeder Buchungs- und Änderungsanfrage zeigt ihren Status. Zusätzliche Angaben und verfügbare Aktionen sind direkt sichtbar. Ein Klick auf den Eintrag oder das Kalendersymbol zeigt den Termin im Kalender; das Symbol ist deaktiviert, wenn kein Kalenderziel verfügbar ist.
 
-Dein Benutzermenü neben dem Namen enthält **Mein Profil**, **Passwort ändern** und **Abmelden**. Über **Mein Profil** kannst du Namen, Mannschaften und E-Mail-Adresse in einem Dialog ändern; den Benutzernamen kannst du dort nur ansehen. Wähle Mannschaften einzeln aus, ergänze weitere über **Mannschaft hinzufügen** und entferne sie über den Papierkorb. Jede angezeigte Zeile muss eine Mannschaft enthalten; entferne nicht benötigte Zeilen. Über **Passwort ändern** legst du in einem Dialog mit deinem aktuellen Passwort ein neues Passwort fest. **Abmelden** beendet deine Sitzung.
+Dein Benutzermenü neben dem Namen enthält **Mein Profil**, **Passwort ändern** und **Abmelden**. Über **Mein Profil** kannst du Namen, Mannschaften und E-Mail-Adresse in einem Dialog ändern; den Benutzernamen kannst du dort nur ansehen. Wähle Mannschaften einzeln aus, ergänze weitere über **Mannschaft hinzufügen** und entferne sie über den Papierkorb. Jede angezeigte Zeile muss eine Mannschaft enthalten; entferne nicht benötigte Zeilen. Über **Passwort ändern** legst du in einem Dialog mit deinem aktuellen Passwort ein neues Passwort fest. **Abmelden** beendet deine Sitzung. Wenn du beim Anmelden **Angemeldet bleiben** wählst, bleibst du auch nach dem Schließen der App angemeldet, bis 30 Tage nach der letzten Nutzung. Nutze die Option nur auf eigenen Geräten.
 
 ## Platzanfrage stellen
 

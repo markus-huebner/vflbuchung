@@ -3,7 +3,6 @@ export function initPushDevices(document, window, app, onRemoved) {
   if (!section) return { refresh() {}, setCurrent() {} };
   const list = section.querySelector('[data-push-devices-list]');
   const status = section.querySelector('[data-push-devices-status]');
-  const refreshButton = section.querySelector('[data-push-devices-refresh]');
   let devices = [];
   let currentId = null;
   let sequence = 0;
@@ -12,32 +11,34 @@ export function initPushDevices(document, window, app, onRemoved) {
     list.replaceChildren();
     for (const device of devices) {
       const item = document.createElement('li');
-      item.className = 'list-group-item';
+      item.className = 'list-group-item d-flex flex-wrap align-items-center gap-2 py-1';
       const label = document.createElement('div');
+      label.className = 'me-auto';
       const current = device.id === currentId ? ' · Dieses Gerät' : '';
       label.textContent = `${device.label} (Nr. ${device.id})${current}`;
       const date = document.createElement('div');
-      date.className = 'form-text';
+      date.className = 'form-text mt-0';
       date.textContent = device.registered_at
-        ? `Registriert: ${new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' }).format(new Date(device.registered_at))}`
-        : 'Registrierungsdatum unbekannt';
+        ? new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' }).format(new Date(device.registered_at))
+        : 'Datum unbekannt';
+      label.append(date);
       const remove = document.createElement('button');
       remove.type = 'button';
-      remove.className = 'btn btn-sm btn-outline-danger mt-2';
+      remove.className = 'btn btn-sm btn-outline-danger';
       remove.textContent = 'Entfernen';
       remove.setAttribute('aria-label', `${device.label} (Nr. ${device.id}) entfernen`);
       remove.addEventListener('click', () => {
         remove.hidden = true;
         const prompt = document.createElement('span');
-        prompt.textContent = ' Gerät wirklich entfernen? ';
+        prompt.textContent = 'Wirklich entfernen?';
         const confirm = document.createElement('button');
         confirm.type = 'button';
-        confirm.className = 'btn btn-sm btn-danger mt-2';
-        confirm.textContent = 'Ja, entfernen';
+        confirm.className = 'btn btn-sm btn-danger';
+        confirm.textContent = 'Ja';
         const cancel = document.createElement('button');
         cancel.type = 'button';
-        cancel.className = 'btn btn-sm btn-outline-secondary mt-2 ms-2';
-        cancel.textContent = 'Abbrechen';
+        cancel.className = 'btn btn-sm btn-outline-secondary';
+        cancel.textContent = 'Nein';
         const reset = () => { prompt.remove(); confirm.remove(); cancel.remove(); remove.hidden = false; };
         cancel.addEventListener('click', reset);
         confirm.addEventListener('click', async () => {
@@ -59,13 +60,12 @@ export function initPushDevices(document, window, app, onRemoved) {
         item.append(prompt, confirm, cancel);
         confirm.focus();
       });
-      item.append(label, date, remove);
+      item.append(label, remove);
       list.append(item);
     }
   };
   const refresh = async (message = '') => {
     const request = ++sequence;
-    refreshButton.disabled = true;
     try {
       const response = await window.fetch('/?api=push-devices', { headers: { Accept: 'application/json' } });
       const result = await response.json();
@@ -78,11 +78,8 @@ export function initPushDevices(document, window, app, onRemoved) {
     } catch (error) {
       if (request !== sequence) return;
       status.textContent = [message, error.message || 'Die Geräteliste konnte nicht geladen werden.'].filter(Boolean).join(' ');
-    } finally {
-      if (request === sequence) refreshButton.disabled = false;
     }
   };
-  refreshButton.addEventListener('click', () => { void refresh(); });
   return {
     refresh,
     setCurrent(id) { currentId = id; render(); },

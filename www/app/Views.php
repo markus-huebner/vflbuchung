@@ -1592,14 +1592,12 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
             . self::pushPreferenceField($user, 'profile')
             . '<div class="mb-3" data-push-controls>'
-            . '<button class="btn btn-outline-secondary" type="button" data-push-toggle disabled>Push-Status wird geprüft …</button>'
-            . '<p class="form-text" data-push-status role="status" aria-live="polite">Der Gerätestatus wird geprüft.</p></div>'
-            . '<section class="mt-4" aria-labelledby="push-devices-title" data-push-devices>'
-            . '<h3 id="push-devices-title" class="h6">Registrierte Geräte und Browser</h3>'
-            . '<p class="form-text">Entfernte Geräte erhalten keine neuen Push-Nachrichten. Die Browserberechtigung bleibt bestehen.</p>'
-            . '<p class="form-text" data-push-devices-status role="status" aria-live="polite">Geräte werden geladen …</p>'
-            . '<ul class="list-group" data-push-devices-list></ul>'
-            . '<button class="btn btn-link px-0" type="button" data-push-devices-refresh>Liste aktualisieren</button></section>'
+            . '<button class="btn btn-outline-secondary" type="button" data-push-toggle disabled>Wird geprüft …</button>'
+            . '<p class="form-text mb-0" data-push-status role="status" aria-live="polite"></p></div>'
+            . '<section aria-labelledby="push-devices-title" data-push-devices>'
+            . '<h3 id="push-devices-title" class="h6">Geräte</h3>'
+            . '<p class="form-text mt-0 mb-0" data-push-devices-status role="status" aria-live="polite">Lädt …</p>'
+            . '<ul class="list-group" data-push-devices-list></ul></section>'
             . '</div><div class="dialog-footer">'
             . '<button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button class="btn btn-success" type="submit">Speichern</button>'
@@ -1647,8 +1645,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         return '<input type="hidden" name="push_notifications_present" value="1">'
             . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="' . $prefix . '-push-notifications" name="push_notifications_enabled" value="1"'
             . ((bool) ($user['push_notifications_enabled'] ?? true) ? ' checked' : '') . '>'
-            . '<label class="form-check-label" for="' . $prefix . '-push-notifications">Push-Benachrichtigungen zu Buchungen erlauben</label>'
-            . '<div class="form-text">Nur für Beta-Benutzer; die Freigabe auf jedem Gerät ist zusätzlich erforderlich. Beim Abschalten werden vorgemerkte Push-Nachrichten verworfen.</div></div>';
+            . '<label class="form-check-label" for="' . $prefix . '-push-notifications">Push-Benachrichtigungen erlauben</label>'
+            . '<div class="form-text">Die Freigabe auf jedem Gerät ist zusätzlich erforderlich.</div></div>';
     }
 
     private static function userCreateDialog(string $csrf, array $teams, bool $invite, bool $open, string $error): string

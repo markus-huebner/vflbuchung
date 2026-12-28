@@ -343,9 +343,9 @@ try {
   assert.equal(listedDevices.length, 2);
   assert.match(listedDevices[0].text, /Chrome <Android>.*Dieses Gerät/);
   assert.equal(listedDevices[0].markup, false);
-  assert.match(listedDevices[1].text, /Registrierungsdatum unbekannt/);
+  assert.match(listedDevices[1].text, /Datum unbekannt/);
   await evaluate(`document.querySelectorAll('[data-push-devices-list] li')[1].querySelector('button').click()`);
-  assert.equal(await evaluate("document.querySelectorAll('[data-push-devices-list] li')[1].textContent.includes('wirklich entfernen')"), true);
+  assert.equal(await evaluate("document.querySelectorAll('[data-push-devices-list] li')[1].textContent.includes('Wirklich entfernen')"), true);
   await evaluate(`document.querySelectorAll('[data-push-devices-list] li')[1].querySelectorAll('button')[1].click()`);
   for (let attempt = 0; attempt < 20; attempt++) {
     if (await evaluate("document.querySelectorAll('[data-push-devices-list] li').length") === 1) break;
@@ -385,15 +385,15 @@ try {
     if (await evaluate("document.querySelector('[data-push-devices-list] li')?.textContent.includes('Dieses Gerät')")) break;
     await new Promise(resolve => setTimeout(resolve, 20));
   }
-  assert.equal(await evaluate("document.querySelector('[data-push-toggle]').textContent"), 'Push auf diesem Gerät deaktivieren');
+  assert.equal(await evaluate("document.querySelector('[data-push-toggle]').textContent"), 'Auf diesem Gerät deaktivieren');
   await evaluate("document.querySelector('[data-push-devices-list] li button').click()");
   await evaluate("document.querySelectorAll('[data-push-devices-list] li button')[1].click()");
   for (let attempt = 0; attempt < 20; attempt++) {
-    if (await evaluate("window.testPushUnsubscribed && document.querySelector('[data-push-toggle]').textContent === 'Push auf diesem Gerät aktivieren'")) break;
+    if (await evaluate("window.testPushUnsubscribed && document.querySelector('[data-push-toggle]').textContent === 'Auf diesem Gerät aktivieren'")) break;
     await new Promise(resolve => setTimeout(resolve, 20));
   }
   assert.equal(await evaluate('window.testPushUnsubscribed'), true);
-  assert.equal(await evaluate("document.querySelector('[data-push-toggle]').textContent"), 'Push auf diesem Gerät aktivieren');
+  assert.equal(await evaluate("document.querySelector('[data-push-toggle]').textContent"), 'Auf diesem Gerät aktivieren');
   const searchModule = readFileSync('www/assets/js/user-search.mjs', 'utf8');
   for (const width of [320, 1200]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 700 });
