@@ -761,7 +761,11 @@ final class Application
                 $this->redirect('/?page=registrations');
 
             case 'login':
-                if (!$this->auth->authenticate((string) ($_POST['identifier'] ?? ''), (string) ($_POST['password'] ?? ''))) {
+                if (!$this->auth->authenticate(
+                    (string) ($_POST['identifier'] ?? ''),
+                    (string) ($_POST['password'] ?? ''),
+                    ($_POST['remember'] ?? '') === '1'
+                )) {
                     throw new RuntimeException('Benutzername, E-Mail-Adresse oder Passwort ist nicht korrekt.');
                 }
                 $destination = $_SESSION['_login_destination'] ?? [];

@@ -66,7 +66,7 @@ final class AuthService
         return $user;
     }
 
-    public function authenticate(string $identifier, string $password): bool
+    public function authenticate(string $identifier, string $password, bool $remember = false): bool
     {
         $identifier = mb_strtolower(trim($identifier));
         if (str_contains($identifier, '@')) {
@@ -96,7 +96,9 @@ final class AuthService
         $_SESSION['user_id'] = (int) $user['id'];
         $_SESSION[self::SESSION_PASSWORD_HASH] = (string) $user['password_hash'];
         $_SESSION['created_at'] = time();
+        $_SESSION['remember'] = $remember;
         Security::rotateCsrfToken();
+        Security::persistSessionCookie();
 
         return true;
     }
@@ -240,14 +242,21 @@ final class AuthService
 
     private function replaceEmailSession(?int $userId, ?string $passwordHash = null): void
     {
+        // A link for the already remembered account must not end its persistent login.
+        $remember = $userId !== null && !empty($_SESSION['remember'])
+            && (int) ($_SESSION['user_id'] ?? 0) === $userId;
         $_SESSION = [];
         session_regenerate_id(true);
+        if ($remember) {
+            $_SESSION['remember'] = true;
+        }
         if ($userId !== null) {
             $_SESSION['user_id'] = $userId;
             $_SESSION[self::SESSION_PASSWORD_HASH] = $passwordHash;
         }
         $_SESSION['created_at'] = time();
         Security::rotateCsrfToken();
+        Security::persistSessionCookie();
     }
 
     public function refreshPasswordSession(int $userId): void
@@ -269,6 +278,7 @@ final class AuthService
         $_SESSION[self::SESSION_PASSWORD_HASH] = $passwordHash;
         $_SESSION['created_at'] = time();
         Security::rotateCsrfToken();
+        Security::persistSessionCookie();
     }
 
     public function logout(): void

@@ -429,7 +429,11 @@ try {
         expect($body !== false, 'The registration HTTP request failed.');
         $status = 0;
         $location = null;
+        $persistent = false;
         foreach ($http_response_header as $header) {
+            if (stripos($header, 'Set-Cookie: verein_session=') === 0) {
+                $persistent = stripos($header, 'expires=') !== false; // the last cookie wins
+            }
             if (preg_match('/^HTTP\/\S+ (\d+)/', $header, $match)) {
                 $status = (int) $match[1];
             } elseif (preg_match('/^Location:\s*(.*)$/i', $header, $match)) {
@@ -438,7 +442,7 @@ try {
                 $cookie = $match[1];
             }
         }
-        return ['status' => $status, 'location' => $location, 'body' => $body];
+        return ['status' => $status, 'location' => $location, 'body' => $body, 'persistent' => $persistent];
     };
     $login = static function (string &$cookie, string $role, string $password) use ($request): array {
         $page = $request('/?page=login', $cookie);
@@ -482,6 +486,16 @@ try {
     $cookie = '';
     $response = $login($cookie, 'admin', 'OriginalPassword123!');
     expect($response['location'] === '/', 'Normal login must return to the home page.');
+    expect(!$response['persistent'], 'A normal login must end with the browser session.');
+    $cookie = '';
+    $page = $request('/?page=login', $cookie);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page['body'], $token);
+    $response = $request('/?action=login', $cookie, [
+        '_csrf' => $token[1], 'identifier' => 'email-link-admin', 'password' => 'OriginalPassword123!', 'remember' => '1',
+    ]);
+    expect($response['persistent'], 'A remembered login must set a persistent session cookie.');
+    expect($request('/?page=dashboard', $cookie)['persistent'], 'Each visit must renew a remembered login.');
+    expect($request('/?page=dashboard', $cookie)['status'] === 200, 'A remembered login must stay valid.');
     $cookie = '';
     $request('/?page=registrations', $cookie);
     $response = $login($cookie, 'trainer', 'OriginalPassword123!');

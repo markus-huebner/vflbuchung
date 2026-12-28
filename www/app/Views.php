@@ -839,6 +839,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
   <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
   <div class="mb-3"><label class="form-label" for="identifier">E-Mail oder Benutzername</label><input class="form-control" id="identifier" name="identifier" type="text" autocomplete="username" required></div>
   <div class="mb-3"><label class="form-label" for="password">Passwort</label><input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-check mb-3"><input class="form-check-input" id="remember" name="remember" type="checkbox" value="1"><label class="form-check-label" for="remember">Angemeldet bleiben</label></div>
   <button class="btn btn-success w-100" type="submit">Anmelden</button>
 </form>
 <a class="btn btn-outline-secondary w-100 mt-2" href="/">Zurück</a>
