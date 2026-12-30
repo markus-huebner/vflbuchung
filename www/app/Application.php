@@ -559,6 +559,7 @@ final class Application
                 $actor, $includeClosedRequests, $requestPage, 10, $focusRequest === false ? null : $focusRequest
             );
             $requestBaseUrl = ($_GET['page'] ?? '') === 'dashboard' ? '/?page=dashboard' : '/';
+            $assignedTeams = $this->teams->forUser((int) $actor['id']);
             echo json_encode([
                 'html' => Views::dashboard(
                     $actor,
@@ -575,7 +576,8 @@ final class Application
                     $this->bookings->changeRequests($actor, $includeClosedRequests),
                     in_array($actor['role'], ['admin', 'manager'], true)
                         ? $this->notifications->pendingMailCount()
-                        : 0
+                        : 0,
+                    $assignedTeams
                 ),
             ], JSON_THROW_ON_ERROR);
             return;
@@ -1341,6 +1343,17 @@ final class Application
                         $user, $includeClosedRequests, $requestPage, 10, $focusRequest === false ? null : $focusRequest
                     )
                     : ['items' => [], 'total' => 0, 'page' => 1, 'page_count' => 1, 'page_size' => 10];
+                $assignedTeams = $user !== null
+                    ? $this->teams->forUser((int) $user['id'])
+                    : [];
+                $dashboardView = $assignedTeams !== [] && ($_GET['dashboard_view'] ?? '') === 'teams'
+                    ? 'teams'
+                    : 'requests';
+                $teamPage = filter_var($_GET['team_page'] ?? 1, FILTER_VALIDATE_INT);
+                $teamPage = $teamPage === false || $teamPage < 1 ? 1 : $teamPage;
+                $teamListing = $dashboardView === 'teams'
+                    ? $this->bookings->teamAppointments($user, $teamPage, 10)
+                    : ['items' => [], 'total' => 0, 'page' => 1, 'page_count' => 1, 'page_size' => 10];
                 $pendingMailCount = $user !== null && in_array($user['role'], ['admin', 'manager'], true)
                     ? $this->notifications->pendingMailCount()
                     : 0;
@@ -1358,7 +1371,14 @@ final class Application
                     $requestBaseUrl,
                     $bookingTypes,
                     $user !== null ? $this->bookings->changeRequests($user, $includeClosedRequests) : [],
-                    $pendingMailCount
+                    $pendingMailCount,
+                    $assignedTeams,
+                    $teamListing['items'],
+                    $teamListing['page'],
+                    $teamListing['total'],
+                    $teamListing['page_count'],
+                    $teamListing['page_size'],
+                    $dashboardView
                 );
                 $clientData = [
                     'showAllRequests' => $includeClosedRequests,

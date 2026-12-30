@@ -867,7 +867,7 @@ function showEvent(event) {
       ownTextForm.elements.event_type.value = event.event_type;
       prepareBookingTeam(ownTextForm, event.team_name || '');
       ownTextForm.elements.team_id.required = Number(ownTextForm.dataset.teamCount) > 0
-        && Boolean(event.team_name) && ['training', 'match', 'bus'].includes(event.event_type);
+        && Boolean(event.team_name) && ['training', 'match', 'turnier', 'bus'].includes(event.event_type);
       ownTextForm.elements.combined_title.value = event.title || '';
       ownTextForm.elements.private_notes.value = event.private_notes || '';
       ownTextForm.elements.opponent.value = event.opponent || '';
@@ -1245,7 +1245,7 @@ function updateBookingFields() {
     teamChoice.hidden = false;
     bookingForm.elements.team_id.disabled = false;
     bookingForm.elements.team_id.required = bookingForm.dataset.userRole === 'trainer'
-      && Number(bookingForm.dataset.teamCount) > 0 && ['training', 'match', 'bus'].includes(eventType)
+      && Number(bookingForm.dataset.teamCount) > 0 && ['training', 'match', 'turnier', 'bus'].includes(eventType)
       && (!editing || Boolean((editingRequest || editingBooking)?.team_name));
     updateBookingTitleRequirement(bookingForm);
     bookingForm.querySelector('#booking-title-label').textContent = eventType === 'bus' ? 'Fahrtzweck' : 'Hinweis';
@@ -1707,7 +1707,7 @@ async function showLinkedBooking(occurrenceId) {
 
 async function refreshRequestDashboard() {
   const currentDashboard = document.querySelector('#request-dashboard');
-  if (!currentDashboard) return null;
+  if (!currentDashboard?.hasAttribute('data-request-dashboard')) return null;
 
   const url = new URL(window.location.href);
   url.searchParams.set('api', 'request-dashboard');

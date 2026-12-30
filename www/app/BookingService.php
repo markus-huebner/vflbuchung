@@ -197,7 +197,7 @@ final class BookingService
             ))
             : $teamService->all();
         $required = $actor['role'] === 'trainer' && $teams !== []
-            && in_array($data['event_type'] ?? '', ['training', 'match', 'bus'], true)
+            && in_array($data['event_type'] ?? '', ['training', 'match', 'turnier', 'bus'], true)
             && ($target === null || !empty($target['team_name']));
         if (!array_key_exists('team_id', $data)) {
             if ($target !== null || !$required) {
@@ -2056,6 +2056,60 @@ final class BookingService
                 $occurrenceId,
                 $details
             ),
+        ];
+    }
+
+    public function teamAppointments(array $actor, int $page = 1, int $pageSize = 10): array
+    {
+        $pageSize = max(1, min(50, $pageSize));
+        $count = $this->pdo->prepare(
+            "SELECT COUNT(DISTINCT o.id)
+             FROM user_teams ut
+             JOIN teams t ON t.id = ut.team_id
+             JOIN booking_occurrences o ON o.team_name = t.name
+             JOIN booking_resource_assignments a ON a.occurrence_id = o.id
+             WHERE ut.user_id = :user_id
+               AND a.status IN ('confirmed', 'pending')
+               AND o.status IN ('confirmed', 'pending')"
+        );
+        $count->execute(['user_id' => $actor['id']]);
+        $total = (int) $count->fetchColumn();
+        $pageCount = max(1, (int) ceil($total / $pageSize));
+        $page = min(max(1, $page), $pageCount);
+        $offset = ($page - 1) * $pageSize;
+
+        $statement = $this->pdo->prepare(
+            "SELECT o.id AS occurrence_id, o.group_id, o.team_name, o.event_type, o.title, o.opponent,
+                    o.starts_at, o.ends_at,
+                    CASE WHEN SUM(a.status = 'pending') > 0 OR o.status = 'pending'
+                         THEN 'pending' ELSE 'confirmed' END AS appointment_status,
+                    GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ') AS resource_names,
+                    MIN(rc.code) AS resource_type
+             FROM user_teams ut
+             JOIN teams t ON t.id = ut.team_id
+             JOIN booking_occurrences o ON o.team_name = t.name
+             JOIN booking_resource_assignments a ON a.occurrence_id = o.id
+             JOIN resources r ON r.id = a.resource_id
+             JOIN resource_categories rc ON rc.id = r.category_id
+             WHERE ut.user_id = :user_id
+               AND a.status IN ('confirmed', 'pending')
+               AND o.status IN ('confirmed', 'pending')
+             GROUP BY o.id, o.group_id, o.team_name, o.event_type, o.title, o.opponent,
+                      o.starts_at, o.ends_at, o.status
+             ORDER BY o.starts_at, o.id
+             LIMIT :page_size OFFSET :offset"
+        );
+        $statement->bindValue(':user_id', (int) $actor['id'], PDO::PARAM_INT);
+        $statement->bindValue(':page_size', $pageSize, PDO::PARAM_INT);
+        $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $statement->execute();
+
+        return [
+            'items' => $statement->fetchAll(),
+            'total' => $total,
+            'page' => $page,
+            'page_count' => $pageCount,
+            'page_size' => $pageSize,
         ];
     }
 

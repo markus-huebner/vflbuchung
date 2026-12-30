@@ -101,6 +101,20 @@ $query->execute([$result['occurrence_id']]);
 if ($query->fetchColumn() !== 'U17') {
     throw new RuntimeException('The selected team must be stored with the booking.');
 }
+$tournamentInput = array_replace($bookingInput, ['event_type' => 'turnier']);
+try {
+    $booking->create($tournamentInput, ['id' => $userId, 'role' => 'trainer']);
+    throw new LogicException('A tournament request without a team was accepted.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'Mannschaften')) {
+        throw $exception;
+    }
+}
+$tournament = $booking->create($tournamentInput + ['team_id' => (string) $firstId], ['id' => $userId, 'role' => 'trainer']);
+$query->execute([$tournament['occurrence_id']]);
+if ($query->fetchColumn() !== 'U19') {
+    throw new RuntimeException('Tournament requests must store their required team.');
+}
 $service->delete($secondId);
 if (count($service->forUser($userId)) !== 1) {
     throw new RuntimeException('Deleting a team must remove its assignments.');
@@ -145,6 +159,33 @@ $matchEvents = array_values(array_filter($events, static fn(array $event): bool 
 if (count($matchEvents) !== 2 || $matchEvents[0]['display_title'] !== 'Gegner') {
     throw new RuntimeException('The calendar must show the opponent even when the note is empty.');
 }
+$teamListing = $booking->teamAppointments(['id' => $userId], 1, 10);
+$listedOccurrences = array_map('intval', array_column($teamListing['items'], 'occurrence_id'));
+if (count(array_intersect(array_column($matchRows, 'id'), $listedOccurrences)) !== 2
+    || count(array_filter($teamListing['items'], static fn(array $item): bool => $item['appointment_status'] !== 'pending')) !== 0) {
+    throw new RuntimeException('Team appointments must include each pending request occurrence for assigned teams.');
+}
+$teamDashboard = Views::dashboard(
+    ['id' => $userId, 'role' => 'trainer'], [], 'csrf', '', true, false, 1, 0, 1, 10,
+    '/', [], 0, $service->forUser($userId), $teamListing['items'], $teamListing['page'],
+    $teamListing['total'], $teamListing['page_count'], $teamListing['page_size'], 'teams'
+);
+if (!str_contains($teamDashboard, 'Termine meiner Mannschaften')
+    || !str_contains($teamDashboard, 'dashboard_view=requests')
+    || !str_contains($teamDashboard, 'Gegner')) {
+    throw new RuntimeException('The team dashboard must show team appointments and a way back to requests.');
+}
+$requestsWithTeams = Views::dashboard(
+    ['id' => $userId, 'role' => 'trainer'], [], 'csrf', '', true, false, 1, 0, 1, 10,
+    '/', [], 0, $service->forUser($userId)
+);
+if (!str_contains($requestsWithTeams, 'dashboard_view=teams')) {
+    throw new RuntimeException('Users with assigned teams must be able to switch from requests to team appointments.');
+}
+$requestDashboardWithoutTeams = Views::dashboard(['id' => $userId, 'role' => 'trainer'], [], 'csrf');
+if (str_contains($requestDashboardWithoutTeams, 'Mannschaftstermine')) {
+    throw new RuntimeException('The team appointment view must be hidden when no teams are assigned.');
+}
 $details = $booking->editablePendingRequest($match['occurrence_id'], ['id' => $userId, 'role' => 'trainer']);
 $edit = array_replace($details, [
     'starts_at' => '2030-01-01T10:00', 'ends_at' => '2030-01-01T11:30',
@@ -171,6 +212,15 @@ $service->save(null, 'U15', true, [$userId]);
 $otherId = (int) array_values(array_filter($service->all(), static fn(array $team): bool => $team['name'] === 'U15'))[0]['id'];
 $service->save(null, 'U13', true, []);
 $unassignedId = (int) array_values(array_filter($service->all(), static fn(array $team): bool => $team['name'] === 'U13'))[0]['id'];
+$unassignedBooking = $booking->create(array_replace($bookingInput, [
+    'team_id' => $unassignedId,
+    'starts_at' => '2030-01-07T10:00',
+    'ends_at' => '2030-01-07T11:30',
+]), $admin);
+$teamListing = $booking->teamAppointments(['id' => $userId], 1, 50);
+if (in_array((int) $unassignedBooking['occurrence_id'], array_map('intval', array_column($teamListing['items'], 'occurrence_id')), true)) {
+    throw new RuntimeException('Appointments for teams not assigned to the user must not be listed.');
+}
 try {
     $booking->editPendingRequest($match['occurrence_id'], array_replace($edit, ['team_id' => (string) $unassignedId]), ['id' => $userId, 'role' => 'trainer'], false);
     throw new LogicException('An unassigned team was accepted.');
@@ -186,6 +236,14 @@ $booking->editPendingRequest($match['occurrence_id'], $edit, ['id' => $userId, '
 $staff = $booking->create(array_replace($bookingInput, [
     'team_id' => $firstId, 'title' => '',
 ]), $admin);
+$teamListing = $booking->teamAppointments(['id' => $userId], 1, 10);
+$staffAppointment = array_values(array_filter(
+    $teamListing['items'],
+    static fn(array $item): bool => (int) $item['occurrence_id'] === (int) $staff['occurrence_id']
+));
+if (count($staffAppointment) !== 1 || $staffAppointment[0]['appointment_status'] !== 'confirmed') {
+    throw new RuntimeException('Team appointments must also include confirmed bookings made by staff.');
+}
 $query->execute([$staff['occurrence_id']]);
 if ($query->fetchColumn() !== 'U19') {
     throw new RuntimeException('Staff must be able to select an active team.');

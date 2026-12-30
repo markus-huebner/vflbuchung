@@ -384,7 +384,14 @@ final class Views
         string $requestBaseUrl = '/',
         array $bookingTypes = [],
         array $changeRequests = [],
-        int $pendingMailCount = 0
+        int $pendingMailCount = 0,
+        array $assignedTeams = [],
+        array $teamAppointments = [],
+        int $teamPage = 1,
+        int $teamTotal = 0,
+        int $teamPageCount = 1,
+        int $teamPageSize = 10,
+        string $dashboardView = 'requests'
     ): string
     {
         $role = $user['role'] ?? '';
@@ -465,7 +472,14 @@ final class Views
                 $requestPageSize,
                 $requestBaseUrl,
                 $changeRequests,
-                $pendingMailCount
+                $pendingMailCount,
+                $assignedTeams,
+                $teamAppointments,
+                $teamPage,
+                $teamTotal,
+                $teamPageCount,
+                $teamPageSize,
+                $dashboardView
             )
             : '';
         $layoutClass = 'calendar-dashboard-layout' . ($dashboardAvailable ? ' has-dashboard' : '');
@@ -980,11 +994,24 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         int $requestPageSize = 10,
         string $requestBaseUrl = '/',
         array $changeRequests = [],
-        int $pendingMailCount = 0
+        int $pendingMailCount = 0,
+        array $assignedTeams = [],
+        array $teamAppointments = [],
+        int $teamPage = 1,
+        int $teamTotal = 0,
+        int $teamPageCount = 1,
+        int $teamPageSize = 10,
+        string $dashboardView = 'requests'
     ): string
     {
         if ($user === null) {
             return '';
+        }
+        if ($assignedTeams !== [] && $dashboardView === 'teams') {
+            return self::teamAppointmentsDashboard(
+                $teamAppointments, $assignedTeams, $teamPage, $teamTotal, $teamPageCount,
+                $teamPageSize, $requestBaseUrl
+            );
         }
 
         $staff = in_array($user['role'], ['admin', 'manager'], true);
@@ -1237,8 +1264,11 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             ? ''
             : 'Offene Buchungs- und Änderungsanfragen' . ($staff ? ' zur Freigabe.' : '.');
         $requestQueryPrefix = $requestBaseUrl . (str_contains($requestBaseUrl, '?') ? '&' : '?');
+        $requestViewUrl = $requestQueryPrefix . 'dashboard_view=requests';
+        $teamViewUrl = $requestQueryPrefix . 'dashboard_view=teams';
+        $requestQueryPrefix = $requestViewUrl . '&';
         $toggleUrl = $showAllRequests
-            ? $requestBaseUrl
+            ? $requestViewUrl
             : $requestQueryPrefix . 'requests=all';
         $toggleLabel = $showAllRequests ? 'Nur offene Anfragen' : 'Alle Anfragen anzeigen';
         $pagination = '';
@@ -1264,6 +1294,9 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 <div class="request-list-controls">' . $requestCreateButton . $manualDigestButton
             . '<a class="btn btn-sm btn-outline-secondary" href="' . Security::escape($toggleUrl) . '">'
             . $toggleLabel . '</a>'
+            . ($assignedTeams !== []
+                ? '<a class="btn btn-sm btn-outline-secondary" href="' . Security::escape($teamViewUrl) . '">Mannschaftstermine</a>'
+                : '')
             . ($requestTotal > 0
                 ? '<span class="small text-secondary">' . (($requestPage - 1) * $requestPageSize + 1)
                     . '–' . min($requestPage * $requestPageSize, $requestTotal) . ' von ' . $requestTotal . '</span>'
@@ -1273,6 +1306,81 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 ' . $changeSection . '
 ' . $pagination . '
 ' . ($embedded ? '' : '<p class="mt-3 mb-0"><a class="btn btn-outline-secondary" href="/">Belegungsplan</a></p>') . '</aside>';
+    }
+
+    private static function teamAppointmentsDashboard(
+        array $appointments,
+        array $assignedTeams,
+        int $page,
+        int $total,
+        int $pageCount,
+        int $pageSize,
+        string $baseUrl
+    ): string {
+        $queryPrefix = $baseUrl . (str_contains($baseUrl, '?') ? '&' : '?');
+        $requestUrl = $queryPrefix . 'dashboard_view=requests';
+        $teams = implode(', ', array_map(
+            static fn(array $team): string => (string) $team['name'],
+            $assignedTeams
+        ));
+        $rows = '';
+        foreach ($appointments as $appointment) {
+            $start = Recurrence::fromDatabase($appointment['starts_at'])
+                ->setTimezone(new \DateTimeZone('Europe/Berlin'));
+            $end = Recurrence::fromDatabase($appointment['ends_at'])
+                ->setTimezone(new \DateTimeZone('Europe/Berlin'));
+            $heading = implode(' / ', array_filter([
+                $appointment['team_name'] ?? '',
+                ($appointment['event_type'] ?? '') === 'match' ? ($appointment['opponent'] ?? '') : '',
+            ], static fn($value): bool => $value !== null && $value !== ''));
+            $title = implode("\n", array_filter(
+                [$heading, $appointment['title'] ?? ''],
+                static fn($value): bool => $value !== ''
+            ));
+            $status = in_array($appointment['appointment_status'] ?? '', ['pending', 'confirmed'], true)
+                ? $appointment['appointment_status']
+                : 'confirmed';
+            $resourceType = in_array($appointment['resource_type'] ?? '', ['pitch', 'bus', 'cabin'], true)
+                ? $appointment['resource_type']
+                : 'pitch';
+            $jump = ' data-dashboard-jump data-occurrence-id="' . (int) $appointment['occurrence_id'] . '"'
+                . ' data-resource-type="' . $resourceType . '"'
+                . ' data-status="' . $status . '"'
+                . ' data-start="' . Security::escape($start->format(DATE_ATOM)) . '"'
+                . ' title="Im Kalender anzeigen"';
+            $rows .= '<article class="request-row" data-group-id="' . (int) $appointment['group_id']
+                . '" data-occurrence-ids="' . (int) $appointment['occurrence_id'] . '">'
+                . '<button type="button" class="request-summary"' . $jump . '>'
+                . '<span class="visually-hidden">Im Kalender anzeigen: </span>'
+                . self::requestStatusIcon($status, self::statusLabel($status))
+                . '<span class="request-summary-text"><strong class="request-summary-title">'
+                . Security::escape($title) . '</strong><span class="request-summary-date">'
+                . Security::escape($start->format('d.m.Y H:i') . '–' . $end->format('H:i')
+                    . ' · ' . $appointment['resource_names'])
+                . '</span></span></button></article>';
+        }
+
+        $pagination = $pageCount <= 1 ? '' : '<nav class="request-pagination" aria-label="Seitennavigation Mannschaftstermine">'
+            . '<a class="btn btn-sm btn-outline-secondary' . ($page <= 1 ? ' disabled' : '')
+            . '" href="' . Security::escape($queryPrefix . 'dashboard_view=teams&team_page=' . max(1, $page - 1))
+            . '"' . ($page <= 1 ? ' aria-disabled="true" tabindex="-1"' : '') . '>Zurück</a>'
+            . '<span aria-live="polite">Seite ' . $page . ' von ' . $pageCount . '</span>'
+            . '<a class="btn btn-sm btn-outline-secondary' . ($page >= $pageCount ? ' disabled' : '')
+            . '" href="' . Security::escape($queryPrefix . 'dashboard_view=teams&team_page=' . min($pageCount, $page + 1))
+            . '"' . ($page >= $pageCount ? ' aria-disabled="true" tabindex="-1"' : '') . '>Weiter</a></nav>';
+
+        return '<aside id="request-dashboard" class="panel-card calendar-dashboard-panel p-3">'
+            . '<h2 class="h4">Termine meiner Mannschaften</h2>'
+            . '<p class="text-secondary">Mannschaften: ' . Security::escape($teams) . '</p>'
+            . '<div class="request-list-controls"><a class="btn btn-sm btn-outline-secondary" href="'
+            . Security::escape($requestUrl) . '">Buchungsanfragen</a>'
+            . ($total > 0
+                ? '<span class="small text-secondary">' . (($page - 1) * $pageSize + 1)
+                    . '–' . min($page * $pageSize, $total) . ' von ' . $total . '</span>'
+                : '')
+            . '</div><div id="request-list">'
+            . ($rows !== '' ? $rows : '<p class="mb-0">Für deine Mannschaften sind keine Termine vorhanden.</p>')
+            . '</div>' . $pagination . '</aside>';
     }
 
     private static function teamChoices(array $teams, array $selected, string $prefix): string
