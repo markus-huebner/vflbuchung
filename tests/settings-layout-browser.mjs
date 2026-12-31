@@ -23,6 +23,19 @@ $registration = ['id' => 3, 'name' => 'Ben Test',
     'email' => 'ben@example.test', 'username' => 'ben', 'requested_role' => 'trainer'];
 $type = ['code' => 'training', 'name' => 'Training', 'color' => 'green-medium',
     'is_active' => 1, 'trainer_requestable' => 1];
+$settings = ['duration_default' => 90, 'duration_match' => 150, 'duration_turnier' => 240,
+    'duration_bus' => 300, 'game_offset' => 30, 'spielplus_contact_name' => 'Anna',
+    'spielplus_contact_email' => 'anna@example.test', 'import_young' => 90, 'import_other' => 120,
+    'import_warmup' => 60, 'digest_time' => '16:00', 'urgency_hours' => 48, 'retention_days' => 180,
+    'view' => 'day', 'start_hour' => 10, 'end_hour' => 21];
+$settingsAreas = [];
+foreach (['booking', 'spielplus', 'notifications', 'calendar'] as $group) {
+    $settingsAreas[$group] = App\\Views::settingsLayout($group,
+        App\\Views::functionalSettings($group, $settings, 'csrf',
+            $group === 'booking' ? ['external' => 'Extern'] : [], ['external' => 105]));
+}
+$settingsAreas['system'] = App\\Views::settingsLayout('system', App\\Views::systemSettings(
+    App\\Config::fromEnvironment('/dev/null', '/dev/null'), [], 'csrf'));
 echo json_encode([
     'resource' => App\\Views::resources([$resource], [['code' => 'pitch', 'name' => 'Platz']], 'csrf', '', '', 'pitch'),
     'user' => App\\Views::users([$user, $user2], 'csrf', 1),
@@ -31,6 +44,7 @@ echo json_encode([
     'emptyUsers' => App\\Views::users([], 'csrf', 1),
     'registration' => App\\Views::registrations([$registration], 'csrf', 'admin'),
     'booking' => App\\Views::bookingTypes([$type], 'csrf'),
+    'settingsAreas' => $settingsAreas,
 ], JSON_THROW_ON_ERROR);
 `;
 const fixtures = JSON.parse(execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r', php], { encoding: 'utf8' }));
@@ -125,6 +139,36 @@ try {
       if (row.count === 3) assert.ok(Math.abs(row.right - row.actionRight) < 1, `${context}: actions must align right`);
     }
   };
+  for (const width of [320, 700, 701, 1200]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width <= 700 });
+    for (const [group, content] of Object.entries(fixtures.settingsAreas)) {
+      await command('Page.setDocumentContent', {
+        frameId: frameTree.frame.id,
+        html: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><main class="page-shell">${content}</main>`,
+      });
+      const layout = await evaluate(`(() => {
+        const nav = document.querySelector('.settings-layout-nav');
+        const content = document.querySelector('.settings-layout-content');
+        const links = [...nav.querySelectorAll('a')];
+        const navRect = nav.getBoundingClientRect();
+        const contentRect = content.getBoundingClientRect();
+        const inputs = [...content.querySelectorAll('input:not([type="hidden"]), select')]
+          .map(input => input.getBoundingClientRect()).filter(rect => rect.width > 0);
+        return { overflow: document.documentElement.scrollWidth > innerWidth,
+          left: navRect.right <= contentRect.left, above: navRect.bottom <= contentRect.top,
+          count: links.length, active: nav.querySelector('[aria-current="page"]').textContent,
+          oneColumn: inputs.length > 0 && inputs.every((rect, index) => index === 0 || rect.top >= inputs[index - 1].bottom),
+          usable: links.every(link => { const r = link.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth; }) };
+      })()`);
+      assert.equal(layout.overflow, false, `${width}px: settings must fit the viewport`);
+      assert.equal(width <= 700 ? layout.above : layout.left, true, `${width}px: settings navigation placement`);
+      assert.equal(layout.count, 5);
+      assert.equal(layout.active, { booking: 'Buchungen', spielplus: 'SpielPlus', notifications: 'Benachrichtigungen',
+        calendar: 'Kalender', system: 'Systemeinstellungen' }[group]);
+      assert.equal(layout.usable, true);
+      assert.equal(layout.oneColumn, true, `${width}px ${group}: fields must be arranged in one column`);
+    }
+  }
   const selectors = {
     resource: '.resource-actions-cell',
     user: '.user-actions-cell',

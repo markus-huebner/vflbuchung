@@ -51,15 +51,8 @@ final class Views
                     . '<button type="button" data-delete-period-open>Termine löschen</button>'
                     . '</section>'
                     . ($user['role'] === 'admin'
-                        ? '<details class="settings-submenu"><summary>Einstellungen</summary>'
-                            . '<div class="settings-submenu-items">'
-                            . '<a href="/?page=functional-settings&amp;group=booking">Buchungen</a>'
-                            . '<a href="/?page=functional-settings&amp;group=spielplus">SpielPlus</a>'
-                            . '<a href="/?page=functional-settings&amp;group=notifications">Benachrichtigungen</a>'
-                            . '<a href="/?page=functional-settings&amp;group=calendar">Kalender</a>'
-                            . '<a href="/?page=system-settings">Systemeinstellungen</a>'
-                            . '</div></details>'
-                        : '')
+                        ? '<section aria-label="Einstellungen"><a href="/?page=functional-settings&amp;group=booking">'
+                            . 'Einstellungen</a></section>' : '')
                     . '</div></details>';
             }
             $nav .= '</div>';
@@ -2051,6 +2044,23 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '</form></section>';
     }
 
+    public static function settingsLayout(string $active, string $content): string
+    {
+        $links = [
+            'booking' => ['Buchungen', '/?page=functional-settings&group=booking'],
+            'spielplus' => ['SpielPlus', '/?page=functional-settings&group=spielplus'],
+            'notifications' => ['Benachrichtigungen', '/?page=functional-settings&group=notifications'],
+            'calendar' => ['Kalender', '/?page=functional-settings&group=calendar'],
+            'system' => ['Systemeinstellungen', '/?page=system-settings'],
+        ];
+        $html = '<div class="settings-layout"><nav class="settings-layout-nav panel-card" aria-label="Einstellungsbereiche">';
+        foreach ($links as $key => [$label, $url]) {
+            $html .= '<a href="' . Security::escape($url) . '"'
+                . ($key === $active ? ' aria-current="page"' : '') . '>' . Security::escape($label) . '</a>';
+        }
+        return $html . '</nav><div class="settings-layout-content">' . $content . '</div></div>';
+    }
+
     public static function functionalSettings(
         string $group, array $values, string $csrf, array $customTypes = [], array $durations = []
     ): string
@@ -2117,7 +2127,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 [$label, $min] = $field;
                 $max = $field[2] ?? null;
                 $value = (string) $values[$key];
-                $html .= '<div class="' . ($groupTitle !== '' ? 'col-12 col-md-6' : 'mb-3')
+                $html .= '<div class="' . ($groupTitle !== '' ? 'col-12' : 'mb-3')
                     . '"><label class="form-label" for="setting-' . $key . '">'
                     . Security::escape($label) . '</label>';
                 if ($key === 'view') {
@@ -2150,7 +2160,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             }
             if ($groupTitle === 'Buchungsdauern') {
                 foreach ($customTypes as $code => $name) {
-                    $html .= '<div class="col-12 col-md-6"><label class="form-label" for="setting-duration-'
+                    $html .= '<div class="col-12"><label class="form-label" for="setting-duration-'
                         . Security::escape((string) $code) . '">Dauer für ' . Security::escape($name)
                         . ' (Minuten)</label><input class="form-control" id="setting-duration-'
                         . Security::escape((string) $code)
@@ -2251,7 +2261,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<button class="btn btn-success" type="submit">Anwendungseinstellungen speichern</button>'
             . '</form></section>'
             . '<section class="panel-card p-4 mb-4"><h2 class="h4">Verbindungen</h2>'
-            . '<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-primary" type="button" data-system-settings-open="system-database-dialog">Datenbankverbindung bearbeiten</button>'
+            . '<div class="d-flex flex-column align-items-start gap-2"><button class="btn btn-outline-primary" type="button" data-system-settings-open="system-database-dialog">Datenbankverbindung bearbeiten</button>'
             . '<button class="btn btn-outline-primary" type="button" data-system-settings-open="system-mail-dialog">E-Mail-Einstellungen bearbeiten</button></div></section>'
             . self::databaseMigrations($migrationStatus, $csrf)
             . $databaseDialog . $mailDialog;

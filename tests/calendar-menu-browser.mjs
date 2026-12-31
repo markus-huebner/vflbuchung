@@ -228,28 +228,23 @@ try {
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu a')).map(link => link.getAttribute('href'))`),
         role === 'admin'
-          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=teams', '/?page=booking-types', '/?page=spielplus', '/?page=booking-mails', '/?page=functional-settings&group=booking', '/?page=functional-settings&group=spielplus', '/?page=functional-settings&group=notifications', '/?page=functional-settings&group=calendar', '/?page=system-settings']
+          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=teams', '/?page=booking-types', '/?page=spielplus', '/?page=booking-mails', '/?page=functional-settings&group=booking']
           : ['/?page=registrations', '/?page=teams', '/?page=spielplus', '/?page=booking-mails'],
       );
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu section h2')).map(heading => heading.textContent)`),
         ['Benutzer', 'Ressourcen', 'Termine'],
       );
-      assert.equal(await evaluate(`document.querySelector('#settings-menu .user-actions-menu-items').lastElementChild.matches('.settings-submenu')`), role === 'admin');
+      assert.equal(await evaluate(`document.querySelector('#settings-menu .user-actions-menu-items').lastElementChild.matches('section[aria-label="Einstellungen"]')`), role === 'admin');
       if (role === 'admin') {
-        assert.equal(await evaluate(`document.querySelector('#settings-menu .settings-submenu > summary').textContent.trim()`), 'Einstellungen');
-        assert.equal(await evaluate(`document.querySelector('#settings-menu .settings-submenu').open`), false);
-        await evaluate(`document.querySelector('#settings-menu .settings-submenu > summary').click()`);
-        await waitFor(`document.querySelector('#settings-menu .settings-submenu').open`);
+        assert.equal(await evaluate(`(() => {
+          const section = document.querySelector('#settings-menu section[aria-label="Einstellungen"]');
+          return section.querySelectorAll('a').length === 1 && parseFloat(getComputedStyle(section).borderTopWidth) > 0;
+        })()`), true);
       }
       assert.equal(await evaluate(`!!document.querySelector('#settings-resources + a ~ a[href="/?page=booking-types"]')`), role === 'admin');
       assert.equal(await evaluate(`document.querySelector('#settings-menu [data-delete-period-open]') !== null`), true);
       assert.equal(await evaluate(`(() => { const r=document.querySelector('#settings-menu .user-actions-menu-items').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth; })()`), true);
-      if (role === 'admin') {
-        // The submenu keeps its native state; collapse it for the next check on this page.
-        await evaluate(`document.querySelector('#settings-menu .settings-submenu > summary').click()`);
-        await waitFor(`!document.querySelector('#settings-menu .settings-submenu').open`);
-      }
       await evaluate(`document.querySelector('#settings-menu > summary').focus()`);
       await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
       await waitFor(`!document.querySelector('#settings-menu').open`);

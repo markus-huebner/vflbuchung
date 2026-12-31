@@ -1598,12 +1598,12 @@ final class Application
                 $this->requireRole(['admin']);
                 $settingsInput = $_SESSION['_system_settings_input'] ?? [];
                 unset($_SESSION['_system_settings_input']);
-                $content = Views::systemSettings(
+                $content = Views::settingsLayout('system', Views::systemSettings(
                     $this->config,
                     $this->databaseSetup->migrationStatus(),
                     $this->csrf,
                     is_array($settingsInput) ? $settingsInput : []
-                );
+                ));
                 break;
 
             case 'functional-settings':
@@ -1625,10 +1625,10 @@ final class Application
                         $input['durations'], static fn($value): bool => is_string($value)
                     ));
                 }
-                $content = Views::functionalSettings(
+                $content = Views::settingsLayout($group, Views::functionalSettings(
                     $group, $values, $this->csrf,
                     $group === 'booking' ? $functionalSettings->customBookingTypes() : [], $durations
-                );
+                ));
                 break;
 
             default:

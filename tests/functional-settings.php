@@ -34,7 +34,9 @@ if (($argv[1] ?? '') === '--settings-route') {
     $_SERVER['REQUEST_METHOD'] = $request['method'];
     $_GET = $request['method'] === 'POST'
         ? ['action' => 'functional-settings-save']
-        : ['page' => 'functional-settings', 'group' => $request['group']];
+        : ($request['group'] === 'system'
+            ? ['page' => 'system-settings']
+            : ['page' => 'functional-settings', 'group' => $request['group']]);
     $_POST = $request['data'] + ['_csrf' => Security::csrfToken()];
     ob_start();
     register_shutdown_function(static function (): void {
@@ -80,8 +82,9 @@ foreach ([
 ] as [$pageXPath, $legend, $names]) {
     foreach ($names as $name) {
         checkSettings($pageXPath->query('//fieldset[legend="' . $legend . '"]//*[@name="' . $name . '"]'
-            . '/ancestor::div[contains(concat(" ", normalize-space(@class), " "), " col-md-6 ")]')->length === 1,
-            "Setting $name must appear in its responsive $legend group.");
+            . '/ancestor::div[contains(concat(" ", normalize-space(@class), " "), " col-12 ")'
+            . ' and not(contains(concat(" ", normalize-space(@class), " "), " col-md-6 "))]')->length === 1,
+            "Setting $name must appear in a full-width $legend row.");
     }
 }
 checkSettings($xpath->query('//*[@name="import_young" or @name="spielplus_contact_name"]')->length === 0
@@ -213,10 +216,19 @@ $route = static function (string $method, string $group, int $userId, array $dat
     checkSettings(proc_close($process) === 0, 'Settings route failed: ' . $error);
     return json_decode($output, true, 512, JSON_THROW_ON_ERROR);
 };
-foreach (['booking', 'spielplus'] as $group) {
+foreach (['booking', 'spielplus', 'notifications', 'calendar', 'system'] as $group) {
     $page = $route('GET', $group, $adminId);
-    checkSettings(str_contains($page['html'], 'name="group" value="' . $group . '"'),
-        'Admins must be able to open each settings page.');
+    $document = new DOMDocument();
+    $document->loadHTML('<?xml encoding="UTF-8">' . $page['html'], LIBXML_NOERROR | LIBXML_NOWARNING);
+    $pageXPath = new DOMXPath($document);
+    $url = $group === 'system' ? '/?page=system-settings' : '/?page=functional-settings&group=' . $group;
+    checkSettings($pageXPath->query('//nav[@aria-label="Einstellungsbereiche"]/a')->length === 5
+        && $pageXPath->query('//nav[@aria-label="Einstellungsbereiche"]/a[@aria-current="page"][@href="' . $url . '"]')->length === 1,
+        'Each settings area must show all navigation links and identify the current area.');
+    checkSettings($group === 'system'
+        ? str_contains($page['html'], 'action=system-settings-save')
+        : str_contains($page['html'], 'name="group" value="' . $group . '"'),
+        'Admins must be able to open each settings area.');
     checkSettings($route('GET', $group, $recipient['id'])['status'] === 403,
         'Managers must not access the settings pages.');
 }
