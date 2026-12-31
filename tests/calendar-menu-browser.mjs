@@ -490,12 +490,13 @@ try {
             const gamePickerReady = gameStart.type === 'text'
               && gamePicker?.querySelector('[data-time-picker-trigger]')?.getAttribute('aria-controls') === 'game-start-time-menu'
               && gamePicker?.querySelector('[role="menu"]')?.children.length === 52;
+            const occupied = () => [form.elements.starts_at.value.slice(11), form.elements.ends_at.value.slice(11)];
             gameStart.value = '09:45';
             gameStart.dispatchEvent(new Event('input', { bubbles: true }));
-            const beforeRangeInvalid = !gameStart.validity.valid;
+            const movedEarlier = occupied();
             gameStart.value = '13:30';
             gameStart.dispatchEvent(new Event('input', { bubbles: true }));
-            const endBoundaryInvalid = !gameStart.validity.valid;
+            const movedLater = occupied();
             gameStart.value = '10:45';
             gameStart.dispatchEvent(new Event('input', { bubbles: true }));
             startTime.value = '11:00';
@@ -505,11 +506,11 @@ try {
             const tournamentDuration = setType('turnier');
             const busDuration = setType('bus');
             const trainingDuration = setType('training');
-            return [matchDuration, matchField, gamePickerReady, beforeRangeInvalid, endBoundaryInvalid,
+            return [matchDuration, matchField, gamePickerReady, movedEarlier, movedLater,
               shiftedGameStart, shiftedRangeValid, tournamentDuration, busDuration, trainingDuration];
           })()`);
-          assert.deepEqual(bookingDefaults, [150, ['10:30', true, true, 'Anstoß'], true, true, true,
-            '11:45', true, 240, 300, 90]);
+          assert.deepEqual(bookingDefaults, [150, ['10:30', true, true, 'Anstoß'], true,
+            ['09:15', '11:45'], ['13:00', '15:30'],             '10:45', false, 240, 300, 90]);
           const firstTimeColumn = await evaluate(`(() => {
             const form = document.querySelector('#booking-form');
             const type = form.elements.event_type;

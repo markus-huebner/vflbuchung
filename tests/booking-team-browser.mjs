@@ -219,6 +219,33 @@ try {
       card.click();
       document.querySelector('[data-edit-event]').click();
       await waitFor(() => document.querySelector('#booking-dialog').open);
+      const times = () => [form.elements.starts_at.value.slice(11), form.elements.ends_at.value.slice(11)];
+      const kickoff = value => {
+        form.elements.game_start_time.value = value;
+        form.elements.game_start_time.dispatchEvent(new Event('input', { bubbles: true }));
+        form.elements.game_start_time.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const editTimes = times();
+      kickoff('11:30');
+      const shiftedEditTimes = times();
+      kickoff('10:30');
+      document.querySelector('#booking-dialog').close();
+      document.querySelector('[data-booking-option][data-resource-mode="pitch"]').click();
+      form.elements.event_type.value = 'match';
+      form.elements.event_type.dispatchEvent(new Event('change', { bubbles: true }));
+      const startTime = form.querySelector('[data-booking-time="start"]');
+      startTime.value = '10:00';
+      startTime.dispatchEvent(new Event('change', { bubbles: true }));
+      kickoff('10:30');
+      startTime.value = '10:00';
+      startTime.dispatchEvent(new Event('change', { bubbles: true }));
+      const createTimes = times();
+      kickoff('14:00');
+      const shiftedCreateTimes = times();
+      document.querySelector('#booking-dialog').close();
+      card.click();
+      document.querySelector('[data-edit-event]').click();
+      await waitFor(() => document.querySelector('#booking-dialog').open);
       const selectedTeam = form.elements.team_id.value;
       const editNote = form.elements.combined_title.value;
       const teamVisible = !form.querySelector('[data-booking-team]').hidden;
@@ -234,6 +261,7 @@ try {
       await waitFor(() => window.dashboardRefreshes);
       return {
         displayed, createState, selectedTeam, editNote, teamVisible,
+        kickoff: { editTimes, shiftedEditTimes, createTimes, shiftedCreateTimes },
         sameRow: categoryRect.top === teamRect.top && teamRect.top === opponentRect.top,
         fits: document.querySelector('#booking-dialog').getBoundingClientRect().right <= innerWidth,
         saved: { team: savedBooking.team_id, opponent: savedBooking.opponent, title: savedBooking.title },
@@ -241,6 +269,10 @@ try {
       };
     })()`);
     assert.equal(result.displayed, 'U19 / Gäste\nHinweis');
+    assert.deepEqual(result.kickoff, {
+      editTimes: ['10:00', '11:30'], shiftedEditTimes: ['11:00', '12:30'],
+      createTimes: ['10:00', '12:30'], shiftedCreateTimes: ['13:30', '16:00'],
+    });
     assert.deepEqual(result.createState, { opponentRequired: false, noteRequired: false, visible: true });
     assert.equal(result.selectedTeam, '1');
     assert.equal(result.editNote, 'Hinweis');

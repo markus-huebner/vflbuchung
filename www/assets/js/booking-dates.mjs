@@ -42,7 +42,38 @@ export function initBookingDates(form) {
   };
   const gameStartTime = form.elements.game_start_time;
   let duration = DEFAULT_DURATION;
-  let previousStartTime = fields.start.time.value;
+  let previousGameStartTime = '';
+  const isTime = value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  const toMinutes = value => {
+    const [hours, minutes] = value.split(':').map(Number);
+    return hours * 60 + minutes;
+  };
+
+  // Keeps the reference value in step when the kickoff was set programmatically.
+  function rememberGameStartTime() {
+    if (gameStartTime) previousGameStartTime = isTime(gameStartTime.value) ? gameStartTime.value : '';
+  }
+
+  function gameStartTimeChanged() {
+    const current = gameStartTime.value;
+    if (!isTime(current)) return;
+    const previous = previousGameStartTime;
+    previousGameStartTime = current;
+    if (!previous || form.elements.event_type?.value !== 'match') return;
+    // Take the shorter way around midnight.
+    const shift = ((toMinutes(current) - toMinutes(previous) + 2160) % 1440) - 720;
+    const { start, end } = sync();
+    if (!shift || !start || !end) return;
+    // A kickoff outside the booking is being corrected, so the booking stays put.
+    const offset = (toMinutes(previous) - toMinutes(start.slice(11)) + 1440) % 1440;
+    if (offset * 60 * 1000 >= timestamp(end) - timestamp(start)) return;
+    const shiftedStart = shiftDateTime(start, shift * 60 * 1000);
+    const shiftedEnd = shiftDateTime(end, shift * 60 * 1000);
+    if (shiftedStart.slice(0, 10) !== shiftedEnd.slice(0, 10)) multiDay.checked = true;
+    write('start', shiftedStart);
+    write('end', shiftedEnd);
+    sync();
+  }
 
   function read(part) {
     const time = fields[part].time;
@@ -94,25 +125,6 @@ export function initBookingDates(form) {
     sync();
   }
 
-  function startTimeChanged() {
-    const currentStartTime = fields.start.time.value;
-    const validTime = value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
-    if (gameStartTime && form.elements.event_type?.value === 'match'
-      && validTime(previousStartTime) && validTime(currentStartTime) && gameStartTime.value) {
-      const minutes = value => {
-        const [hours, mins] = value.split(':').map(Number);
-        return hours * 60 + mins;
-      };
-      const shift = minutes(currentStartTime) - minutes(previousStartTime);
-      if (shift !== 0 && validTime(gameStartTime.value)) {
-        const shifted = (minutes(gameStartTime.value) + shift + 1440) % 1440;
-        gameStartTime.value = `${String(Math.floor(shifted / 60)).padStart(2, '0')}:${String(shifted % 60).padStart(2, '0')}`;
-      }
-    }
-    if (validTime(currentStartTime)) previousStartTime = currentStartTime;
-    startChanged();
-  }
-
   function setRange(start, end, defaultDuration = DEFAULT_DURATION) {
     const explicitEnd = Boolean(end);
     end ||= shiftDateTime(start, defaultDuration);
@@ -120,7 +132,7 @@ export function initBookingDates(form) {
     write('end', end);
     multiDay.checked = explicitEnd && end.slice(0, 10) !== start.slice(0, 10);
     duration = defaultDuration;
-    previousStartTime = fields.start.time.value;
+    rememberGameStartTime();
     rememberDuration();
   }
 
@@ -138,8 +150,9 @@ export function initBookingDates(form) {
       if (!multiDay.checked) endDate.value = date.value;
       sync();
     });
-    fields.start.time.addEventListener(event, startTimeChanged);
+    fields.start.time.addEventListener(event, startChanged);
     fields.end.time.addEventListener(event, rememberDuration);
+    gameStartTime?.addEventListener(event, gameStartTimeChanged);
   }
 
   if (fields.start.combined.value && fields.end.combined.value) {
@@ -147,6 +160,8 @@ export function initBookingDates(form) {
   } else {
     sync();
   }
+
+  rememberGameStartTime();
 
   return { setRange, setDefaultDuration };
 }

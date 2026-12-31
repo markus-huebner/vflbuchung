@@ -26,7 +26,7 @@ Fülle die Felder aus:
 - **Mannschaft:** Wähle eine deiner aktiven Mannschaften aus.
 - **Gegner:** Bei Spielen optional.
 - **Hinweis:** optional, wenn eine Mannschaft ausgewählt ist; andernfalls erforderlich.
-- **Datum**, **Beginn** und **Ende:** Bei Spielen wird zusätzlich der verpflichtende **Anstoß** erfasst. Er muss innerhalb des gebuchten Zeitraums liegen und wird bei einer Verschiebung des Beginns entsprechend mitverschoben. Die Dauer ist für Training standardmäßig 90 Minuten, für Spiele 2,5 Stunden und für Turniere 4 Stunden. Für eine mehrtägige Belegung aktiviere **mehrtägig** und gib das **Enddatum** an.
+- **Datum**, **Beginn** und **Ende:** Bei Spielen wird zusätzlich der verpflichtende **Anstoß** erfasst. Er muss innerhalb des gebuchten Zeitraums liegen. Änderst du den Anstoß, verschieben sich Beginn und Ende mit; änderst du den Beginn, bleibt der Anstoß stehen. Die Dauer ist für Training standardmäßig 90 Minuten, für Spiele 2,5 Stunden und für Turniere 4 Stunden. Für eine mehrtägige Belegung aktiviere **mehrtägig** und gib das **Enddatum** an.
 - **Plätze:** Wähle mindestens einen vorhandenen Platz. Als Trainer kannst du keine freien Platznamen eingeben.
 - **Wiederholung:** optional täglich, wöchentlich, monatlich oder jährlich. Lege Intervall und Ende fest. Das Serienenddatum wird bei Beginn vor dem 1. August mit dem 31. Juli, sonst mit dem 31. Dezember desselben Jahres vorbelegt und kann geändert werden. Eine Serie kann bis zu 5.000 Termine enthalten.
 - **Interne Notiz:** optional; sie ist nur für angemeldete Benutzer sichtbar.

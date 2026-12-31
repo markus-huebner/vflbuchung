@@ -13,7 +13,7 @@ import {
   eventDaySegment,
   layoutDayEvents,
 } from './calendar-layout.mjs';
-import { initTimePicker, TIME_PICKER_STEP } from './time-picker.mjs';
+import { initTimePicker } from './time-picker.mjs';
 import { createSuggestionPicker } from './suggestion-picker.mjs';
 import { calendarCabins, calendarPitches, sortCabins } from './cabin-resources.mjs';
 import { initUserSearch } from './user-search.mjs';
@@ -1287,6 +1287,8 @@ function updateBookingFields() {
         bookingForm.querySelector('[data-booking-time="start"]').value,
         bookingSettings.game_offset ?? 30,
       );
+      // Tells the date fields the new reference for later kickoff changes.
+      gameStartTime.dispatchEvent?.(new Event('change'));
     }
     syncGameStartTimeValidity();
   }
@@ -2341,10 +2343,8 @@ function initControls() {
       bookingForm.elements.event_type.value = button.dataset.eventType;
       bookingForm.elements.resource_mode.value = button.dataset.resourceMode;
       setCombinedTitle(bookingForm, '');
-      const start = new Date();
-      start.setMinutes(Math.ceil(start.getMinutes() / TIME_PICKER_STEP) * TIME_PICKER_STEP, 0, 0);
       bookingDates.setRange(
-        `${localDate(state.date)}T${berlinDateTimeInput(start).split('T')[1]}`,
+        `${localDate(state.date)}T16:00`,
         undefined,
         bookingDefaultDuration(button.dataset.eventType, bookingSettings, app.bookingDurations),
       );

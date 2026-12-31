@@ -67,6 +67,34 @@ test('new bookings default to 90 minutes and populate separate date/time fields'
   assert.equal(form.elements.ends_at.value, '2026-10-24T16:30');
 });
 
+test('changing the kickoff moves start and end of a match by the same amount', () => {
+  const { fields, form, dates, change } = fixture();
+  fields.eventType.value = 'match';
+  fields.gameStartTime.value = '15:30';
+  dates.setRange('2026-10-24T15:00', '2026-10-24T17:30');
+
+  change('gameStartTime', '14:00', 'change');
+  assert.equal(form.elements.starts_at.value, '2026-10-24T13:30');
+  assert.equal(form.elements.ends_at.value, '2026-10-24T16:00');
+
+  change('startTime', '18:00');
+  assert.equal(fields.gameStartTime.value, '14:00');
+  assert.equal(form.elements.ends_at.value, '2026-10-24T20:30');
+
+  // Correcting a kickoff outside the booking leaves the booking where it is.
+  change('gameStartTime', '18:30');
+  assert.equal(form.elements.starts_at.value, '2026-10-24T18:00');
+  change('gameStartTime', '22:30');
+  assert.equal(form.elements.starts_at.value, '2026-10-24T22:00');
+  assert.equal(form.elements.ends_at.value, '2026-10-25T00:30');
+  assert.equal(fields.multiDay.checked, true);
+  assert.equal(fields.endTime.validationMessage, '');
+
+  fields.eventType.value = 'training';
+  change('gameStartTime', '10:00');
+  assert.equal(form.elements.starts_at.value, '2026-10-24T22:00');
+});
+
 test('booking types use the requested default durations', () => {
   assert.equal(bookingDefaultDuration('training'), 90 * 60 * 1000);
   assert.equal(bookingDefaultDuration('match'), 150 * 60 * 1000);
@@ -229,14 +257,14 @@ test('input followed by change does not apply the time shift twice', () => {
   assert.equal(form.elements.ends_at.value, '2026-10-24T17:30');
 });
 
-test('moving a game booking start shifts its manually selected game time by the same amount once', () => {
+test('moving a game booking start moves the end but keeps the game time', () => {
   const { fields, change, dates } = fixture('2026-10-24T10:00', '2026-10-24T12:30');
   fields.eventType.value = 'match';
   fields.gameStartTime.value = '10:45';
   dates.setRange('2026-10-24T10:00', '2026-10-24T12:30');
   change('startTime', '11:00');
   change('startTime', '11:00', 'change');
-  assert.equal(fields.gameStartTime.value, '11:45');
+  assert.equal(fields.gameStartTime.value, '10:45');
   assert.equal(fields.endTime.value, '13:30');
 });
 
