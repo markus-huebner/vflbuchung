@@ -409,6 +409,56 @@ test('creation and request edits also close after saving', async () => {
   }
 });
 
+test('staff match saves ask about SpielPlus with the selected team defaults', async () => {
+  const submit = { hidden: false, disabled: false };
+  const create = { checked: false };
+  const referee = { checked: false };
+  const prompt = { hidden: true };
+  const form = {
+    dataset: { userRole: 'manager', saved: '' },
+    elements: {
+      combined_title: { value: 'U12' },
+      event_type: { value: 'match' },
+      resource_mode: { value: 'pitch' },
+      opponent: { value: 'FC Beispiel' },
+      team_name: { value: 'U12' },
+      team_id: { value: '3' },
+      game_start_time: { value: '10:30' },
+    },
+    reportValidity: () => true,
+    querySelectorAll: () => [],
+    querySelector(selector) {
+      return ({
+        '[data-booking-submit]': submit,
+        '.pitch-row': {},
+        '[data-spielplus-create]': create,
+        '[data-spielplus-referee]': referee,
+        '[data-spielplus-confirm]': prompt,
+        '[data-request-approve]': null,
+        '[data-spielplus-continue]': { focus() {} },
+      })[selector] ?? null;
+    },
+  };
+  const context = vm.createContext({
+    bookingForm: form,
+    editingBooking: null,
+    editingRequest: null,
+    app: {
+      bookingSettings: { spielplus_contact_email: 'spielplus@example.test' },
+      spielplusTeams: [{ id: 3, name: 'U12', spielplus_matches: true, official_referee: false }],
+    },
+    validateRequiredNonWhitespace() {},
+    syncBookingText() {},
+    bookingError() {},
+  });
+  vm.runInContext(`${submitBookingSource}; submitBooking`, context);
+  await context.submitBooking({ preventDefault() {} });
+  assert.equal(prompt.hidden, false);
+  assert.equal(submit.hidden, true);
+  assert.equal(create.checked, true);
+  assert.equal(referee.checked, false);
+});
+
 test('booking saves do not display a mail wait or success dialog', async () => {
   const creation = setupBookingSubmission({ kind: 'booking-create', pending: true });
   await creation.submit();
@@ -997,6 +1047,77 @@ test('cancellation forms use the event notification flag', () => {
   }
 });
 
+test('deleting a configured match lets staff opt into a queued SpielPlus cancellation', async () => {
+  const submitStart = source.indexOf("document.addEventListener('submit', async (event) => {");
+  const submitEnd = source.indexOf("actionConfirmDialog?.querySelector('[data-confirm-reason]')?.addEventListener", submitStart);
+  const clickStart = source.indexOf("actionConfirmDialog?.querySelector('[data-confirm-submit]')?.addEventListener('click', () => {");
+  const clickEnd = source.indexOf("actionConfirmDialog?.querySelector('[data-confirm-cancel]')?.addEventListener", clickStart);
+  const checkbox = { checked: false };
+  const wrap = { hidden: true };
+  const hiddenField = { value: '0' };
+  const button = {
+    disabled: false,
+    addEventListener(_type, listener) { this.listener = listener; },
+    classList: { toggle() {} },
+  };
+  const reasonInput = {
+    setAttribute() {},
+    setCustomValidity() {},
+    focus() {},
+  };
+  const dialog = {
+    open: false,
+    classList: { toggle() {} },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    querySelector(selector) {
+      return ({
+        '[data-confirm-title]': { textContent: '' },
+        '[data-confirm-message]': { textContent: '' },
+        '[data-confirm-reason-wrap]': { hidden: false },
+        '[data-confirm-reason]': reasonInput,
+        '[data-confirm-submit]': button,
+        '[data-confirm-mail-summary]': { hidden: false, replaceChildren() {} },
+        '[data-spielplus-cancel-wrap]': wrap,
+        '[data-spielplus-cancel-checkbox]': checkbox,
+      })[selector] ?? null;
+    },
+  };
+  let submitted = false;
+  const form = {
+    action: '/?action=booking-cancel',
+    dataset: { confirmAction: 'delete' },
+    elements: {
+      namedItem: name => name === 'spielplus_cancel' ? hiddenField : null,
+    },
+    matches: selector => selector === '[data-cancel-form]',
+    requestSubmit() { submitted = true; },
+  };
+  const context = vm.createContext({
+    actionConfirmDialog: dialog,
+    bookingSettings: { spielplus_contact_email: 'spielplus@example.test' },
+    selectedEvent: { event_type: 'match', opponent: 'FC Beispiel' },
+    pendingConfirmationForm: null,
+    confirmationSequence: 0,
+    document: { addEventListener(_type, listener) { context.submitListener = listener; } },
+    isRecurring: () => false,
+    requestRecurrenceScope() {},
+    announce() {},
+  });
+  vm.runInContext(source.slice(submitStart, submitEnd), context);
+  await context.submitListener({
+    target: { closest: () => form },
+    preventDefault() {},
+  });
+  assert.equal(wrap.hidden, false);
+  assert.equal(hiddenField.value, '0');
+  checkbox.checked = true;
+  vm.runInContext(source.slice(clickStart, clickEnd), context);
+  button.listener();
+  assert.equal(hiddenField.value, '1');
+  assert.equal(submitted, true);
+});
+
 test('own confirmed booking exposes text editing with the current values and series scope', () => {
   const ui = setup();
   ui.show({
@@ -1132,7 +1253,9 @@ test('new trainer requests select the list row and open the matching calendar en
 
 test('prefilling an unchanged booking title clears stale required-field validity', () => {
   assert.match(pendingRequestEditorSource, /prepareBookingTeam\(bookingForm, data\.team_name \|\| ''\)/);
-  assert.match(bookingEditorSource, /prepareBookingTeam\(bookingForm, data\.team_name \|\| ''\)/);
+  assert.match(bookingEditorSource, /hasOwnProperty\.call\(proposal, 'team_name'\)/);
+  assert.match(bookingEditorSource, /hasOwnProperty\.call\(proposal, 'opponent'\)/);
+  assert.match(bookingEditorSource, /prepareBookingTeam\(bookingForm, editingBooking\.team_name \|\| ''\)/);
 
   const context = vm.createContext({});
   const titleHelpers = vm.runInContext(
@@ -1162,6 +1285,26 @@ test('prefilling an unchanged booking title clears stale required-field validity
   assert.equal(field.validityMessage, '');
   titleHelpers.syncBookingText(form);
   assert.equal(form.elements.title.value, 'Unchanged team note');
+});
+
+test('manager change requests show proposed team and opponent values', () => {
+  assert.match(views, /array_key_exists\('team_name', \$payload\)/);
+  assert.match(views, /array_key_exists\('opponent', \$payload\)/);
+});
+
+test('calendar date survives a reload in the current tab', () => {
+  assert.match(source, /const calendarDateStorageKey = 'vflbuchung:calendar-date'/);
+  assert.match(source, /date: storedCalendarDate/);
+  assert.match(source, /function persistCalendarDate\(\)[\s\S]*?sessionStorage\.setItem\(calendarDateStorageKey, localDate\(state\.date\)\)/);
+});
+
+test('SpielPlus approval forms carry current team defaults and ask before approving', () => {
+  assert.match(views, /data-spielplus-approval/);
+  assert.match(views, /data-original-opponent=/);
+  assert.match(views, /name="official_referee" value="0"/);
+  assert.match(source, /data-spielplus-approval-create/);
+  assert.match(source, /data-spielplus-approval-referee/);
+  assert.match(source, /api=spielplus-team-settings/);
 });
 
 test('team selection controls the optional note and the opponent stays optional', () => {

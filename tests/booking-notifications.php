@@ -90,6 +90,19 @@ $_SESSION = [
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $application = new Application($pushConfig, $pdo);
 $api = new ReflectionMethod(Application::class, 'handleApi');
+$readPendingMailCount = static function () use ($api, $application): int {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    ob_start();
+    try {
+        $api->invoke($application, 'mail-count');
+        $response = ob_get_clean();
+    } catch (Throwable $exception) {
+        ob_end_clean();
+        throw $exception;
+    }
+    $data = json_decode((string) $response, true, 8, JSON_THROW_ON_ERROR);
+    return (int) ($data['pending_mail_count'] ?? -1);
+};
 try {
     $api->invoke($application, 'push-key');
     throw new LogicException('A non-beta user must not obtain the push key through the API.');
@@ -353,6 +366,38 @@ $zone = new DateTimeZone('Europe/Berlin');
 $future = static fn(int $hours): string => (new DateTimeImmutable('now', $zone))
     ->modify(($hours >= 0 ? '+' : '') . $hours . ' hours')
     ->format('Y-m-d H:i:s');
+$mailCountBefore = $readPendingMailCount();
+$mailCountSuffix = bin2hex(random_bytes(5));
+$insertMailCountRecipient = $pdo->prepare(
+    "INSERT INTO users (email, username, name, role, status)
+     VALUES (?, ?, 'Mail Count Tester', 'trainer', 'active')"
+);
+$insertMailCountRecipient->execute([
+    "mail-count-{$mailCountSuffix}@example.test",
+    "mail-count-{$mailCountSuffix}",
+]);
+$mailCountRecipient = [
+    'id' => (int) $pdo->lastInsertId(),
+    'email' => "mail-count-{$mailCountSuffix}@example.test",
+    'name' => 'Mail Count Tester',
+];
+$service->notify(
+    $mailCountRecipient, 'Queue status', 'Buchung geändert', 'pitch', 'Aktueller Termin',
+    $future(72)
+);
+$pdo->prepare(
+    "UPDATE booking_notifications SET force_delivery = 1, next_attempt_at = ?
+     WHERE recipient_id = ? AND status = 'pending'"
+)->execute([$future(-60), $mailCountRecipient['id']]);
+if ($readPendingMailCount() !== $mailCountBefore + 1) {
+    throw new RuntimeException('The live mail counter must include newly queued trainer mail.');
+}
+$service->processScheduled();
+if ($readPendingMailCount() !== $mailCountBefore) {
+    throw new RuntimeException('The live mail counter must reflect mail sent by the scheduler.');
+}
+$pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$mailCountRecipient['id']]);
+$mailer->messages = [];
 $legacyIds = [];
 foreach ([
     ['Neue Änderungsanfrage', true, 'pending'],
@@ -410,10 +455,35 @@ $overviewHtml = Views::bookingMails([[
     'recipient_name' => '<Trainer>', 'recipient_email' => 'trainer@example.test',
     'subject' => '<Test>', 'status' => 'Vorgemerkt', 'scheduled_at' => '01.01.2030, 10:00',
     'body' => '<script>alert(1)</script>',
-]], $history);
+]], $history, 1, 2, 'csrf', [[
+    'recipient_name' => 'SpielPlus', 'recipient_email' => 'games@example.test',
+    'subject' => 'SpielPlus: Spiel zur Anlage', 'status' => 'Vorgemerkt',
+    'scheduled_at' => '', 'body' => "Spielmeldung\n\nMeldung: Spiel anlegen\nMannschaft: U17",
+    'source' => 'SpielPlus',
+]], [
+    'items' => [[
+        'recipient_name' => 'SpielPlus', 'recipient_email' => 'games@example.test',
+        'subject' => 'SpielPlus: Spiel zur Anlage', 'body' => 'Gesendete Spielmeldung',
+        'sent_at' => '2026-01-01 12:00:00', 'source' => 'SpielPlus',
+    ]],
+    'page' => 1,
+    'page_count' => 1,
+]);
 if (!str_contains($overviewHtml, '&lt;Trainer&gt;') || !str_contains($overviewHtml, '&lt;script&gt;')
-    || str_contains($overviewHtml, '<script>')) {
-    throw new RuntimeException('Mail overview values must be escaped.');
+    || str_contains($overviewHtml, '<script>')
+    || !str_contains($overviewHtml, '<h1 class="h3 mb-0">Mailversand</h1>')
+    || !str_contains($overviewHtml, 'data-mail-send-button')
+    || !str_contains($overviewHtml, 'data-pending-mail-count>2</span>')
+    || !str_contains($overviewHtml, '<h2 class="h5">Alle Mails</h2>')
+    || substr_count($overviewHtml, '<table') !== 1
+    || !str_contains($overviewHtml, 'aria-label="Versendet"')
+    || !str_contains($overviewHtml, 'Spielmeldung')
+    || !str_contains($overviewHtml, 'mail-overview-preview')
+    || !str_contains($overviewHtml, 'class="mail-overview-content-row"')
+    || !str_contains($overviewHtml, '<td colspan="6">')
+    || !str_contains($overviewHtml, '<dt>Meldung</dt><dd>Spiel anlegen</dd>')
+    || !str_contains($overviewHtml, 'Gesendete Spielmeldung')) {
+    throw new RuntimeException('Mail overview must combine all sources in one escaped table with delivery status.');
 }
 $queuedPageItems = array_map(static fn(int $number): array => [
     'recipient_name' => 'Tester', 'recipient_email' => 'tester@example.test',
@@ -422,16 +492,31 @@ $queuedPageItems = array_map(static fn(int $number): array => [
 ], range(1, 26));
 $historyPageItems = array_map(static fn(int $number): array => [
     'recipient_name' => 'Tester', 'recipient_email' => 'tester@example.test',
-    'subject' => "Sent {$number}", 'body' => 'Test', 'sent_at' => '2026-01-01 12:00:00',
+    'subject' => "Sent {$number}", 'body' => 'Test',
+    'sent_at' => sprintf('2026-01-01 12:%02d:00', $number),
 ], range(1, 26));
 $pagedOverview = Views::bookingMails($queuedPageItems, [
-    'items' => array_slice($historyPageItems, 25), 'page' => 2, 'page_count' => 2,
+    'items' => $historyPageItems, 'page' => 1, 'page_count' => 2, 'total' => 26,
 ], 2);
-if (!str_contains($pagedOverview, 'Queued 26') || str_contains($pagedOverview, 'Queued 1')
-    || !str_contains($pagedOverview, 'Sent 26') || str_contains($pagedOverview, 'Sent 1')
-    || !str_contains($pagedOverview, 'queued_page=1&amp;mail_page=2')
-    || !str_contains($pagedOverview, 'queued_page=2&amp;mail_page=1')) {
-    throw new RuntimeException('Booking-mail sections must paginate independently and preserve the other section page.');
+if (!str_contains($pagedOverview, '>Queued 26</td>') || str_contains($pagedOverview, '>Queued 1</td>')
+    || !str_contains($pagedOverview, '>Sent 26</td>') || !str_contains($pagedOverview, '>Sent 25</td>')
+    || str_contains($pagedOverview, '>Sent 1</td>')
+    || !str_contains($pagedOverview, 'mail_page=1')
+    || !str_contains($pagedOverview, 'mail_page=3')
+    || !str_contains($pagedOverview, 'mail-overview-page-link')
+    || !str_contains($pagedOverview, 'aria-label="Vorherige Seite"')
+    || !str_contains($pagedOverview, 'aria-label="Nächste Seite"')
+    || str_contains($pagedOverview, '>Zurück</a>')
+    || str_contains($pagedOverview, '>Weiter</a>')) {
+    throw new RuntimeException('The combined mail table must paginate across statuses and sources.');
+}
+$lastMailPage = Views::bookingMails($queuedPageItems, [
+    'items' => $historyPageItems, 'page' => 1, 'page_count' => 2, 'total' => 26,
+], 3);
+if (str_contains($lastMailPage, '>Sent 3</td>')
+    || !str_contains($lastMailPage, '>Sent 2</td>')
+    || !str_contains($lastMailPage, '>Sent 1</td>')) {
+    throw new RuntimeException('The last page of the combined mail table must include the final sent messages.');
 }
 $pdo->prepare(
     'INSERT INTO booking_notification_deliveries (recipient_id, recipient_name, recipient_email, subject, body, sent_at)
@@ -473,18 +558,24 @@ if ($cancellationErrors !== [] || $cancellationMail === null
     throw new RuntimeException('Cancellation notifications without a live booking must not include a broken link.');
 }
 $pdo->prepare('DELETE FROM users WHERE id = :id')->execute(['id' => $cancellationRecipient['id']]);
-$emptyDashboard = Views::dashboard(['role' => 'manager'], [], 'csrf',
-    pendingMailCount: $service->pendingMailCount());
-if ($service->pendingMailCount() !== 0 || !str_contains($emptyDashboard, 'disabled>Mails versenden (0)')) {
-    throw new RuntimeException('With no pending emails the button must be disabled and show zero.');
+$emptyDashboard = Views::dashboard(['role' => 'manager'], [], 'csrf');
+$emptyMailPage = Views::bookingMails([], [
+    'items' => [], 'page' => 1, 'page_count' => 1,
+], 1, $service->pendingMailCount(), 'csrf');
+if ($service->pendingMailCount() !== 0 || str_contains($emptyDashboard, 'Mails versenden')
+    || !str_contains($emptyMailPage, 'data-mail-send-button disabled')
+    || !str_contains($emptyMailPage, 'data-pending-mail-count>0</span>')) {
+    throw new RuntimeException('With no pending emails the Mailversand button must be disabled and show zero.');
 }
 
 $notify('Künftiger Termin 1', $future(72));
 $notify('Künftiger Termin 2', $future(96));
-$dashboard = Views::dashboard(['role' => 'manager'], [], 'csrf',
-    pendingMailCount: $service->pendingMailCount());
-if (!str_contains($dashboard, 'Mails versenden (1)')) {
-    throw new RuntimeException('Two notifications grouped into one email must show one mail on the send button.');
+$dashboard = Views::dashboard(['role' => 'manager'], [], 'csrf');
+if (str_contains($dashboard, 'Mails versenden')
+    || !str_contains(Views::bookingMails([], [
+        'items' => [], 'page' => 1, 'page_count' => 1,
+    ], 1, $service->pendingMailCount(), 'csrf'), 'data-pending-mail-count>1</span>')) {
+    throw new RuntimeException('The Mailversand page must show the count; the dashboard must not show the send button.');
 }
 if (count($mailer->messages) !== 1 || $service->pendingMailCount() !== 1) {
     throw new RuntimeException('Notifications beyond 48 hours must wait in the digest queue.');
@@ -559,8 +650,10 @@ $notify('Dringender Wiederholungsversuch', $future(2));
 $preview = $service->manualDeliveryPreview();
 if (count($preview) !== 3
     || $service->pendingMailCount() !== count($preview)
-    || !str_contains(Views::dashboard(['role' => 'manager'], [], 'csrf',
-        pendingMailCount: $service->pendingMailCount()), 'Mails versenden (3)')
+    || str_contains(Views::dashboard(['role' => 'manager'], [], 'csrf'), 'Mails versenden')
+    || !str_contains(Views::bookingMails([], [
+        'items' => [], 'page' => 1, 'page_count' => 1,
+    ], 1, $service->pendingMailCount(), 'csrf'), 'data-pending-mail-count>3</span>')
     || $preview[0]['recipient_email'] !== $recipient['email']
     || $preview[0]['subject'] !== 'Dringender Wiederholungsversuch'
     || $preview[1]['recipient_email'] !== $recipient['email']
@@ -590,12 +683,13 @@ $pdo->prepare(
     "UPDATE booking_notifications SET status = 'sending', claimed_at = ?
      WHERE status = 'pending' AND impact_at > ?"
 )->execute([$testNow->format('Y-m-d H:i:s'), $secondsFromNow(48 * 3600)->format('Y-m-d H:i:s')]);
-$urgentOnly = Views::dashboard(['role' => 'manager'], [], 'csrf',
-    pendingMailCount: $service->pendingMailCount());
+$urgentOnly = Views::dashboard(['role' => 'manager'], [], 'csrf');
 if ($service->pendingMailCount() !== 1 || count($service->manualDeliveryPreview()) !== 1
-    || !str_contains($urgentOnly, 'Mails versenden (1)')
-    || str_contains($urgentOnly, 'disabled>Mails versenden')) {
-    throw new RuntimeException('Urgent retry emails must keep the button enabled when no digest emails are available.');
+    || str_contains($urgentOnly, 'Mails versenden')
+    || !str_contains(Views::bookingMails([], [
+        'items' => [], 'page' => 1, 'page_count' => 1,
+    ], 1, $service->pendingMailCount(), 'csrf'), 'data-pending-mail-count>1</span>')) {
+    throw new RuntimeException('Urgent retry emails must keep the Mailversand button enabled when no digest emails are available.');
 }
 $pdo->rollBack();
 $digestResult = $sendNow();
@@ -813,6 +907,46 @@ if ($createdNotice === false || $createdNotice['heading'] !== 'Neuer Termin ange
     || !str_contains($createdNotice['body'], $teamName)) {
     throw new RuntimeException('A trainer must be notified when a manager creates a team booking.');
 }
+$coalescingService = new BookingNotificationService($pdo, new FakeNotificationMailer(), $config);
+$coalescingService->notify(
+    ['id' => $trainerId, 'email' => "trainer-{$trainerSuffix}@example.test", 'name' => 'Trainer Tester'],
+    'Buchung geändert', 'Buchung geändert', 'pitch', 'Änderungen: 17:00 Uhr',
+    $future(72), (int) $created['occurrence_id']
+);
+$coalescingService->notify(
+    ['id' => $trainerId, 'email' => "trainer-{$trainerSuffix}@example.test", 'name' => 'Trainer Tester'],
+    'Buchung geändert', 'Buchung geändert', 'pitch', 'Änderungen: 18:00 Uhr',
+    $future(72), (int) $created['occurrence_id']
+);
+$coalescedTrainerQuery = $pdo->prepare(
+    "SELECT body FROM booking_notifications
+     WHERE recipient_id = ? AND target_occurrence_id = ? AND heading = 'Buchung geändert'
+       AND status = 'pending'"
+);
+$coalescedTrainerQuery->execute([$trainerId, $created['occurrence_id']]);
+$coalescedTrainerNotices = $coalescedTrainerQuery->fetchAll(PDO::FETCH_COLUMN);
+if (count($coalescedTrainerNotices) !== 1 || $coalescedTrainerNotices[0] !== 'Änderungen: 18:00 Uhr') {
+    throw new RuntimeException('Unsent trainer updates for one appointment must collapse to its latest details: '
+        . json_encode($coalescedTrainerNotices, JSON_THROW_ON_ERROR));
+}
+$pdo->prepare(
+    "UPDATE booking_notifications SET status = 'sent'
+     WHERE recipient_id = ? AND target_occurrence_id = ? AND heading = 'Buchung geändert' AND status = 'pending'"
+)->execute([$trainerId, $created['occurrence_id']]);
+$coalescingService->notify(
+    ['id' => $trainerId, 'email' => "trainer-{$trainerSuffix}@example.test", 'name' => 'Trainer Tester'],
+    'Buchung geändert', 'Buchung geändert', 'pitch', 'Änderungen: 19:00 Uhr',
+    $future(72), (int) $created['occurrence_id']
+);
+$coalescedTrainerQuery->execute([$trainerId, $created['occurrence_id']]);
+$coalescedTrainerNotices = $coalescedTrainerQuery->fetchAll(PDO::FETCH_COLUMN);
+if (count($coalescedTrainerNotices) !== 1 || $coalescedTrainerNotices[0] !== 'Änderungen: 19:00 Uhr') {
+    throw new RuntimeException('A trainer update after delivery must be queued as a new message.');
+}
+$pdo->prepare(
+    "UPDATE booking_notifications SET status = 'cancelled'
+     WHERE recipient_id = ? AND target_occurrence_id = ? AND heading = 'Buchung geändert' AND status = 'pending'"
+)->execute([$trainerId, $created['occurrence_id']]);
 $requestTestStartId = (int) $pdo->query('SELECT COALESCE(MAX(id), 0) FROM booking_notifications')->fetchColumn();
 $pdo->prepare(
     "INSERT INTO users (email, username, name, role, status) VALUES (?, ?, 'Zweiter Verwalter', 'manager', 'active')"

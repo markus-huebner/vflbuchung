@@ -46,6 +46,7 @@ final class DatabaseSetup
         'booking_overrides',
         'booking_notification_digest_runs',
         'booking_notification_deliveries',
+        'spielplus_notifications',
         'booking_notifications',
         'spielplus_import_keys',
         'booking_change_requests',
@@ -212,6 +213,130 @@ final class DatabaseSetup
                     REFERENCES users (id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
         );
+    }
+
+    public function createSpielplusNotifications(): void
+    {
+        $this->pdo->exec('ALTER TABLE app_settings MODIFY setting_value TEXT NOT NULL');
+        $this->pdo->exec(
+            "CREATE TABLE IF NOT EXISTS spielplus_notifications (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                recipient_email VARCHAR(254) NOT NULL,
+                recipient_name VARCHAR(241) NOT NULL,
+                team_name VARCHAR(120) NULL,
+                opponent VARCHAR(120) NOT NULL,
+                game_date DATE NOT NULL,
+                game_start_time TIME NOT NULL,
+                official_referee TINYINT(1) NOT NULL DEFAULT 0,
+                digest_at DATETIME NOT NULL,
+                status ENUM('pending', 'sending', 'sent') NOT NULL DEFAULT 'pending',
+                attempts INT UNSIGNED NOT NULL DEFAULT 0,
+                next_attempt_at DATETIME NOT NULL,
+                claimed_at DATETIME NULL,
+                sent_at DATETIME NULL,
+                last_error TEXT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_spielplus_notifications_due (status, digest_at, next_attempt_at),
+                KEY idx_spielplus_notifications_recipient (recipient_email, status, id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        );
+    }
+
+    public function addSpielplusCancellationType(): void
+    {
+        $this->pdo->exec(
+            "ALTER TABLE spielplus_notifications
+             ADD COLUMN message_type ENUM('create', 'cancel') NOT NULL DEFAULT 'create' AFTER opponent"
+        );
+    }
+
+    public function addSpielplusOccurrenceTracking(): void
+    {
+        $this->pdo->exec(
+            "ALTER TABLE spielplus_notifications
+             MODIFY message_type ENUM('create', 'update', 'cancel') NOT NULL DEFAULT 'create',
+             ADD COLUMN occurrence_id BIGINT UNSIGNED NULL AFTER message_type,
+             ADD KEY idx_spielplus_notifications_occurrence (occurrence_id, status)"
+        );
+        $this->linkUnambiguousPendingSpielplusNotifications();
+    }
+
+    public function addSpielplusResourceNames(): void
+    {
+        $this->pdo->exec(
+            'ALTER TABLE spielplus_notifications ADD COLUMN resource_names TEXT NULL AFTER team_name'
+        );
+        $this->pdo->exec(
+            "UPDATE spielplus_notifications n
+             JOIN (
+                 SELECT a.occurrence_id, GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ') AS names
+                 FROM booking_resource_assignments a
+                 JOIN resources r ON r.id = a.resource_id
+                 GROUP BY a.occurrence_id
+             ) assigned_resources ON assigned_resources.occurrence_id = n.occurrence_id
+             SET n.resource_names = assigned_resources.names
+             WHERE n.occurrence_id IS NOT NULL"
+        );
+    }
+
+    private function linkUnambiguousPendingSpielplusNotifications(): void
+    {
+        $timezone = new \DateTimeZone('Europe/Berlin');
+        $occurrences = $this->pdo->query(
+            "SELECT id, team_name, opponent, game_start_time, starts_at
+             FROM booking_occurrences
+             WHERE event_type = 'match' AND opponent IS NOT NULL AND opponent <> ''"
+        )->fetchAll();
+        $occurrenceIds = [];
+        foreach ($occurrences as $occurrence) {
+            $kickoff = substr((string) $occurrence['game_start_time'], 0, 5);
+            if (preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D', $kickoff) !== 1) {
+                continue;
+            }
+            $startsAt = Recurrence::fromDatabase((string) $occurrence['starts_at'])->setTimezone($timezone);
+            [$hour, $minute] = array_map('intval', explode(':', $kickoff));
+            $kickoffAt = $startsAt->setTime($hour, $minute);
+            if ($kickoffAt < $startsAt) {
+                $kickoffAt = $kickoffAt->modify('+1 day');
+            }
+            $key = $this->spielplusOccurrenceKey(
+                (string) ($occurrence['team_name'] ?? ''),
+                (string) $occurrence['opponent'],
+                $kickoffAt->format('Y-m-d'),
+                $kickoff
+            );
+            $occurrenceIds[$key][] = (int) $occurrence['id'];
+        }
+
+        $notifications = $this->pdo->query(
+            "SELECT id, team_name, opponent, game_date, game_start_time
+             FROM spielplus_notifications
+             WHERE occurrence_id IS NULL AND status = 'pending' AND message_type = 'create'"
+        )->fetchAll();
+        $update = $this->pdo->prepare(
+            'UPDATE spielplus_notifications SET occurrence_id = :occurrence_id
+             WHERE id = :id AND occurrence_id IS NULL'
+        );
+        foreach ($notifications as $notification) {
+            $key = $this->spielplusOccurrenceKey(
+                (string) ($notification['team_name'] ?? ''),
+                (string) $notification['opponent'],
+                (string) $notification['game_date'],
+                substr((string) $notification['game_start_time'], 0, 5)
+            );
+            if (count($occurrenceIds[$key] ?? []) === 1) {
+                $update->execute([
+                    'occurrence_id' => $occurrenceIds[$key][0],
+                    'id' => (int) $notification['id'],
+                ]);
+            }
+        }
+    }
+
+    private function spielplusOccurrenceKey(string $team, string $opponent, string $date, string $kickoff): string
+    {
+        return implode("\0", [trim($team), trim($opponent), $date, $kickoff]);
     }
 
     public function createPushTables(): void

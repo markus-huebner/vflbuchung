@@ -1734,6 +1734,36 @@ dialog::backdrop {
   border-radius: 50%;
 }
 
+.mail-overview-status {
+  display: flex;
+  min-width: 10rem;
+  align-items: center;
+  gap: .5rem;
+}
+
+.mail-overview-preview {
+  width: min(37.5rem, calc(100vw - 4rem));
+  margin: .75rem 0 0;
+}
+
+.mail-overview-content-row {
+  display: none;
+}
+
+.mail-overview-row:has(.mail-overview-details[open]) + .mail-overview-content-row {
+  display: table-row;
+}
+
+.mail-preview-paragraph {
+  margin: 0 0 .75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mail-preview-paragraph:last-child {
+  margin-bottom: 0;
+}
+
 .request-status-icon svg,
 .request-calendar-jump svg {
   width: 1.1rem;
@@ -1847,6 +1877,29 @@ dialog::backdrop {
 
 .request-pagination .btn {
   width: 100%;
+}
+
+.mail-overview-pagination {
+  grid-template-columns: minmax(2.5rem, 1fr) auto minmax(2.5rem, 1fr);
+}
+
+.mail-overview-pagination .mail-overview-page-link {
+  display: inline-flex;
+  width: 2.25rem;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  padding: .25rem;
+}
+
+.mail-overview-pagination .mail-overview-page-link:last-child {
+  justify-self: end;
+}
+
+.mail-overview-pagination .mail-overview-page-link svg {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 @media (max-width: 1000px) {

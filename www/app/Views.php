@@ -47,7 +47,7 @@ final class Views
                     . '</section>'
                     . '<section aria-labelledby="settings-bookings"><h2 id="settings-bookings">Termine</h2>'
                     . '<a href="/?page=spielplus">SpielPlus-Import</a>'
-                    . '<a href="/?page=booking-mails">Buchungsmails</a>'
+                    . '<a href="/?page=booking-mails">Mailversand</a>'
                     . '<button type="button" data-delete-period-open>Termine löschen</button>'
                     . '</section>'
                     . ($user['role'] === 'admin'
@@ -353,6 +353,24 @@ final class Views
   <div class="dialog-body">
     <p class="mb-0" data-confirm-message></p>
     <div class="confirm-mail-summary mt-3" data-confirm-mail-summary aria-live="polite" hidden></div>
+    <div class="mt-3" data-spielplus-cancel-wrap hidden>
+      <label class="form-check">
+        <input class="form-check-input" type="checkbox" data-spielplus-cancel-checkbox>
+        <span class="form-check-label">Absage an die SpielPlus-verantwortliche Person melden</span>
+      </label>
+      <p class="form-text mb-0">Die Meldung wird für den nächsten Sammelversand vorgemerkt.</p>
+    </div>
+    <div class="mt-3" data-spielplus-approval-wrap hidden>
+      <label class="form-check">
+        <input class="form-check-input" type="checkbox" data-spielplus-approval-create>
+        <span class="form-check-label">Spiel in SpielPlus anlegen oder aktualisieren</span>
+      </label>
+      <label class="form-check">
+        <input class="form-check-input" type="checkbox" data-spielplus-approval-referee>
+        <span class="form-check-label">Offiziellen Schiedsrichter ansetzen</span>
+      </label>
+      <p class="form-text mb-0">Die Auswahl wird für den nächsten Sammelversand vorgemerkt.</p>
+    </div>
     <div class="mt-3" data-confirm-reason-wrap hidden>
       <label class="form-label" for="action-confirm-reason">Begründung (erforderlich)</label>
       <textarea class="form-control" id="action-confirm-reason" data-confirm-reason maxlength="500" rows="3"></textarea>
@@ -378,7 +396,6 @@ final class Views
         string $requestBaseUrl = '/',
         array $bookingTypes = [],
         array $changeRequests = [],
-        int $pendingMailCount = 0,
         array $assignedTeams = [],
         array $teamAppointments = [],
         int $teamPage = 1,
@@ -466,7 +483,6 @@ final class Views
                 $requestPageSize,
                 $requestBaseUrl,
                 $changeRequests,
-                $pendingMailCount,
                 $assignedTeams,
                 $teamAppointments,
                 $teamPage,
@@ -646,6 +662,18 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
   <div class="dialog-body">
     <div class="alert alert-danger mb-0" data-booking-error role="alert" aria-live="assertive" hidden></div>
     <p class="alert alert-info mb-0" data-pending-change-notice hidden></p>
+    <section class="alert alert-info mb-0" data-spielplus-confirm hidden>
+      <h3 class="h6">SpielPlus-Rückfrage</h3>
+      <p>Die Auswahl wird an die SpielPlus-verantwortliche Person übermittelt. Die E-Mail wird gesammelt zum nächsten Sammelzeitpunkt versendet.</p>
+      <div class="form-check"><input class="form-check-input" id="spielplus-create" type="checkbox" name="spielplus_create" value="1" data-spielplus-create>
+        <label class="form-check-label" for="spielplus-create">Spiel in SpielPlus anlegen</label></div>
+      <div class="form-check"><input class="form-check-input" id="spielplus-referee" type="checkbox" name="official_referee" value="1" data-spielplus-referee>
+        <label class="form-check-label" for="spielplus-referee">Offiziellen Schiedsrichter ansetzen</label></div>
+      <div class="d-flex justify-content-end gap-2 mt-3">
+        <button type="button" class="btn btn-outline-secondary" data-spielplus-cancel>Zurück</button>
+        <button type="button" class="btn btn-success" data-spielplus-continue>Speichern</button>
+      </div>
+    </section>
     <input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">
     <input type="hidden" name="occurrence_id">
     <div class="row g-3">
@@ -750,31 +778,22 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 
     private static function eventDialog(?array $user, string $csrf): string
     {
-        $assignedTeams = array_values(array_filter(
-            $user['assigned_teams'] ?? [],
-            static fn(array $team): bool => (bool) $team['is_active']
-        ));
         $cancel = in_array($user['role'] ?? '', ['admin', 'manager'], true)
-            ? '<form method="post" action="/?action=booking-cancel" data-cancel-form data-confirm-action="delete"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="assignment_id" value=""><input type="hidden" name="scope" value="one"><button class="btn btn-outline-danger" type="submit">Löschen</button></form><form method="post" action="/?action=booking-cabin-cancel" data-cancel-cabin-form data-confirm-action="delete" hidden><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="occurrence_id" value=""><input type="hidden" name="cabin_id" value=""><input type="hidden" name="scope" value="one"><button class="btn btn-outline-danger" type="submit">Löschen</button></form>'
+            ? '<form method="post" action="/?action=booking-cancel" data-cancel-form data-confirm-action="delete"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="assignment_id" value=""><input type="hidden" name="scope" value="one"><input type="hidden" name="spielplus_cancel" value="0"><button class="btn btn-outline-danger" type="submit">Löschen</button></form><form method="post" action="/?action=booking-cabin-cancel" data-cancel-cabin-form data-confirm-action="delete" hidden><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="occurrence_id" value=""><input type="hidden" name="cabin_id" value=""><input type="hidden" name="scope" value="one"><button class="btn btn-outline-danger" type="submit">Löschen</button></form>'
             : '';
         $edit = in_array($user['role'] ?? '', ['admin', 'manager'], true)
             ? '<button type="button" class="btn btn-outline-secondary" data-edit-event>Ändern</button>'
             : '';
         $ownText = ($user['role'] ?? '') === 'trainer'
             ? '<form id="own-text-form" method="post" action="/?action=booking-own-text" data-own-text-form'
-                . ' data-team-count="' . count($assignedTeams) . '" hidden>'
+                . ' hidden>'
                 . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
                 . '<input type="hidden" name="occurrence_id"><input type="hidden" name="original_title">'
                 . '<input type="hidden" name="original_team_name"><input type="hidden" name="original_private_notes">'
                 . '<input type="hidden" name="original_opponent"><input type="hidden" name="event_type">'
                 . '<input type="hidden" name="structured_text" value="1"><input type="hidden" name="title">'
-                . '<input type="hidden" name="team_name">'
-                . '<div class="row g-3 mb-3"><div class="col-md-4"><label class="form-label" for="own-text-team">Mannschaft</label>'
-                . '<select class="form-select" id="own-text-team" name="team_id">' . self::bookingTeamOptions($assignedTeams) . '</select></div>'
-                . '<div class="col-md-4" data-own-text-opponent hidden><label class="form-label" for="own-text-opponent">Gegner (optional)</label>'
-                . '<input class="form-control" id="own-text-opponent" name="opponent" maxlength="120" disabled></div>'
-                . '<div class="col-12"><label class="form-label" for="own-text-title">Hinweis</label>'
-                . '<textarea class="form-control" id="own-text-title" name="combined_title" rows="1" maxlength="180" required data-required-non-whitespace></textarea></div></div>'
+                . '<div class="mb-3"><label class="form-label" for="own-text-title">Hinweis</label>'
+                . '<textarea class="form-control" id="own-text-title" name="combined_title" rows="1" maxlength="180" required data-required-non-whitespace></textarea></div>'
                 . '<div class="mb-3"><label class="form-label" for="own-text-notes">Interne Notiz (optional)</label>'
                 . '<textarea class="form-control" id="own-text-notes" name="private_notes" rows="2" maxlength="4000"></textarea></div>'
                 . '<fieldset class="mb-3 own-cabin-labels" data-own-text-cabins hidden><legend class="form-label">Kabinen</legend>'
@@ -920,59 +939,136 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         return $content . '</tbody></table></div></section>';
     }
 
-    public static function bookingMails(array $queued, array $history, int $queuedPage = 1): string
+    public static function bookingMails(
+        array $queued,
+        array $history,
+        int $page = 1,
+        int $pendingMailCount = 0,
+        string $csrf = '',
+        array $spielplusQueued = [],
+        array $spielplusHistory = ['items' => [], 'page' => 1, 'page_count' => 1]
+    ): string
     {
+        $queued = array_merge($queued, $spielplusQueued);
+        $bookingHistoryTotal = (int) ($history['total']
+            ?? max(count($history['items']), (((int) ($history['page_count'] ?? 1) - 1) * 25)
+                + count($history['items'])));
+        $spielplusHistoryTotal = (int) ($spielplusHistory['total']
+            ?? max(count($spielplusHistory['items']), (((int) ($spielplusHistory['page_count'] ?? 1) - 1) * 25)
+                + count($spielplusHistory['items'])));
+        $sent = array_merge($history['items'], $spielplusHistory['items']);
+        usort($sent, static fn(array $left, array $right): int =>
+            strcmp((string) $right['sent_at'], (string) $left['sent_at']));
         $pageSize = 25;
-        $queuedCount = count($queued);
-        $queuedPageCount = max(1, (int) ceil($queuedCount / $pageSize));
-        $queuedPage = max(1, min($queuedPage, $queuedPageCount));
-        $queued = array_slice($queued, ($queuedPage - 1) * $pageSize, $pageSize);
-        $renderMail = static function (array $mail, string $status): string {
-            $recipient = trim((string) $mail['recipient_name']);
-            if ($recipient !== '') {
-                $recipient .= ' · ';
-            }
-            $recipient .= (string) $mail['recipient_email'];
-            return '<details class="border rounded p-3 mb-2"><summary><strong>'
-                . Security::escape((string) $mail['subject']) . '</strong><br><span class="text-secondary">'
-                . Security::escape($recipient . ' · ' . $status) . '</span></summary>'
-                . '<pre class="mt-3 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere">'
-                . Security::escape((string) $mail['body']) . '</pre></details>';
-        };
-        $queuedHtml = '';
-        foreach ($queued as $mail) {
-            $status = (string) $mail['status'];
-            if ($mail['scheduled_at'] !== '') {
-                $status .= ' · frühestens ' . $mail['scheduled_at'];
-            }
-            $queuedHtml .= $renderMail($mail, $status);
+        $pageCount = max(1, (int) ceil((count($queued) + $bookingHistoryTotal + $spielplusHistoryTotal) / $pageSize));
+        $page = max(1, min($page, $pageCount));
+        $mailRows = array_slice(array_merge($queued, $sent), ($page - 1) * $pageSize, $pageSize);
+        $rowsHtml = '';
+        foreach ($mailRows as $mailIndex => $mail) {
+            $sentAt = trim((string) ($mail['sent_at'] ?? ''));
+            $isSent = $sentAt !== '';
+            $status = $isSent ? 'Versendet' : (string) ($mail['status'] ?? 'Vorgemerkt');
+            $statusType = $isSent
+                ? 'confirmed'
+                : (str_contains(mb_strtolower($status), 'fehler') ? 'rejected' : 'pending');
+            $statusLabel = $isSent
+                ? 'Versendet'
+                : (str_contains(mb_strtolower($status), 'erneut') ? 'Erneuter Versand vorgemerkt' : $status);
+            $scheduledAt = trim((string) ($mail['scheduled_at'] ?? ''));
+            $when = $isSent
+                ? (new \DateTimeImmutable($sentAt, new \DateTimeZone('Europe/Berlin')))->format('d.m.Y, H:i')
+                : ($scheduledAt !== '' ? 'Frühestens ' . $scheduledAt : '—');
+            $recipientName = trim((string) ($mail['recipient_name'] ?? ''));
+            $recipient = $recipientName === ''
+                ? (string) ($mail['recipient_email'] ?? '')
+                : $recipientName . ' · ' . (string) ($mail['recipient_email'] ?? '');
+            $source = trim((string) ($mail['source'] ?? 'Buchung')) ?: 'Buchung';
+            $previewId = 'mail-overview-preview-' . $page . '-' . $mailIndex;
+            $rowsHtml .= '<tr class="mail-overview-row"><td data-label="Status" class="mail-overview-status">'
+                . self::requestStatusIcon($statusType, $statusLabel)
+                . '<span>' . Security::escape($statusLabel) . '</span></td>'
+                . '<td data-label="Art">' . Security::escape($source) . '</td>'
+                . '<td data-label="Empfänger">' . Security::escape($recipient) . '</td>'
+                . '<td data-label="Betreff">' . Security::escape((string) ($mail['subject'] ?? '')) . '</td>'
+                . '<td data-label="Zeitpunkt">' . Security::escape($when) . '</td>'
+                . '<td data-label="Inhalt"><details class="mail-overview-details"><summary aria-controls="'
+                . $previewId . '">Inhalt anzeigen</summary></details></td></tr>'
+                . '<tr id="' . $previewId . '" class="mail-overview-content-row"><td colspan="6">'
+                . '<div class="spielplus-preview-card mail-overview-preview"><div class="spielplus-preview-header">'
+                . '<p class="event-dialog-category">' . Security::escape($source) . '</p><h3 class="h5 mb-0">'
+                . Security::escape((string) ($mail['subject'] ?? '')) . '</h3></div>'
+                . '<div class="spielplus-preview-body">' . self::mailBodyPreview((string) ($mail['body'] ?? ''))
+                . '</div></div></td></tr>';
         }
-        $sentHtml = '';
-        foreach ($history['items'] as $mail) {
-            $sentAt = new \DateTimeImmutable((string) $mail['sent_at'], new \DateTimeZone('Europe/Berlin'));
-            $sentHtml .= $renderMail($mail, 'Versendet am ' . $sentAt->format('d.m.Y, H:i'));
+        if ($rowsHtml === '') {
+            $rowsHtml = '<tr><td colspan="6" class="text-center text-secondary py-4">Keine Mails vorhanden.</td></tr>';
         }
-        $page = (int) $history['page'];
-        $pages = (int) $history['page_count'];
-        $queuedPagination = $queuedPageCount <= 1 ? '' : '<nav class="request-pagination" aria-label="Seitennavigation zu versendende Mails">'
-            . ($queuedPage > 1 ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . ($queuedPage - 1) . '&amp;mail_page=' . $page . '">Zurück</a>' : '')
-            . '<span>Seite ' . $queuedPage . ' von ' . $queuedPageCount . '</span>'
-            . ($queuedPage < $queuedPageCount ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . ($queuedPage + 1) . '&amp;mail_page=' . $page . '">Weiter</a>' : '')
+        $pagination = $pageCount <= 1 ? '' : '<nav class="request-pagination mail-overview-pagination" aria-label="Seitennavigation Mailversand">'
+            . ($page > 1 ? '<a class="btn btn-sm btn-outline-secondary mail-overview-page-link"'
+                . ' href="/?page=booking-mails&amp;mail_page=' . ($page - 1)
+                . '" aria-label="Vorherige Seite" title="Vorherige Seite">'
+                . '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+                . ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>'
+                . '</a>' : '')
+            . '<span aria-live="polite">Seite ' . $page . ' von ' . $pageCount . '</span>'
+            . ($page < $pageCount ? '<a class="btn btn-sm btn-outline-secondary mail-overview-page-link"'
+                . ' href="/?page=booking-mails&amp;mail_page=' . ($page + 1)
+                . '" aria-label="Nächste Seite" title="Nächste Seite">'
+                . '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+                . ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
+                . '</a>' : '')
             . '</nav>';
-        $pagination = $pages <= 1 ? '' : '<nav class="request-pagination" aria-label="Seitennavigation versandte Mails">'
-            . ($page > 1 ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . $queuedPage . '&amp;mail_page=' . ($page - 1) . '">Zurück</a>' : '')
-            . '<span>Seite ' . $page . ' von ' . $pages . '</span>'
-            . ($page < $pages ? '<a class="btn btn-sm btn-outline-secondary" href="/?page=booking-mails&amp;queued_page=' . $queuedPage . '&amp;mail_page=' . ($page + 1) . '">Weiter</a>' : '')
-            . '</nav>';
-        return '<h1 class="h3 mb-3">Buchungsmails</h1>'
-            . '<section class="panel-card p-3 mb-3"><h2 class="h5">Zu versenden</h2>'
-            . '<p class="text-secondary">Die Vorschau kann sich bis zum Versand noch ändern.</p>'
-            . ($queuedHtml !== '' ? $queuedHtml : '<p class="mb-0">Keine Buchungsmails vorgemerkt.</p>')
-            . $queuedPagination . '</section>'
-            . '<section class="panel-card p-3"><h2 class="h5">Versendet</h2>'
-            . '<p class="text-secondary">Angezeigt werden seit Einführung dieser Übersicht versendete Mails. Persönliche Links werden nicht gespeichert.</p>'
-            . ($sentHtml !== '' ? $sentHtml : '<p class="mb-0">Keine versendeten Buchungsmails vorhanden.</p>')
-            . $pagination . '</section>';
+        $sendButton = '<form method="post" action="/?action=booking-notifications-send" class="m-0" data-confirm-action="send-digest">'
+            . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
+            . '<button class="btn btn-outline-primary" type="submit" data-mail-send-button'
+            . ($pendingMailCount === 0 ? ' disabled' : '') . '>'
+            . 'Mails versenden (<span data-pending-mail-count>' . $pendingMailCount . '</span>)'
+            . '</button></form>';
+        return '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">'
+            . '<h1 class="h3 mb-0">Mailversand</h1>' . $sendButton . '</div>'
+            . '<section class="panel-card p-3"><h2 class="h5">Alle Mails</h2>'
+            . '<p class="text-secondary">Vorgemerkte und versendete Buchungs- und SpielPlus-Mails. Persönliche Links werden nicht gespeichert.</p>'
+            . '<div class="table-responsive"><table class="table table-hover align-middle mb-0">'
+            . '<thead><tr><th scope="col">Status</th><th scope="col">Art</th><th scope="col">Empfänger</th>'
+            . '<th scope="col">Betreff</th><th scope="col">Zeitpunkt</th><th scope="col">Inhalt</th></tr></thead>'
+            . '<tbody>' . $rowsHtml . '</tbody></table></div>' . $pagination . '</section>';
+    }
+
+    private static function mailBodyPreview(string $body): string
+    {
+        $blocks = preg_split('/\R\s*\R/u', trim($body)) ?: [];
+        $html = '';
+        foreach ($blocks as $block) {
+            $lines = array_values(array_filter(
+                preg_split('/\R/u', trim($block)) ?: [],
+                static fn(string $line): bool => trim($line) !== ''
+            ));
+            if ($lines === []) {
+                continue;
+            }
+
+            $fields = [];
+            foreach ($lines as $line) {
+                if (!preg_match('/^([^:\r\n]+):\s*(.*)$/u', trim($line), $match)) {
+                    $fields = [];
+                    break;
+                }
+                $fields[] = [trim($match[1]), trim($match[2])];
+            }
+
+            if (count($fields) === count($lines)) {
+                $fieldHtml = '';
+                foreach ($fields as [$label, $value]) {
+                    $fieldHtml .= '<dt>' . Security::escape($label) . '</dt><dd>' . Security::escape($value) . '</dd>';
+                }
+                $html .= '<dl class="spielplus-preview-details mb-3">' . $fieldHtml . '</dl>';
+                continue;
+            }
+
+            $html .= '<p class="mail-preview-paragraph">'
+                . nl2br(Security::escape(implode("\n", $lines))) . '</p>';
+        }
+        return $html;
     }
 
     public static function dashboard(
@@ -988,7 +1084,6 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         int $requestPageSize = 10,
         string $requestBaseUrl = '/',
         array $changeRequests = [],
-        int $pendingMailCount = 0,
         array $assignedTeams = [],
         array $teamAppointments = [],
         int $teamPage = 1,
@@ -1011,15 +1106,6 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $staff = in_array($user['role'], ['admin', 'manager'], true);
         $requestCreateButton = $user['role'] === 'trainer' && !$embedded
             ? self::bookingCreateMenu('Buchungsanfrage stellen', true)
-            : '';
-        $manualDigestButton = $staff
-            ? '<form method="post" action="/?action=booking-notifications-send" class="m-0" data-confirm-action="send-digest">'
-                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
-                . '<button class="btn btn-sm btn-outline-primary" type="submit"'
-                . ($pendingMailCount === 0 ? ' disabled' : '') . '>'
-                . 'Mails versenden'
-                . ' (' . $pendingMailCount . ')'
-                . '</button></form>'
             : '';
         $requestRows = [];
         foreach ($requests as $request) {
@@ -1132,34 +1218,45 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     ->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('d.m.Y H:i')
                     . '–' . Recurrence::fromDatabase($original['ends_at'])
                         ->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('H:i');
+            $payload = $change['payload'];
+            $displayTeamName = array_key_exists('team_name', $payload)
+                ? $payload['team_name'] : $change['team_name'];
+            $displayOpponent = array_key_exists('opponent', $payload)
+                ? $payload['opponent'] : $change['opponent'];
+            $displayTitle = $change['title'] ?? $payload['original_title'] ?? 'Termin nicht mehr vorhanden';
             $scope = match ($change['scope']) {
                 'future' => 'Dieser und zukünftige Termine', 'all' => 'Alle Serientermine', default => 'Einzelner Termin',
             };
-            $requestedStart = Recurrence::parseLocalDateTime((string) $change['payload']['starts_at']);
-            $requestedResourceType = ($change['payload']['event_type'] ?? '') === 'bus' ? 'bus' : 'pitch';
-            $changeProposalAttribute = $change['status'] === 'pending'
+            $requestedStart = Recurrence::parseLocalDateTime((string) $payload['starts_at']);
+            $requestedResourceType = ($payload['event_type'] ?? '') === 'bus' ? 'bus' : 'pitch';
+            $isCancellationRequest = $change['kind'] === 'cancel';
+            $changeProposalAttribute = !$isCancellationRequest && $change['status'] === 'pending'
                 ? ' data-change-proposal="true"'
                 : '';
+            $changeRequestLabel = $isCancellationRequest ? 'Stornierungsanfrage' : 'Änderungsanfrage';
             $changeTitle = implode("\n", array_filter([
                 implode(' / ', array_filter([
-                    $change['team_name'] ?? '',
-                    ($change['original_event_type'] ?? '') === 'match' ? ($change['opponent'] ?? '') : '',
+                    $displayTeamName ?? '',
+                    ($payload['event_type'] ?? $change['original_event_type']) === 'match'
+                        ? ($displayOpponent ?? '') : '',
                 ])),
-                $change['title'] ?? 'Termin nicht mehr vorhanden',
+                $displayTitle,
             ]));
-            $changeJump = ' data-dashboard-jump'
-                . $changeProposalAttribute
-                . ' data-occurrence-id="' . (int) $change['occurrence_id'] . '"'
-                . ' data-resource-type="' . $requestedResourceType . '"'
-                . ' data-start="' . Security::escape($requestedStart->format(DATE_ATOM)) . '"'
-                . ' title="Im Kalender anzeigen"';
+            $changeJump = $change['occurrence_id'] === null ? ''
+                : ' data-dashboard-jump'
+                    . $changeProposalAttribute
+                    . ' data-occurrence-id="' . (int) $change['occurrence_id'] . '"'
+                    . ' data-resource-type="' . $requestedResourceType . '"'
+                    . ' data-start="' . Security::escape($requestedStart->format(DATE_ATOM)) . '"'
+                    . ' title="Im Kalender anzeigen"';
             $changeRow = '<article class="request-row request-row-change" data-change-occurrence-id="'
                 . (int) $change['occurrence_id'] . '" data-request-key="change-' . (int) $change['id'] . '">'
                 . '<button type="button" class="request-summary" data-request-summary'
-                . $changeJump . '><span class="visually-hidden">Im Kalender anzeigen: </span>'
+                . $changeJump . ($changeJump !== '' ? '><span class="visually-hidden">Im Kalender anzeigen: </span>' : '>')
                 . self::requestStatusIcon($change['status'], $status)
-                . '<span class="request-summary-text"><strong class="request-summary-title">Änderungsanfrage: '
-                . Security::escape($changeTitle) . '</strong><span class="request-summary-date">'
+                . '<span class="request-summary-text"><strong class="request-summary-title">'
+                . $changeRequestLabel . ': ' . Security::escape($changeTitle)
+                . '</strong><span class="request-summary-date">'
                 . Security::escape('Gewünscht: ' . $requestedStart->format('d.m.Y H:i') . ' · ' . implode(', ', $change['resource_names']))
                 . '</span></span></button>'
                 . '<div class="request-row-details">'
@@ -1172,8 +1269,11 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 $changeRow .= '<span class="small text-secondary">Anfrage von '
                     . Security::escape($change['requester_name'] ?? 'Unbekannt') . '</span>';
             }
-            if ($change['kind'] === 'change') {
-                $payload = $change['payload'];
+            if ($isCancellationRequest) {
+                $changeRow .= '<span class="request-details small">Das Spiel soll storniert werden.</span>';
+            } else {
+                $proposedTeamName = $displayTeamName;
+                $proposedOpponent = $displayOpponent;
                 $requestedStartDate = Recurrence::parseLocalDateTime((string) $payload['starts_at']);
                 $requestedEndDate = Recurrence::parseLocalDateTime((string) $payload['ends_at']);
                 $requestedEnd = ($requestedStartDate->format('Y-m-d') !== $requestedEndDate->format('Y-m-d')
@@ -1182,6 +1282,12 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 $changeRow .= '<span class="request-details small">Gewünschtes Ende: '
                     . Security::escape($requestedEnd)
                     . ' · Kategorie: ' . Security::escape($change['proposed_type_name'])
+                    . ($proposedTeamName !== $change['team_name']
+                        ? ' · Mannschaft: ' . Security::escape((string) ($proposedTeamName ?? ''))
+                        : '')
+                    . ($proposedOpponent !== $change['opponent']
+                        ? ' · Gegner: ' . Security::escape((string) ($proposedOpponent ?? ''))
+                        : '')
                     . ' · Wiederholung: ' . Security::escape((string) ($payload['frequency'] ?? 'none'))
                     . (($payload['frequency'] ?? 'none') !== 'none'
                         ? ', Intervall ' . (int) ($payload['interval'] ?? 1)
@@ -1213,7 +1319,24 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 $common = '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '">'
                     . '<input type="hidden" name="request_id" value="' . (int) $change['id'] . '">'
                     . '<input type="hidden" name="version" value="' . Security::escape($change['version']) . '">';
-                $changeRow .= '<form method="post" action="/?action=booking-change-decision">' . $common
+                $payload = $change['payload'];
+                $approvalTeamName = array_key_exists('team_name', $payload)
+                    ? $payload['team_name'] : $change['team_name'];
+                $approvalOpponent = array_key_exists('opponent', $payload)
+                    ? $payload['opponent'] : $change['opponent'];
+                $changeRow .= '<form method="post" action="/?action=booking-change-decision"'
+                    . ' data-confirm-action="approval" data-spielplus-approval'
+                    . ' data-request-kind="' . Security::escape($change['kind']) . '"'
+                    . ' data-event-type="' . Security::escape((string) ($payload['event_type'] ?? $change['original_event_type'] ?? '')) . '"'
+                    . ' data-original-event-type="' . Security::escape((string) ($change['original_event_type'] ?? '')) . '"'
+                    . ' data-team-name="' . Security::escape((string) ($approvalTeamName ?? '')) . '"'
+                    . ' data-original-team-name="' . Security::escape((string) ($change['team_name'] ?? '')) . '"'
+                    . ' data-opponent="' . Security::escape((string) ($approvalOpponent ?? '')) . '"'
+                    . ' data-original-opponent="' . Security::escape((string) ($change['opponent'] ?? '')) . '">'
+                    . $common
+                    . '<input type="hidden" name="spielplus_create" value="0">'
+                    . '<input type="hidden" name="official_referee" value="0">'
+                    . '<input type="hidden" name="spielplus_cancel" value="0">'
                     . '<input type="hidden" name="decision" value="approve">'
                     . '<button class="btn btn-sm btn-success" type="submit">Freigeben</button></form>'
                     . '<form method="post" action="/?action=booking-change-decision" data-confirm-action="reject">'
@@ -1228,7 +1351,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     . '<button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form>';
             }
             $changeRow .= '</div></div></div>'
-                . self::requestCalendarButton($changeJump, 'Änderungsanfrage ' . $changeTitle) . '</article>';
+                . self::requestCalendarButton($changeJump, $changeRequestLabel . ' ' . $changeTitle) . '</article>';
             $changeRowsByOccurrence[(int) $change['occurrence_id']][] = $changeRow;
         }
 
@@ -1248,7 +1371,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $unmatchedChangeRows .= implode('', $occurrenceRows);
         }
         $changeSection = $unmatchedChangeRows === '' ? ''
-            : '<section class="mb-3"><h3 class="h6">Weitere Änderungsanfragen</h3>'
+            : '<section class="mb-3"><h3 class="h6">Weitere Änderungs- und Stornierungsanfragen</h3>'
                 . $unmatchedChangeRows . '</section>';
 
         $empty = $showAllRequests
@@ -1256,7 +1379,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             : ($staff ? 'Es gibt keine offenen Buchungsanfragen.' : 'Du hast keine offenen Buchungsanfragen.');
         $description = $showAllRequests
             ? ''
-            : 'Offene Buchungs- und Änderungsanfragen' . ($staff ? ' zur Freigabe.' : '.');
+            : 'Offene Buchungs-, Änderungs- und Stornierungsanfragen' . ($staff ? ' zur Freigabe.' : '.');
         $requestQueryPrefix = $requestBaseUrl . (str_contains($requestBaseUrl, '?') ? '&' : '?');
         $requestViewUrl = $requestQueryPrefix . 'dashboard_view=requests';
         $teamViewUrl = $requestQueryPrefix . 'dashboard_view=teams';
@@ -1285,7 +1408,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 ? '<p class="text-secondary">' . $description . '</p>'
                 : '') . '
 ' . self::inlineError($error) . '
-<div class="request-list-controls">' . $requestCreateButton . $manualDigestButton
+<div class="request-list-controls">' . $requestCreateButton
             . '<a class="btn btn-sm btn-outline-secondary" href="' . Security::escape($toggleUrl) . '">'
             . $toggleLabel . '</a>'
             . ($assignedTeams !== []

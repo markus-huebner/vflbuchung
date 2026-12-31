@@ -44,38 +44,47 @@ $input = [
 $match = $booking->create($input, $trainer);
 $booking->approve($booking->pendingSeriesAssignmentIds($match['occurrence_id'], $admin), $admin);
 $text = [
-    'structured_text' => '1', 'event_type' => 'external', 'team_id' => (string) $otherId,
-    'team_name' => 'Manipuliert', 'combined_title' => 'Neu – Hinweis', 'title' => 'Neu – Hinweis',
-    'opponent' => 'Neuer Gegner', 'original_opponent' => 'Altgegner', 'private_notes' => 'Neue Notiz',
+    'structured_text' => '1', 'event_type' => 'match',
+    'combined_title' => 'Neuer Hinweis', 'title' => 'Neuer Hinweis',
+    'original_opponent' => 'Altgegner', 'private_notes' => 'Neue Notiz',
     'original_title' => 'Alt – Hinweis', 'original_team_name' => 'U19', 'original_private_notes' => '', 'scope' => 'one',
 ];
-foreach ([['team_id' => ''], ['team_id' => (string) $unassignedId], ['original_opponent' => 'Veraltet']] as $invalid) {
+foreach ([
+    ['team_id' => (string) $otherId, 'team_name' => 'U15'],
+    ['opponent' => 'Neuer Gegner'],
+] as $invalid) {
     try {
         $booking->editOwnText($match['occurrence_id'], array_replace($text, $invalid), $trainer);
-        throw new LogicException('An invalid structured text edit was accepted.');
+        throw new LogicException('A trainer changed team or opponent through the text editor.');
     } catch (RuntimeException $exception) {
-        if (!str_contains($exception->getMessage(), 'Mannschaft')
-            && !str_contains($exception->getMessage(), 'inzwischen geändert')) throw $exception;
+        if (!str_contains($exception->getMessage(), 'Änderungsanfrage')) throw $exception;
     }
+}
+$staleOpponent = array_replace($text, ['original_opponent' => 'Veraltet']);
+try {
+    $booking->editOwnText($match['occurrence_id'], $staleOpponent, $trainer);
+    throw new LogicException('A stale opponent snapshot was accepted.');
+} catch (RuntimeException $exception) {
+    if (!str_contains($exception->getMessage(), 'inzwischen geändert')) throw $exception;
 }
 $booking->editOwnText($match['occurrence_id'], $text, $trainer);
 $query = $pdo->prepare('SELECT team_name, title, opponent, private_notes FROM booking_occurrences WHERE id = ?');
 $query->execute([$match['occurrence_id']]);
 $updated = $query->fetch();
-if ($updated['team_name'] !== 'U15' || $updated['title'] !== 'Neu – Hinweis'
-    || $updated['opponent'] !== 'Neuer Gegner' || $updated['private_notes'] !== 'Neue Notiz') {
-    throw new RuntimeException('Structured text edits must save the selected team, note and opponent separately.');
+if ($updated['team_name'] !== 'U19' || $updated['title'] !== 'Neuer Hinweis'
+    || $updated['opponent'] !== 'Altgegner' || $updated['private_notes'] !== 'Neue Notiz') {
+    throw new RuntimeException('Text edits must preserve the team and opponent.');
 }
-$teams->setActive($otherId, false);
+$teams->setActive($firstId, false);
 $booking->editOwnText($match['occurrence_id'], array_replace($text, [
-    'team_id' => 'existing', 'title' => '', 'combined_title' => '', 'opponent' => 'Neuer Gegner',
-    'original_title' => 'Neu – Hinweis', 'original_team_name' => 'U15',
-    'original_opponent' => 'Neuer Gegner', 'original_private_notes' => 'Neue Notiz',
+    'title' => '', 'combined_title' => '',
+    'original_title' => 'Neuer Hinweis', 'original_private_notes' => 'Neue Notiz',
 ]), $trainer);
 $query->execute([$match['occurrence_id']]);
-if (($updated = $query->fetch())['team_name'] !== 'U15' || $updated['title'] !== '') {
-    throw new RuntimeException('An existing inactive team must be retained and permit an empty pitch note.');
+if (($updated = $query->fetch())['team_name'] !== 'U19' || $updated['title'] !== '') {
+    throw new RuntimeException('Text edits must retain an existing inactive team.');
 }
+$teams->setActive($firstId, true);
 
 $bus = $booking->create(array_replace($input, [
     'event_type' => 'bus', 'resource_mode' => 'bus', 'resource_ids' => [$busId],
@@ -83,7 +92,7 @@ $bus = $booking->create(array_replace($input, [
 ]), $trainer);
 $booking->approve($booking->pendingSeriesAssignmentIds($bus['occurrence_id'], $admin), $admin);
 $busText = [
-    'structured_text' => '1', 'team_id' => (string) $firstId, 'combined_title' => 'Fahrt – Auswärts',
+    'structured_text' => '1', 'combined_title' => 'Fahrt – Auswärts',
     'title' => 'Fahrt – Auswärts', 'private_notes' => '', 'original_title' => 'Fahrt zum Spiel',
     'original_team_name' => 'U19', 'original_private_notes' => '', 'scope' => 'one',
 ];

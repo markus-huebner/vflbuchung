@@ -53,11 +53,11 @@ Mit **Alle Anfragen anzeigen** siehst du auch abgeschlossene Einträge und deren
 
 ## Bestätigte eigene Buchung ändern
 
-Öffne den bestätigten Termin im Kalender. Bei Buchungen aus deiner eigenen Anfrage kannst du **Texte ändern**, um Mannschaft, Hinweis beziehungsweise Fahrtzweck, die interne Notiz oder die Kabinentexte zugeordneter Kabinen (zum Beispiel Heim, Gast oder Schiedsrichter) sofort zu aktualisieren. Bei Spielen kannst du auch den Gegner ändern. Bei einer Serie wählst du, ob die Änderung nur diesen Termin, diesen und zukünftige Termine oder die gesamte Serie betrifft.
+Öffne den bestätigten Termin im Kalender. Bei Buchungen aus deiner eigenen Anfrage kannst du **Texte ändern**, um den Hinweis beziehungsweise Fahrtzweck, die interne Notiz oder die Kabinentexte zugeordneter Kabinen (zum Beispiel Heim, Gast oder Schiedsrichter) sofort zu aktualisieren. Mannschaft und Gegner kannst du dort nicht ändern. Bei einer Serie wählst du, ob die Textänderung nur diesen Termin, diesen und zukünftige Termine oder die gesamte Serie betrifft.
 
-Für Änderungen an Termin, Plätzen, Fahrzeug, Buchungsart oder Wiederholung wählst du **Änderung anfragen**. Die Änderungen werden erst nach Freigabe durch einen Verwalter oder Admin wirksam. Mannschaft, Gegner, Hinweis und die Kabinentexte zugeordneter Kabinen kannst du dort ebenfalls anpassen; sie werden sofort gespeichert. Kabinen selbst kann nur ein Verwalter oder Admin ändern. Eine neue Anfrage für denselben Termin ersetzt deine noch offene Änderungsanfrage.
+Für Änderungen an Termin, Plätzen, Fahrzeug, Buchungsart, Wiederholung, Mannschaft oder Gegner wählst du **Änderung anfragen**. Termin- und Platzänderungen werden erst nach Freigabe durch einen Verwalter oder Admin wirksam. Mannschaft, Gegner, Hinweis und die Kabinentexte zugeordneter Kabinen kannst du dort ebenfalls anpassen; sie werden sofort gespeichert. Kabinen selbst kann nur ein Verwalter oder Admin ändern. Eine neue Anfrage für denselben Termin ersetzt deine noch offene Änderungsanfrage.
 
-Mit **Stornieren** kannst du einen einzelnen Termin deiner bestätigten Buchung unmittelbar stornieren. Die Stornierung wird sofort wirksam; die Verwalter erhalten eine Information.
+Mit **Stornieren** kannst du einen einzelnen Termin deiner bestätigten Buchung stornieren. Andere Buchungen werden sofort storniert; bei Spielen wird zunächst eine Stornierungsanfrage an die Verwalter gesendet. Das Spiel bleibt bis zu deren Freigabe gebucht.
 
 ## Häufige Fragen
 

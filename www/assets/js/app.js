@@ -21,6 +21,7 @@ import { initTeamUserPicker } from './team-user-picker.mjs';
 import { initPasswordDialogs } from './password-dialogs.mjs';
 import { initProfileTeamPicker } from './profile-team-picker.mjs';
 import { initMailFeedback, isMailForm } from './mail-feedback.mjs';
+import { initMailQueueStatus } from './mail-queue-status.mjs';
 import { initSpielplusPreview } from './spielplus-preview.mjs';
 import { initSystemSettings } from './system-settings.mjs';
 import { initPushNotifications } from './push-notifications.mjs';
@@ -31,8 +32,18 @@ const app = window.VereinApp || {};
 initPushNotifications(document, window, app);
 const bookingSettings = app.bookingSettings || {};
 const calendarSettings = app.calendarSettings || {};
+const calendarDateStorageKey = 'vflbuchung:calendar-date';
+const savedCalendarDate = sessionStorage.getItem(calendarDateStorageKey);
+const storedCalendarDate = /^\d{4}-\d{2}-\d{2}$/.test(savedCalendarDate || '')
+  ? (() => {
+    const [year, month, day] = savedCalendarDate.split('-').map(Number);
+    const date = new Date(year, month - 1, day, 12);
+    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+      ? date : new Date();
+  })()
+  : new Date();
 const state = {
-  date: new Date(),
+  date: storedCalendarDate,
   view: calendarSettings.view || 'day',
   resourceType: 'pitch',
   resources: [],
@@ -55,6 +66,7 @@ if (availableResourceTypes.includes(linkedResourceType)) {
 }
 
 const mailFeedback = initMailFeedback(document, window);
+initMailQueueStatus(document, window);
 const bookingTypesByCode = new Map((app.bookingTypes || []).map((type) => [type.code, type]));
 
 const setupMailTransport = document.querySelector('#setup-mail-transport');
@@ -206,6 +218,10 @@ function rangeForView() {
   return { start, end };
 }
 
+function persistCalendarDate() {
+  sessionStorage.setItem(calendarDateStorageKey, localDate(state.date));
+}
+
 async function loadCalendar(focusRequestId = null) {
   const { start, end } = rangeForView();
   state.events = await fetchEvents(start, end, state.resourceType, focusRequestId);
@@ -214,6 +230,7 @@ async function loadCalendar(focusRequestId = null) {
 
 async function navigateCalendar(direction) {
   state.date = shiftCalendarDate(state.date, state.view, direction);
+  persistCalendarDate();
   try {
     await loadCalendar();
     highlightCalendarDate();
@@ -865,16 +882,11 @@ function showEvent(event) {
       ownTextForm.elements.original_private_notes.value = event.private_notes || '';
       ownTextForm.elements.original_opponent.value = event.opponent || '';
       ownTextForm.elements.event_type.value = event.event_type;
-      prepareBookingTeam(ownTextForm, event.team_name || '');
-      ownTextForm.elements.team_id.required = Number(ownTextForm.dataset.teamCount) > 0
-        && Boolean(event.team_name) && ['training', 'match', 'turnier', 'bus'].includes(event.event_type);
       ownTextForm.elements.combined_title.value = event.title || '';
       ownTextForm.elements.private_notes.value = event.private_notes || '';
-      ownTextForm.elements.opponent.value = event.opponent || '';
-      ownTextForm.elements.opponent.disabled = event.event_type !== 'match';
-      ownTextForm.querySelector('[data-own-text-opponent]').hidden = event.event_type !== 'match';
       ownTextForm.querySelector('label[for="own-text-title"]').textContent = isBus ? 'Fahrtzweck' : 'Hinweis';
-      updateBookingTitleRequirement(ownTextForm);
+      ownTextForm.elements.combined_title.required = isBus || !event.team_name;
+      validateRequiredNonWhitespace(ownTextForm.elements.combined_title);
       ownTextForm.querySelector('[data-own-text-scope]').hidden = !isRecurring(event);
       const cabinRows = createCabinLabelRows(Array.isArray(event.cabins_detail) ? event.cabins_detail : [], 'own-text-cabin');
       const cabinFieldset = ownTextForm.querySelector('[data-own-text-cabins]');
@@ -968,7 +980,9 @@ function prepareBookingTeam(form, teamName = '') {
 function syncBookingText(form) {
   form.elements.title.value = form.elements.combined_title.value.trim();
   const select = form.elements.team_id;
-  form.elements.team_name.value = select.value ? select.selectedOptions[0].textContent : '';
+  if (select && form.elements.team_name) {
+    form.elements.team_name.value = select.value ? select.selectedOptions[0].textContent : '';
+  }
 }
 
 function validateRequiredNonWhitespace(field) {
@@ -1390,6 +1404,25 @@ function bookingError(message = '', kind = 'danger') {
   if (message) error.scrollIntoView({ block: 'center' });
 }
 
+function showSpielplusPrompt(show) {
+  const prompt = bookingForm?.querySelector('[data-spielplus-confirm]');
+  const submit = bookingForm?.querySelector('[data-booking-submit]');
+  const approve = bookingForm?.querySelector('[data-request-approve]');
+  if (!prompt || !submit) return;
+  prompt.hidden = !show;
+  submit.hidden = show;
+  if (approve) approve.hidden = show || !editingRequest?.can_approve;
+}
+
+function resetSpielplusPrompt() {
+  bookingForm.dataset.spielplusDecisionReady = '';
+  const create = bookingForm?.querySelector('[data-spielplus-create]');
+  const referee = bookingForm?.querySelector('[data-spielplus-referee]');
+  if (create) create.checked = false;
+  if (referee) referee.checked = false;
+  showSpielplusPrompt(false);
+}
+
 async function submitBooking(event) {
   event.preventDefault();
   const approveRequest = Boolean(editingRequest?.approve);
@@ -1422,6 +1455,51 @@ async function submitBooking(event) {
     return;
   }
   const submit = bookingForm.querySelector('[data-booking-submit]');
+  const shouldAskSpielplus = ['admin', 'manager'].includes(bookingForm.dataset.userRole)
+    && String(app.bookingSettings?.spielplus_contact_email || '').trim() !== ''
+    && eventType === 'match'
+    && bookingForm.elements.opponent.value.trim() !== ''
+    && (editingRequest
+      ? approveRequest
+      : !editingBooking
+        || String(editingBooking.team_name || '').trim() !== String(bookingForm.elements.team_name.value || '').trim()
+        || String(editingBooking.opponent || '').trim() !== bookingForm.elements.opponent.value.trim()
+        || String(editingBooking.game_start_time || '').slice(0, 5)
+          !== String(bookingForm.elements.game_start_time.value || '').slice(0, 5));
+  if (bookingForm.dataset.spielplusDecisionReady !== 'true' && shouldAskSpielplus) {
+    if (!Array.isArray(app.spielplusTeams)) {
+      try {
+        const response = await fetch('/?api=spielplus-team-settings', {
+          headers: { Accept: 'application/json' },
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Die Mannschaftsvorgaben konnten nicht geladen werden.');
+        app.spielplusTeams = result.teams;
+      } catch (error) {
+        bookingError(error.message || 'Die Mannschaftsvorgaben konnten nicht geladen werden.', 'danger');
+        return;
+      }
+    }
+    if (editingRequest) editingRequest.approve = approveRequest;
+    const teamSelect = bookingForm.elements.team_id;
+    const selectedTeam = app.spielplusTeams.find((team) => (
+      (teamSelect.value && teamSelect.value !== 'existing' && String(team.id) === teamSelect.value)
+      || (team.name === bookingForm.elements.team_name.value)
+    ));
+    bookingForm.querySelector('[data-spielplus-create]').checked = Boolean(selectedTeam?.spielplus_matches);
+    bookingForm.querySelector('[data-spielplus-referee]').checked = Boolean(selectedTeam?.official_referee);
+    const prompt = bookingForm.querySelector('[data-spielplus-confirm]');
+    if (prompt) prompt.hidden = false;
+    submit.hidden = true;
+    const approve = bookingForm.querySelector('[data-request-approve]');
+    if (approve) approve.hidden = true;
+    bookingForm.querySelector('[data-spielplus-continue]')?.focus?.();
+    return;
+  }
+  bookingForm.dataset.spielplusDecisionReady = '';
+  const spielplusPrompt = bookingForm.querySelector('[data-spielplus-confirm]');
+  if (spielplusPrompt) spielplusPrompt.hidden = true;
+  submit.hidden = false;
   bookingError();
   bookingForm.dataset.saved = '';
   submit.disabled = true;
@@ -1693,6 +1771,7 @@ async function showRequestInCalendar(button, requestRow = null) {
   });
   const date = berlinDateTimeInput(button.dataset.start).split('T')[0];
   state.date = new Date(`${date}T12:00:00`);
+  persistCalendarDate();
   state.view = 'day';
   state.resourceType = button.dataset.resourceType;
   calendarSelection = {
@@ -2003,6 +2082,7 @@ function initControls() {
       title: 'Kalenderdatum auswählen',
       onSelect: (value) => {
         state.date = new Date(`${value}T12:00:00`);
+        persistCalendarDate();
         void loadCalendar().catch((error) => announce(error.message, 'danger'));
       },
     });
@@ -2232,6 +2312,7 @@ function initControls() {
   });
   document.querySelector('#calendar-today')?.addEventListener('click', async () => {
     state.date = new Date();
+    persistCalendarDate();
     try {
       await loadCalendar();
       highlightCalendarDate();
@@ -2338,6 +2419,15 @@ function initControls() {
     editingRequest.approve = true;
     bookingForm.requestSubmit();
   });
+  bookingForm?.querySelector('[data-spielplus-cancel]')?.addEventListener('click', () => {
+    if (editingRequest) editingRequest.approve = false;
+    resetSpielplusPrompt();
+  });
+  bookingForm?.querySelector('[data-spielplus-continue]')?.addEventListener('click', () => {
+    bookingForm.dataset.spielplusDecisionReady = 'true';
+    showSpielplusPrompt(false);
+    bookingForm.requestSubmit(bookingForm.querySelector('[data-booking-submit]'));
+  });
   detailsDialog?.querySelector('[data-event-approve]')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const button = event.currentTarget.querySelector('button[type="submit"]');
@@ -2357,7 +2447,6 @@ function initControls() {
   const ownTextForm = detailsDialog?.querySelector('[data-own-text-form]');
   if (ownTextForm) {
     initRequiredNonWhitespace(ownTextForm);
-    ownTextForm.elements.team_id.addEventListener('change', () => updateBookingTitleRequirement(ownTextForm));
     ownTextForm.addEventListener('submit', () => syncBookingText(ownTextForm));
   }
   document.addEventListener('click', (event) => {
@@ -2379,6 +2468,13 @@ function initControls() {
   bookingForm?.querySelector('[data-booking-date]')?.addEventListener('input', updateRecurrenceFields);
   bookingForm?.querySelector('[data-booking-date]')?.addEventListener('change', updateRecurrenceFields);
   bookingForm?.addEventListener('submit', submitBooking);
+  bookingForm?.addEventListener('reset', () => {
+    bookingForm.dataset.spielplusDecisionReady = '';
+    const prompt = bookingForm.querySelector('[data-spielplus-confirm]');
+    if (prompt) prompt.hidden = true;
+    const submit = bookingForm.querySelector('[data-booking-submit]');
+    if (submit) submit.hidden = false;
+  });
   bookingForm?.addEventListener('input', () => {
     syncGameStartTimeValidity();
     if (bookingForm.dataset.saved !== 'true') bookingError();
@@ -2399,8 +2495,8 @@ function initControls() {
       bookingForm.elements.count.value = editingBooking.scope_counts[bookingForm.elements.scope.value];
     }
   });
-  document.addEventListener('submit', (event) => {
-    const form = event.target.closest('form[data-confirm-action]');
+  document.addEventListener('submit', async (event) => {
+    const form = event.target.closest('form[data-confirm-action], form[data-spielplus-approval]');
     if (!form) return;
     if (form.dataset.confirmed === 'true') {
       delete form.dataset.confirmed;
@@ -2414,6 +2510,18 @@ function initControls() {
       requestRecurrenceScope('delete', form);
       return;
     }
+    const approvalForm = form.matches('[data-spielplus-approval]');
+    const approvalCancellation = approvalForm && form.dataset.requestKind === 'cancel';
+    const approvalRemovesOpponent = approvalForm && form.dataset.requestKind === 'change'
+      && form.dataset.originalEventType === 'match'
+      && String(form.dataset.originalOpponent || '').trim() !== ''
+      && (form.dataset.eventType !== 'match' || String(form.dataset.opponent || '').trim() === '');
+    const canNotifyApproval = approvalForm
+      && ((form.dataset.eventType === 'match' && String(form.dataset.opponent || '').trim() !== '')
+        || (form.dataset.originalEventType === 'match'
+          && String(form.dataset.originalOpponent || '').trim() !== ''))
+      && String(bookingSettings.spielplus_contact_email || '').trim() !== '';
+    if (approvalForm && !canNotifyApproval) return;
 
     delete form.dataset.scopeConfirmed;
     event.preventDefault();
@@ -2423,19 +2531,71 @@ function initControls() {
     }
 
     const action = form.dataset.confirmAction;
+    const cancellationWrap = actionConfirmDialog.querySelector('[data-spielplus-cancel-wrap]');
+    const cancellationCheckbox = actionConfirmDialog.querySelector('[data-spielplus-cancel-checkbox]');
+    const approvalWrap = actionConfirmDialog.querySelector('[data-spielplus-approval-wrap]');
+    const approvalCreateCheckbox = actionConfirmDialog.querySelector('[data-spielplus-approval-create]');
+    const approvalRefereeCheckbox = actionConfirmDialog.querySelector('[data-spielplus-approval-referee]');
+    const cancellationField = form.elements.namedItem('spielplus_cancel');
+    const approvalEventType = approvalForm ? form.dataset.eventType : selectedEvent?.event_type;
+    const approvalOpponent = approvalForm ? form.dataset.opponent : selectedEvent?.opponent;
+    const canNotifySpielplus = (form.matches('[data-cancel-form]') || approvalCancellation)
+      && approvalEventType === 'match'
+      && String(approvalOpponent || '').trim() !== ''
+      && String(bookingSettings.spielplus_contact_email || '').trim() !== '';
+    const showCancellationChoice = (canNotifySpielplus && (form.matches('[data-cancel-form]') || approvalCancellation))
+      || (canNotifyApproval && approvalRemovesOpponent);
+    if (cancellationWrap) cancellationWrap.hidden = !showCancellationChoice;
+    if (cancellationCheckbox) cancellationCheckbox.checked = false;
+    if (cancellationField) cancellationField.value = '0';
+    const showApprovalChoices = canNotifyApproval && !approvalCancellation && !approvalRemovesOpponent;
+    if (approvalWrap) approvalWrap.hidden = !showApprovalChoices;
+    if (approvalCreateCheckbox) approvalCreateCheckbox.checked = false;
+    if (approvalRefereeCheckbox) approvalRefereeCheckbox.checked = false;
+    if (showApprovalChoices || (approvalForm && showCancellationChoice)) {
+      if (!Array.isArray(app.spielplusTeams)) {
+        try {
+          const response = await fetch('/?api=spielplus-team-settings', {
+            headers: { Accept: 'application/json' },
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'Die Mannschaftsvorgaben konnten nicht geladen werden.');
+          app.spielplusTeams = result.teams;
+        } catch (error) {
+          announce(error.message || 'Die Mannschaftsvorgaben konnten nicht geladen werden.', 'danger');
+          return;
+        }
+      }
+      const selectedTeamName = showCancellationChoice && approvalForm
+        ? form.dataset.originalTeamName : form.dataset.teamName;
+      const selectedTeam = app.spielplusTeams.find((team) => team.name === selectedTeamName);
+      if (showApprovalChoices && approvalCreateCheckbox) {
+        approvalCreateCheckbox.checked = Boolean(selectedTeam?.spielplus_matches);
+      }
+      if (showApprovalChoices && approvalRefereeCheckbox) {
+        approvalRefereeCheckbox.checked = Boolean(selectedTeam?.official_referee);
+      }
+      if (approvalForm && showCancellationChoice && cancellationCheckbox) {
+        cancellationCheckbox.checked = Boolean(selectedTeam?.spielplus_matches);
+      }
+    }
     const rejecting = action === 'reject';
     const sendDigest = action === 'send-digest';
     const spielplusReset = action === 'spielplus-reset';
     actionConfirmDialog.classList.toggle('confirm-mail-dialog', sendDigest);
     const requestDeletion = form.action.includes('booking-delete');
     const ownCancellation = action === 'own-cancel';
+    const ownCancellationRequest = ownCancellation && selectedEvent?.event_type === 'match';
     const seriesRequest = form.elements.namedItem('request_scope')?.value === 'series';
     const bookingTypeRemoval = form.action.includes('booking-type-remove');
     const bookingTypeName = form.dataset.confirmItemName || 'Buchungsart';
     const title = spielplusReset ? 'Importeinstellungen löschen?'
       : sendDigest ? 'Mails versenden?'
+      : approvalCancellation || approvalRemovesOpponent ? 'Spiel stornieren und SpielPlus aktualisieren?'
+      : showApprovalChoices ? 'SpielPlus-Angaben bestätigen?'
       : rejecting
       ? 'Buchungsanfrage ablehnen?'
+      : ownCancellationRequest ? 'Stornierungsanfrage stellen?'
       : ownCancellation ? 'Buchung stornieren?'
       : bookingTypeRemoval
         ? `Buchungsart "${bookingTypeName}" entfernen?`
@@ -2443,9 +2603,13 @@ function initControls() {
     const message = spielplusReset
       ? 'Alle gespeicherten Mannschafts- und Platzzuordnungen sowie Zeiten für den SpielPlus-Import werden gelöscht. Buchungen und allgemeine Vorgaben bleiben erhalten. Dieser Vorgang kann nicht rückgängig gemacht werden.'
       : sendDigest ? 'Diese E-Mails sind aktuell für den Versand vorgemerkt:'
+      : approvalCancellation ? 'Das Spiel wird nach der Freigabe storniert. Soll die Absage auch an die SpielPlus-verantwortliche Person übermittelt werden?'
+      : approvalRemovesOpponent ? 'Die Spieländerung wird freigegeben. Soll das bisherige Spiel auch aus SpielPlus ausgetragen werden?'
+      : showApprovalChoices ? 'Sollen das Spiel und die Schiedsrichtervorgabe für SpielPlus vorgemerkt werden?'
       : rejecting
       ? seriesRequest ? 'Möchten Sie alle offenen Termine dieser Serienanfrage wirklich ablehnen?'
         : 'Möchten Sie diese Buchungsanfrage wirklich ablehnen?'
+      : ownCancellationRequest ? 'Die Stornierung wird den Verwaltern zur Freigabe vorgelegt.'
       : ownCancellation ? 'Die Buchung wird sofort storniert. Die Verwalter erhalten eine Information.'
       : bookingTypeRemoval
         ? `Möchten Sie "${bookingTypeName}" wirklich entfernen? Bei vorhandenen Terminen wird die Buchungsart archiviert.`
@@ -2463,9 +2627,11 @@ function initControls() {
     reasonInput.setCustomValidity('');
     reasonInput.value = '';
     const confirmButton = actionConfirmDialog.querySelector('[data-confirm-submit]');
-    confirmButton.textContent = sendDigest ? 'Jetzt versenden' : rejecting
-      ? 'Ablehnen' : ownCancellation ? 'Stornieren' : bookingTypeRemoval ? 'Entfernen' : 'Löschen';
-    confirmButton.classList.toggle('btn-danger', !sendDigest);
+    confirmButton.textContent = sendDigest ? 'Jetzt versenden' : showApprovalChoices || approvalCancellation || approvalRemovesOpponent ? 'Freigeben' : rejecting
+      ? 'Ablehnen' : ownCancellationRequest ? 'Anfragen' : ownCancellation ? 'Stornieren' : bookingTypeRemoval ? 'Entfernen' : 'Löschen';
+    confirmButton.classList.toggle('btn-danger', !sendDigest && !showApprovalChoices
+      && !approvalCancellation && !approvalRemovesOpponent);
+    confirmButton.classList.toggle('btn-success', showApprovalChoices || approvalCancellation || approvalRemovesOpponent);
     confirmButton.classList.toggle('btn-primary', sendDigest);
     confirmButton.disabled = sendDigest;
     const summary = actionConfirmDialog.querySelector('[data-confirm-mail-summary]');
@@ -2570,6 +2736,32 @@ function initControls() {
       }
       reasonField.value = reason;
     }
+    if (form.matches('[data-cancel-form]')) {
+      const spielplusField = form.elements.namedItem('spielplus_cancel');
+      const spielplusCheckbox = actionConfirmDialog.querySelector('[data-spielplus-cancel-checkbox]');
+      if (spielplusField) spielplusField.value = spielplusCheckbox?.checked ? '1' : '0';
+    }
+    if (form.matches('[data-spielplus-approval]')) {
+      const spielplusField = form.elements.namedItem('spielplus_cancel');
+      const cancellationChoice = actionConfirmDialog.querySelector('[data-spielplus-cancel-checkbox]');
+      const removesGame = form.dataset.requestKind === 'cancel'
+        || (form.dataset.originalEventType === 'match'
+          && String(form.dataset.originalOpponent || '').trim() !== ''
+          && (form.dataset.eventType !== 'match' || String(form.dataset.opponent || '').trim() === ''));
+      if (spielplusField && removesGame) {
+        spielplusField.value = cancellationChoice?.checked ? '1' : '0';
+      }
+    }
+    if (form.matches('[data-spielplus-approval][data-request-kind="change"]')) {
+      const createField = form.elements.namedItem('spielplus_create');
+      const refereeField = form.elements.namedItem('official_referee');
+      if (createField) {
+        createField.value = actionConfirmDialog.querySelector('[data-spielplus-approval-create]')?.checked ? '1' : '0';
+      }
+      if (refereeField) {
+        refereeField.value = actionConfirmDialog.querySelector('[data-spielplus-approval-referee]')?.checked ? '1' : '0';
+      }
+    }
     pendingConfirmationForm = null;
     actionConfirmDialog.close();
     form.dataset.confirmed = 'true';
@@ -2612,6 +2804,10 @@ function initControls() {
         editingBooking.resource_mode = proposal.resource_mode;
         editingBooking.resource_ids = proposal.resource_ids;
         editingBooking.game_start_time = proposal.game_start_time;
+        editingBooking.team_name = Object.prototype.hasOwnProperty.call(proposal, 'team_name')
+          ? proposal.team_name : data.team_name;
+        editingBooking.opponent = Object.prototype.hasOwnProperty.call(proposal, 'opponent')
+          ? proposal.opponent : data.opponent;
         editingBooking.recurrence_rule = proposal.frequency === 'none' ? null : proposal;
       }
       bookingError();
@@ -2624,7 +2820,7 @@ function initControls() {
       }
       bookingForm.elements.game_start_time.value =
         String(proposal?.game_start_time ?? editingBooking.game_start_time ?? '').slice(0, 5);
-      prepareBookingTeam(bookingForm, data.team_name || '');
+      prepareBookingTeam(bookingForm, editingBooking.team_name || '');
       setCombinedTitle(bookingForm, data.title || '');
       bookingDates.setRange(proposal?.starts_at || berlinDateTimeInput(data.start),
         proposal?.ends_at || berlinDateTimeInput(data.end));

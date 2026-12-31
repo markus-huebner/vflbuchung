@@ -236,7 +236,14 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
     checkDateTimeFields($xpath, $form);
     checkRequiredTitle($xpath, $form);
     if ($trainer) {
-        checkRequiredTitle($xpath, '//*[@id="own-text-form"]', false);
+        check(
+            $xpath->query('//*[@id="own-text-form"]//textarea[@name="combined_title"][@required]')->length === 1,
+            'Trainers must still be able to edit a required note or vehicle purpose.'
+        );
+        check(
+            $xpath->query('//*[@id="own-text-form"]//*[@name="team_id" or @name="team_name" or @name="opponent"]')->length === 0,
+            'Trainers must not be able to change the team or opponent through text editing.'
+        );
     }
     check(
         $xpath->query($form . '//*[@id="recurrence-fields"]/div[contains(@class, "row")][./div[1][contains(@class, "col-sm-4")]//*[@id="frequency"]][./div[2][@data-recurrence-interval][contains(@class, "col-sm-4")]//*[@id="interval"]][./div[3][@id="weekday-choices"][contains(@class, "col-sm-4")]//*[@id="recurrence-weekday"]]')->length === 1
@@ -285,6 +292,10 @@ foreach (['trainer', 'manager', 'admin'] as $role) {
             $xpath->query('//*[@id="event-dialog"]//form[@data-cancel-form][@data-confirm-action="delete"]')->length === 1
                 && $xpath->query('//*[@id="event-dialog"]//form[@data-cancel-cabin-form][@data-confirm-action="delete"]')->length === 1,
             "$role: Confirm deletion of bookings and cabin assignments."
+        );
+        check(
+            $xpath->query('//*[@id="event-dialog"]//form[@data-cancel-form]//input[@name="spielplus_cancel" and @value="0"]')->length === 1,
+            "$role: Send the optional SpielPlus cancellation choice with the delete action."
         );
     }
     check(
@@ -407,6 +418,12 @@ check(str_contains($trainerCalendar, 'data-allow-cabins="false"'), 'Trainers mus
 $staffCalendar = Views::calendar(['role' => 'manager'], 'test-csrf', []);
 check(str_contains($staffCalendar, 'data-request-approve hidden'), 'The dialog must offer approval while reviewing a request.');
 check(str_contains($staffCalendar, '>Freigeben</button>'), 'The request approval action must be labeled Freigeben.');
+check(
+    str_contains($staffCalendar, 'data-spielplus-confirm')
+        && str_contains($staffCalendar, 'name="spielplus_create"')
+        && str_contains($staffCalendar, 'name="official_referee"'),
+    'Staff must be able to choose SpielPlus entry and referee assignment before saving a match.'
+);
 
 $staffDashboard = Views::dashboard(['role' => 'manager'], [$request], 'test-csrf');
 $document->loadHTML('<?xml encoding="UTF-8">' . $staffDashboard, LIBXML_NOERROR | LIBXML_NOWARNING);
@@ -610,6 +627,10 @@ $layoutXPath = new DOMXPath($layoutDocument);
 check(
     $layoutXPath->query('//dialog[@id="action-confirm-dialog"]//*[@data-confirm-submit]')->length === 1,
     'Render the shared confirmation dialog on every page.'
+);
+check(
+    $layoutXPath->query('//dialog[@id="action-confirm-dialog"]//*[@data-spielplus-cancel-wrap]//*[@data-spielplus-cancel-checkbox]')->length === 1,
+    'Offer an optional SpielPlus cancellation in the shared delete confirmation.'
 );
 foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
     $user = $role === null ? null : [
@@ -895,6 +916,7 @@ foreach (['training', 'match', 'external', 'bus'] as $eventType) {
 
 $buttonPages = [
     Views::calendar(['role' => 'admin'], 'test-csrf', []),
+    Views::bookingMails([], ['items' => [], 'page' => 1, 'page_count' => 1], 1, 1, 'test-csrf'),
     Views::users([], 'test-csrf', 1),
     Views::users([], 'test-csrf', 1, '', 'invite'),
     Views::users([], 'test-csrf', 1, '', 'create'),

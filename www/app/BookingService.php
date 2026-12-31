@@ -13,6 +13,7 @@ final class BookingService
 {
     private BookingTypeService $bookingTypes;
     private BookingNotificationService $notifications;
+    private SpielplusNotificationService $spielplusNotifications;
     private bool $pushNotificationsEnabled = true;
 
     public function __construct(
@@ -23,6 +24,7 @@ final class BookingService
     ) {
         $this->bookingTypes = $bookingTypes ?? new BookingTypeService($pdo);
         $this->notifications = new BookingNotificationService($pdo, $mailer, $config);
+        $this->spielplusNotifications = new SpielplusNotificationService($pdo, $mailer);
     }
 
     public function withoutPushNotifications(callable $operation): mixed
@@ -108,6 +110,7 @@ final class BookingService
             );
             $occurrenceNo = 0;
             $firstOccurrenceId = 0;
+            $createdOccurrenceIds = [];
             $futureOccurrenceIds = [];
             $notificationNow = new DateTimeImmutable('now', new DateTimeZone('UTC'));
             foreach ($occurrences as $occurrence) {
@@ -121,6 +124,7 @@ final class BookingService
                     'status' => $status,
                 ]);
                 $occurrenceId = (int) $this->pdo->lastInsertId();
+                $createdOccurrenceIds[] = $occurrenceId;
                 if ($firstOccurrenceId === 0) {
                     $firstOccurrenceId = $occurrenceId;
                 }
@@ -173,6 +177,21 @@ final class BookingService
                         (string) $details['starts_at'],
                         $firstFutureId
                     );
+            }
+        }
+        if (in_array($actor['role'], ['admin', 'manager'], true) && ($data['spielplus_create'] ?? '') === '1') {
+            foreach ($occurrences as $index => $occurrence) {
+                try {
+                    $this->spielplusNotifications->enqueueCreation(
+                        $groupData + [
+                            'starts_at' => Recurrence::toDatabase($occurrence['start']),
+                        ],
+                        ($data['official_referee'] ?? '') === '1',
+                        $createdOccurrenceIds[$index]
+                    );
+                } catch (Throwable $exception) {
+                    $mailErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: ' . $exception->getMessage();
+                }
             }
         }
         if ($timings !== null) {
@@ -496,6 +515,13 @@ final class BookingService
                 continue;
             }
             $type = $typesByCode[$payload['event_type']] ?? null;
+            $proposalDetails = [
+                'title' => $request['title'],
+                'team_name' => array_key_exists('team_name', $payload)
+                    ? $payload['team_name'] : $request['team_name'],
+                'opponent' => array_key_exists('opponent', $payload)
+                    ? $payload['opponent'] : $request['opponent'],
+            ];
             $recurrenceRule = ($payload['frequency'] ?? 'none') === 'none' ? null : $payload;
             $targetOccurrenceId = (int) $request['occurrence_id'];
             $firstAssignmentId = 0;
@@ -562,10 +588,10 @@ final class BookingService
                         'event_type_name' => $type['name'] ?? ($payload['event_type'] === 'bus' ? 'Fahrzeug' : $payload['event_type']),
                         'event_type_color' => $type['color_hex'] ?? BookingTypeService::palette()['violet-light']['hex'],
                         'event_type_text_color' => $type['text_hex'] ?? BookingTypeService::palette()['violet-light']['text_hex'],
-                        'title' => $request['title'],
-                        'team_name' => $request['team_name'],
-                        'opponent' => $request['opponent'],
-                        'display_title' => self::publicTitle($request),
+                        'title' => $proposalDetails['title'],
+                        'team_name' => $proposalDetails['team_name'],
+                        'opponent' => $proposalDetails['opponent'],
+                        'display_title' => self::publicTitle($proposalDetails),
                         'game_start_time' => $payload['game_start_time'] ?? null,
                         'private_notes' => null,
                         'start' => $proposalStart->format(DATE_ATOM),
@@ -1200,7 +1226,12 @@ final class BookingService
         ];
     }
 
-    public function cancel(int $assignmentId, array $actor, string $scope = 'one'): array
+    public function cancel(
+        int $assignmentId,
+        array $actor,
+        string $scope = 'one',
+        bool $notifySpielplus = false
+    ): array
     {
         if (!in_array($actor['role'], ['admin', 'manager'], true)) {
             throw new RuntimeException('Für das Löschen fehlen die Rechte.');
@@ -1274,10 +1305,29 @@ final class BookingService
             throw $exception;
         }
 
-        $mailErrors = $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
+        $mailErrors = [];
+        foreach ($mailOccurrences as $occurrence) {
+            if ($occurrence === null || ($occurrence['event_type'] ?? '') !== 'match') {
+                continue;
+            }
+            $occurrenceId = (int) $occurrence['id'];
+            if (!$notifySpielplus || trim((string) ($occurrence['opponent'] ?? '')) === '') {
+                $this->spielplusNotifications->discardPending($occurrenceId);
+                continue;
+            }
+            try {
+                if (!$this->spielplusNotifications->enqueueCancellation($occurrence, $occurrenceId)) {
+                    $this->spielplusNotifications->discardPending($occurrenceId);
+                    $mailErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: Ansprechpartner fehlt.';
+                }
+            } catch (Throwable $exception) {
+                $mailErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: ' . $exception->getMessage();
+            }
+        }
+        $mailErrors = array_merge($mailErrors, $mailDetails === null ? [] : $this->notifyRequesterOfRequest(
             $mailDetails,
             'Buchung gelöscht'
-        );
+        ));
         if ($mailDetails !== null) {
             $mailErrors = array_merge($mailErrors, $this->notifyTeamTrainers(
                 $mailDetails,
@@ -1308,6 +1358,9 @@ final class BookingService
         if ($target === null || $target['status'] !== 'confirmed'
             || (int) $target['requested_by'] !== (int) $actor['id']) {
             throw new RuntimeException('Die bestätigte Buchung wurde nicht gefunden.');
+        }
+        if ($target['event_type'] === 'match') {
+            return $this->requestConfirmedChange($occurrenceId, ['scope' => 'one'], $actor, true);
         }
 
         $this->pdo->beginTransaction();
@@ -1588,6 +1641,16 @@ final class BookingService
 
     public function editOwnText(int $occurrenceId, array $data, array $actor): int
     {
+        return $this->editOwnTextInternal($occurrenceId, $data, $actor, false);
+    }
+
+    private function editOwnTextInternal(
+        int $occurrenceId,
+        array $data,
+        array $actor,
+        bool $allowTeamOpponentChanges
+    ): int
+    {
         if (($actor['role'] ?? '') !== 'trainer') {
             throw new RuntimeException('Für diese Änderung fehlen die Rechte.');
         }
@@ -1600,6 +1663,12 @@ final class BookingService
                 throw new RuntimeException('Die Textangaben sind ungültig.');
             }
             $data[$field] = str_replace(["\r\n", "\r"], "\n", $data[$field]);
+        }
+        if (array_key_exists('original_opponent', $data)) {
+            if (!is_string($data['original_opponent'])) {
+                throw new RuntimeException('Die Textangaben sind ungültig.');
+            }
+            $data['original_opponent'] = str_replace(["\r\n", "\r"], "\n", $data['original_opponent']);
         }
         $cabinLabels = $this->ownCabinLabels($data);
         $target = $this->occurrenceDetails($occurrenceId);
@@ -1627,6 +1696,10 @@ final class BookingService
                 || str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes']) !== $data['original_private_notes']) {
                 throw new RuntimeException('Die Texte wurden inzwischen geändert. Bitte öffne die Buchung erneut.');
             }
+            if (!$allowTeamOpponentChanges && array_key_exists('original_opponent', $data)
+                && str_replace(["\r\n", "\r"], "\n", (string) $target['opponent']) !== $data['original_opponent']) {
+                throw new RuntimeException('Die Texte wurden inzwischen geändert. Bitte öffne die Buchung erneut.');
+            }
 
             $structured = ($data['structured_text'] ?? '') === '1';
             $combined = trim($data['combined_title']);
@@ -1634,39 +1707,53 @@ final class BookingService
                 [$target['team_name'], $target['title']],
                 static fn($value): bool => $value !== null && $value !== ''
             ));
-            $teamName = null;
+            $teamName = $allowTeamOpponentChanges ? null : $target['team_name'];
             $title = $combined;
             if ($structured) {
-                $data['event_type'] = $target['event_type'];
-                $data = $this->applyTeamSelection($data, $actor, $target);
-                if (!is_string($data['title'] ?? null)
-                    || (isset($data['team_name']) && !is_string($data['team_name']))) {
+                if (!is_string($data['title'] ?? null)) {
                     throw new RuntimeException('Die Textangaben sind ungültig.');
                 }
-                $teamName = $data['team_name'] ?? null;
                 $title = $data['title'];
+                if ($allowTeamOpponentChanges) {
+                    $data['event_type'] = $target['event_type'];
+                    $data = $this->applyTeamSelection($data, $actor, $target);
+                    if (isset($data['team_name']) && !is_string($data['team_name'])) {
+                        throw new RuntimeException('Die Textangaben sind ungültig.');
+                    }
+                    $teamName = $data['team_name'] ?? null;
+                }
             } elseif ($combined === $originalCombined) {
-                $teamName = $target['team_name'];
                 $title = $target['title'];
             } elseif (in_array($target['event_type'], ['training', 'match', 'bus'], true)
-                && str_contains($combined, ' – ')) {
+                && str_contains($combined, ' – ') && $allowTeamOpponentChanges) {
                 [$teamName, $title] = explode(' – ', $combined, 2);
                 if (trim($title) === '' && $target['event_type'] !== 'bus') {
                     $teamName = null;
                     $title = $combined;
                 }
+            } elseif (!$allowTeamOpponentChanges && is_string($teamName) && $teamName !== ''
+                && str_starts_with($combined, $teamName . ' – ')) {
+                $title = substr($combined, strlen($teamName . ' – '));
             } elseif ($target['event_type'] === 'bus' && $combined === (string) $target['team_name']) {
-                $teamName = $target['team_name'];
                 $title = '';
             }
             $teamName = $this->optionalText($teamName, 120);
             $title = $this->requiredTitle($title, $teamName !== null, $target['event_type'] === 'bus');
+            if (!$allowTeamOpponentChanges
+                && (array_key_exists('team_id', $data) || array_key_exists('team_name', $data)
+                    || array_key_exists('opponent', $data))) {
+                throw new RuntimeException(
+                    'Mannschaft und Gegner können über „Texte ändern“ nicht angepasst werden. Bitte stelle eine Änderungsanfrage.'
+                );
+            }
             $titleChanged = $structured
-                ? $teamName !== $target['team_name'] || $title !== $target['title']
+                ? ($allowTeamOpponentChanges && $teamName !== $target['team_name'])
+                    || $title !== $target['title']
                 : $combined !== trim($originalCombined);
             $opponentChanged = false;
             $opponent = null;
-            if ($structured && $target['event_type'] === 'match' && array_key_exists('opponent', $data)) {
+            if ($allowTeamOpponentChanges && $structured
+                && $target['event_type'] === 'match' && array_key_exists('opponent', $data)) {
                 if (!is_string($data['opponent']) || !is_string($data['original_opponent'] ?? null)) {
                     throw new RuntimeException('Die Textangaben sind ungültig.');
                 }
@@ -1881,9 +1968,6 @@ final class BookingService
         if (($actor['role'] ?? '') !== 'trainer') {
             throw new RuntimeException('Für Änderungsanfragen fehlen die Rechte.');
         }
-        if ($cancel) {
-            throw new RuntimeException('Stornierungen werden direkt ausgeführt und benötigen keine Freigabe.');
-        }
         $scope = $cancel ? 'one' : (string) ($data['scope'] ?? 'one');
         if (!in_array($scope, ['one', 'future', 'all'], true)) {
             throw new RuntimeException('Änderungsumfang ungültig.');
@@ -1893,7 +1977,12 @@ final class BookingService
             || (int) $target['requested_by'] !== (int) $actor['id']) {
             throw new RuntimeException('Die bestätigte Buchung wurde nicht gefunden.');
         }
-        $data = $this->applyTeamSelection($data, $actor, $target);
+        if ($cancel && $target['event_type'] !== 'match') {
+            throw new RuntimeException('Nur Spiele benötigen eine Stornierungsanfrage.');
+        }
+        if (!$cancel) {
+            $data = $this->applyTeamSelection($data, $actor, $target);
+        }
         $input = $cancel ? null : $this->validateBookingInput($data, $actor, (string) $target['event_type']);
         $this->pdo->beginTransaction();
         try {
@@ -1940,6 +2029,8 @@ final class BookingService
                     || Recurrence::toDatabase($input['start']) !== $target['starts_at']
                     || Recurrence::toDatabase($input['end']) !== $target['ends_at']
                     || $input['details']['game_start_time'] !== $target['game_start_time']
+                    || $input['details']['team_name'] !== $target['team_name']
+                    || $input['details']['opponent'] !== $target['opponent']
                     || $newResources !== $targetResources;
                 $currentCombined = implode(' – ', array_filter(
                     [$target['team_name'], $target['title']],
@@ -1950,7 +2041,14 @@ final class BookingService
                     || str_replace(["\r\n", "\r"], "\n", (string) ($data['private_notes'] ?? ''))
                         !== str_replace(["\r\n", "\r"], "\n", (string) $target['private_notes'])
                     || $this->ownCabinLabels($data) !== []) {
-                    $this->editOwnText($occurrenceId, $data, $actor);
+                    $textData = $data;
+                    if ($pending) {
+                        $textData['team_id'] = !empty($target['team_name']) ? 'existing' : '';
+                        $textData['team_name'] = $target['team_name'];
+                        $textData['opponent'] = $target['opponent'] ?? '';
+                        $textData['original_opponent'] = $target['opponent'] ?? '';
+                    }
+                    $this->editOwnTextInternal($occurrenceId, $textData, $actor, true);
                 } elseif (str_replace(["\r\n", "\r"], "\n", (string) ($data['original_title'] ?? ''))
                         !== str_replace(["\r\n", "\r"], "\n", $target['title'])
                     || str_replace(["\r\n", "\r"], "\n", (string) ($data['original_team_name'] ?? ''))
@@ -1966,6 +2064,8 @@ final class BookingService
                     'ends_at' => $input['end']->format('Y-m-d\TH:i'),
                     'game_start_time' => $input['details']['game_start_time'] === null
                         ? null : substr($input['details']['game_start_time'], 0, 5),
+                    'team_name' => $input['details']['team_name'],
+                    'opponent' => $input['details']['opponent'],
                     'scope' => $scope,
                     'proposed_count' => count($schedule),
                     'first_start' => $schedule[0]['start']->format('Y-m-d\TH:i'),
@@ -1983,6 +2083,27 @@ final class BookingService
                 } else {
                     $payload += $input['rule'];
                 }
+            } else {
+                $original = $snapshot['occurrences'][0];
+                $resourceIds = array_values(array_map(
+                    static fn(array $resource): int => (int) $resource['resource_id'],
+                    array_filter(
+                        $original['resources'],
+                        static fn(array $resource): bool => $resource['status'] === 'confirmed'
+                    )
+                ));
+                $zone = new DateTimeZone('Europe/Berlin');
+                $payload = [
+                    'event_type' => $target['event_type'],
+                    'team_name' => $target['team_name'],
+                    'opponent' => $target['opponent'],
+                    'resource_ids' => $resourceIds,
+                    'starts_at' => Recurrence::fromDatabase($target['starts_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
+                    'ends_at' => Recurrence::fromDatabase($target['ends_at'])->setTimezone($zone)->format('Y-m-d\TH:i'),
+                    'game_start_time' => $target['game_start_time'] === null
+                        ? null : substr($target['game_start_time'], 0, 5),
+                    'frequency' => 'none',
+                ];
             }
             $payload['original_title'] = $target['title'];
             $payload['original_team_name'] = $target['team_name'];
@@ -2029,6 +2150,8 @@ final class BookingService
                 $proposed['starts_at'] = Recurrence::toDatabase($firstProposed['start']);
                 $proposed['ends_at'] = Recurrence::toDatabase($firstProposed['end']);
                 $proposed['game_start_time'] = $input['details']['game_start_time'];
+                $proposed['team_name'] = $input['details']['team_name'];
+                $proposed['opponent'] = $input['details']['opponent'];
                 $proposed['resource_names'] = implode(', ', array_column($locked, 'name'));
                 $proposed['recurrence_rule'] = $input['rule'] === null
                     ? null : json_encode($input['rule'], JSON_THROW_ON_ERROR);
@@ -2122,7 +2245,7 @@ final class BookingService
         $sql = "SELECT cr.*, u.name AS requester_name, o.event_type AS original_event_type, o.title, o.team_name, o.opponent
                 FROM booking_change_requests cr LEFT JOIN users u ON u.id = cr.requester_id
                 LEFT JOIN booking_occurrences o ON o.id = cr.occurrence_id
-                WHERE cr.kind = 'change' AND " . ($staff ? '1 = 1' : 'cr.requester_id = :user_id')
+                WHERE cr.kind IN ('change', 'cancel') AND " . ($staff ? '1 = 1' : 'cr.requester_id = :user_id')
             . ($includeClosed ? '' : " AND cr.status = 'pending'")
             . ' ORDER BY cr.updated_at DESC, cr.id DESC';
         $statement = $this->pdo->prepare($sql);
@@ -2172,7 +2295,7 @@ final class BookingService
         }
         $lookup = $this->pdo->prepare(
             "SELECT id, snapshot FROM booking_change_requests
-             WHERE id = :id AND requester_id = :requester_id AND kind = 'change' AND status = 'pending'"
+             WHERE id = :id AND requester_id = :requester_id AND kind IN ('change', 'cancel') AND status = 'pending'"
         );
         $lookup->execute(['id' => $requestId, 'requester_id' => $actor['id']]);
         $request = $lookup->fetch();
@@ -2188,7 +2311,7 @@ final class BookingService
                 ->execute(['id' => $groupId]);
             $statement = $this->pdo->prepare(
                 "SELECT * FROM booking_change_requests
-                 WHERE id = :id AND requester_id = :requester_id AND kind = 'change' AND status = 'pending'
+                 WHERE id = :id AND requester_id = :requester_id AND kind IN ('change', 'cancel') AND status = 'pending'
                  FOR UPDATE"
             );
             $statement->execute(['id' => $requestId, 'requester_id' => $actor['id']]);
@@ -2213,7 +2336,14 @@ final class BookingService
     }
 
     public function decideConfirmedChange(
-        int $requestId, array $actor, bool $approve, string $reason, string $version
+        int $requestId,
+        array $actor,
+        bool $approve,
+        string $reason,
+        string $version,
+        bool $spielplusCreate = false,
+        bool $officialReferee = false,
+        bool $spielplusCancel = false
     ): array
     {
         if (!in_array($actor['role'], ['admin', 'manager'], true)) {
@@ -2230,10 +2360,8 @@ final class BookingService
         if ($request === false) {
             throw new RuntimeException('Die Änderungsanfrage wurde nicht gefunden.');
         }
-        if ($request['kind'] === 'cancel') {
-            throw new RuntimeException('Stornierungen werden direkt ausgeführt und benötigen keine Freigabe.');
-        }
         $snapshot = json_decode($request['snapshot'], true, 512, JSON_THROW_ON_ERROR);
+        $spielplusErrors = [];
         $this->pdo->beginTransaction();
         try {
             $lockedGroupId = (int) $snapshot['group_id'];
@@ -2266,18 +2394,65 @@ final class BookingService
                     throw new RuntimeException('Die Buchung wurde inzwischen geändert. Bitte die Anfrage erneut stellen.');
                 }
                 if ($request['kind'] === 'cancel') {
+                    if ($target['event_type'] === 'match') {
+                        if ($spielplusCancel && trim((string) ($target['opponent'] ?? '')) !== '') {
+                            try {
+                                if (!$this->spielplusNotifications->enqueueCancellation(
+                                    $details ?? $target,
+                                    (int) $target['id']
+                                )) {
+                                    $spielplusErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: Ansprechpartner fehlt.';
+                                }
+                            } catch (Throwable $exception) {
+                                $spielplusErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: '
+                                    . $exception->getMessage();
+                            }
+                        } else {
+                            $this->spielplusNotifications->discardPending((int) $target['id']);
+                        }
+                    }
                     $ids = $this->pdo->prepare('SELECT id FROM booking_resource_assignments WHERE occurrence_id = :id FOR UPDATE');
                     $ids->execute(['id' => $target['id']]);
                     $this->deleteOverrideReferences(array_map('intval', $ids->fetchAll(PDO::FETCH_COLUMN)));
                     $this->pdo->prepare('DELETE FROM booking_occurrences WHERE id = :id')->execute(['id' => $target['id']]);
+                    $remaining = $this->pdo->prepare('SELECT COUNT(*) FROM booking_occurrences WHERE group_id = :id');
+                    $remaining->execute(['id' => $target['group_id']]);
+                    if ((int) $remaining->fetchColumn() === 0) {
+                        $this->pdo->prepare('DELETE FROM booking_groups WHERE id = :id')
+                            ->execute(['id' => $target['group_id']]);
+                    }
                 } else {
                     $payload = json_decode($request['payload'], true, 512, JSON_THROW_ON_ERROR);
                     $payload['title'] = $target['title'];
-                    $payload['team_name'] = $target['team_name'];
-                    $payload['opponent'] = $target['opponent'];
+                    if (!array_key_exists('team_name', $payload)) {
+                        $payload['team_name'] = $target['team_name'];
+                    }
+                    if (!array_key_exists('opponent', $payload)) {
+                        $payload['opponent'] = $target['opponent'];
+                    }
                     $payload['private_notes'] = $target['private_notes'];
+                    $payload['spielplus_create'] = $spielplusCreate ? '1' : '0';
+                    $payload['official_referee'] = $officialReferee ? '1' : '0';
+                    $spielplusRemoval = $spielplusCancel
+                        && $target['event_type'] === 'match'
+                        && trim((string) ($target['opponent'] ?? '')) !== ''
+                        && (($payload['event_type'] ?? '') !== 'match'
+                            || trim((string) ($payload['opponent'] ?? '')) === '');
                     $editResult = $this->editOccurrenceData((int) $target['id'], $payload, $actor, false, false, true);
                     $changeNotification = $editResult['notification_delivery'] ?? null;
+                    if ($spielplusRemoval) {
+                        try {
+                            if (!$this->spielplusNotifications->enqueueCancellation(
+                                $details ?? $target,
+                                (int) $target['id']
+                            )) {
+                                $spielplusErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: Ansprechpartner fehlt.';
+                            }
+                        } catch (Throwable $exception) {
+                            $spielplusErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: '
+                                . $exception->getMessage();
+                        }
+                    }
                 }
             }
             $this->pdo->prepare(
@@ -2303,10 +2478,10 @@ final class BookingService
         if ($details !== null) {
             $details['change_kind'] = $request['kind'];
         }
-        $mailErrors = $details === null ? []
+        $mailErrors = array_merge($spielplusErrors, $details === null ? []
             : ($approve && $changeNotification !== null
                 ? $this->notifyRequesterOfApprovedChange($details, $changeNotification)
-                : $this->notifyRequesterOfRequest($details, $approve ? 'freigegeben' : 'abgelehnt', $reason));
+                : $this->notifyRequesterOfRequest($details, $approve ? 'freigegeben' : 'abgelehnt', $reason)));
         if ($approve && $changeNotification !== null) {
             $mailErrors = array_merge($mailErrors, $this->notifyTeamTrainers(
                 $changeNotification['details'],
@@ -2314,6 +2489,15 @@ final class BookingService
                 $changeNotification['body'],
                 $changeNotification['impact_at'],
                 $changeNotification['target_occurrence_id'],
+                (int) ($beforeDetails['requester_id'] ?? 0)
+            ));
+        } elseif ($approve && $request['kind'] === 'cancel' && $beforeDetails !== null) {
+            $mailErrors = array_merge($mailErrors, $this->notifyTeamTrainers(
+                $beforeDetails,
+                'Buchung storniert',
+                $this->bookingNoticeBody($beforeDetails, 'Die Buchung wurde storniert.'),
+                (string) $beforeDetails['starts_at'],
+                null,
                 (int) ($beforeDetails['requester_id'] ?? 0)
             ));
         } elseif ($approve && $beforeDetails !== null && $details !== null
@@ -2685,8 +2869,6 @@ final class BookingService
                 if ($preserveTextAndCabins) {
                     $text = isset($selected[$index]) ? $existingText[$selected[$index]] : $target;
                     $values['title'] = $text['title'];
-                    $values['team_name'] = $text['team_name'];
-                    $values['opponent'] = $text['opponent'];
                     $values['private_notes'] = $text['private_notes'];
                 }
                 if (isset($selected[$index])) {
@@ -2841,6 +3023,53 @@ final class BookingService
                         $notificationDelivery['target_occurrence_id'],
                         $approvalGroupId !== null ? (int) ($notificationBefore['requester_id'] ?? 0) : 0
                     ));
+                }
+            }
+        }
+        $spielplusCreate = ($data['spielplus_create'] ?? '') === '1';
+        if (in_array($actor['role'], ['admin', 'manager'], true) && (!$requestEdit || $approve)) {
+            foreach ($updated as $id => $values) {
+                $before = $notificationBeforeOccurrences[$id] ?? null;
+                $occurrenceId = (int) $id;
+                $beforeIsMatch = $before !== null
+                    && ($before['event_type'] ?? '') === 'match'
+                    && trim((string) ($before['opponent'] ?? '')) !== '';
+                $isMatch = ($values['event_type'] ?? '') === 'match'
+                    && trim((string) ($values['opponent'] ?? '')) !== '';
+                $relevantChanged = $before === null
+                    || ($before['event_type'] ?? '') !== ($values['event_type'] ?? '')
+                    || trim((string) ($before['team_name'] ?? '')) !== trim((string) ($values['team_name'] ?? ''))
+                    || trim((string) ($before['opponent'] ?? '')) !== trim((string) ($values['opponent'] ?? ''))
+                    || substr((string) ($before['game_start_time'] ?? ''), 0, 5)
+                        !== substr((string) ($values['game_start_time'] ?? ''), 0, 5);
+                if ($requestEdit && $approve || $relevantChanged) {
+                    try {
+                        if ($spielplusCreate && $isMatch) {
+                            if ($requestEdit && $approve) {
+                                $this->spielplusNotifications->enqueueCreation(
+                                    $values,
+                                    ($data['official_referee'] ?? '') === '1',
+                                    $occurrenceId
+                                );
+                            } else {
+                                $this->spielplusNotifications->enqueueUpdate(
+                                    $values,
+                                    ($data['official_referee'] ?? '') === '1',
+                                    $occurrenceId
+                                );
+                            }
+                        } elseif ($beforeIsMatch || $isMatch) {
+                            $this->spielplusNotifications->discardPending($occurrenceId);
+                        }
+                    } catch (Throwable $exception) {
+                        $mailErrors[] = 'SpielPlus-Mail konnte nicht vorgemerkt werden: ' . $exception->getMessage();
+                    }
+                } elseif (!$requestEdit && $isMatch) {
+                    try {
+                        $this->spielplusNotifications->refreshPending($values, $occurrenceId);
+                    } catch (Throwable $exception) {
+                        $mailErrors[] = 'SpielPlus-Mail konnte nicht aktualisiert werden: ' . $exception->getMessage();
+                    }
                 }
             }
         }
@@ -4182,6 +4411,7 @@ final class BookingService
             ),
             $this->notificationImpactAt((string) $details['starts_at']),
             in_array($state, ['freigegeben', 'abgelehnt'], true) && isset($details['id'])
+                && !($state === 'freigegeben' && ($details['change_kind'] ?? '') === 'cancel')
                 ? (int) $details['id'] : null,
             false,
             null,

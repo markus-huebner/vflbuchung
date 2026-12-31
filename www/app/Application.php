@@ -16,6 +16,7 @@ final class Application
     private BookingTypeService $bookingTypes;
     private BookingService $bookings;
     private BookingNotificationService $notifications;
+    private SpielplusNotificationService $spielplusNotifications;
     private DatabaseSetup $databaseSetup;
     private string $csrf;
 
@@ -31,6 +32,7 @@ final class Application
         $this->teams = new TeamService($pdo);
         $this->bookingTypes = new BookingTypeService($pdo);
         $this->notifications = new BookingNotificationService($pdo, $mailer, $config);
+        $this->spielplusNotifications = new SpielplusNotificationService($pdo, $mailer);
         $this->bookings = new BookingService($pdo, $mailer, $config, $this->bookingTypes);
         $this->csrf = Security::csrfToken();
     }
@@ -498,6 +500,22 @@ final class Application
             return;
         }
 
+        if ($api === 'spielplus-team-settings' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $this->requireRole(['admin', 'manager']);
+            echo json_encode([
+                'teams' => array_map(
+                    static fn(array $team): array => [
+                        'id' => (int) $team['id'],
+                        'name' => (string) $team['name'],
+                        'spielplus_matches' => (bool) $team['spielplus_matches'],
+                        'official_referee' => (bool) $team['official_referee'],
+                    ],
+                    $this->teams->managementOverview()
+                ),
+            ], JSON_THROW_ON_ERROR);
+            return;
+        }
+
         if ($api === 'booking-create' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             Security::verifyCsrf($_POST['_csrf'] ?? null);
             $actor = $this->requireUser();
@@ -545,7 +563,18 @@ final class Application
 
         if ($api === 'booking-notifications-preview' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             $this->requireRole(['admin', 'manager']);
-            echo json_encode(['emails' => $this->notifications->manualDeliveryPreview()], JSON_THROW_ON_ERROR);
+            echo json_encode([
+                'emails' => array_merge(
+                    $this->notifications->manualDeliveryPreview(),
+                    $this->spielplusNotifications->manualDeliveryPreview()
+                ),
+            ], JSON_THROW_ON_ERROR);
+            return;
+        }
+
+        if ($api === 'mail-count' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $this->requireRole(['admin', 'manager']);
+            echo json_encode(['pending_mail_count' => $this->pendingMailCount()], JSON_THROW_ON_ERROR);
             return;
         }
 
@@ -574,9 +603,6 @@ final class Application
                     $requestListing['page_size'],
                     $requestBaseUrl,
                     $this->bookings->changeRequests($actor, $includeClosedRequests),
-                    in_array($actor['role'], ['admin', 'manager'], true)
-                        ? $this->notifications->pendingMailCount()
-                        : 0,
                     $assignedTeams
                 ),
             ], JSON_THROW_ON_ERROR);
@@ -1254,7 +1280,8 @@ final class Application
                 $result = $this->bookings->cancel(
                     $this->positiveId($_POST['assignment_id'] ?? null),
                     $actor,
-                    $scope
+                    $scope,
+                    ($_POST['spielplus_cancel'] ?? '') === '1'
                 );
                 $cancelledMessage = $result['cancelled'] === 1
                     ? 'Die Buchung wurde gelöscht.'
@@ -1282,11 +1309,17 @@ final class Application
                 $result = $this->bookings->cancelOwnBooking(
                     $this->positiveId($_POST['occurrence_id'] ?? null), $actor
                 );
+                $message = ($result['pending'] ?? false)
+                    ? 'Die Stornierungsanfrage wurde an die Verwalter übermittelt.'
+                    : 'Die Buchung wurde storniert.';
+                if ($result['mail_errors'] !== []) {
+                    $message .= ' Die Benachrichtigung konnte nicht vorgemerkt werden.';
+                } elseif (!($result['pending'] ?? false)) {
+                    $message .= ' Die Benachrichtigung der Verwalter wurde vorgemerkt.';
+                }
                 $_SESSION['_flash'] = [
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
-                    'message' => 'Die Buchung wurde storniert.'
-                        . ($result['mail_errors'] === [] ? ' Die Benachrichtigung der Verwalter wurde vorgemerkt.' : '')
-                        . ($result['mail_errors'] !== [] ? ' Die Benachrichtigung konnte nicht vorgemerkt werden.' : ''),
+                    'message' => $message,
                 ];
                 $this->redirect('/');
 
@@ -1299,7 +1332,10 @@ final class Application
                 $result = $this->bookings->decideConfirmedChange(
                     $this->positiveId($_POST['request_id'] ?? null),
                     $actor, $decision === 'approve', (string) ($_POST['reason'] ?? ''),
-                    (string) ($_POST['version'] ?? '')
+                    (string) ($_POST['version'] ?? ''),
+                    ($_POST['spielplus_create'] ?? '') === '1',
+                    ($_POST['official_referee'] ?? '') === '1',
+                    ($_POST['spielplus_cancel'] ?? '') === '1'
                 );
                 $_SESSION['_flash'] = [
                     'type' => $result['mail_errors'] !== [] ? 'warning' : 'success',
@@ -1347,7 +1383,15 @@ final class Application
                 }
                 session_write_close();
                 try {
-                    $result = $this->notifications->sendNow();
+                    $bookingResult = $this->notifications->sendNow();
+                    $spielplusResult = $this->spielplusNotifications->sendNow();
+                    $result = [
+                        'sent_recipients' => $bookingResult['sent_recipients']
+                            + $spielplusResult['sent_recipients'],
+                        'sent_notifications' => $bookingResult['sent_notifications']
+                            + $spielplusResult['sent_notifications'],
+                        'errors' => array_merge($bookingResult['errors'], $spielplusResult['errors']),
+                    ];
                 } finally {
                     session_start();
                 }
@@ -1364,12 +1408,18 @@ final class Application
                             ? 'Es waren keine E-Mails zu versenden.'
                             : "{$sent} E-Mail(s) versendet.",
                     ];
-                $this->redirect('/?page=dashboard');
+                $this->redirect('/?page=booking-mails');
 
             default:
                 http_response_code(404);
                 echo 'Aktion nicht gefunden.';
         }
+    }
+
+    private function pendingMailCount(): int
+    {
+        return $this->notifications->pendingMailCount()
+            + $this->spielplusNotifications->pendingMailCount();
     }
 
     private function renderPage(string $page): void
@@ -1386,11 +1436,35 @@ final class Application
             case 'booking-mails':
                 $this->requireRole(['admin', 'manager']);
                 $mailPage = filter_var($_GET['mail_page'] ?? 1, FILTER_VALIDATE_INT);
-                $queuedPage = filter_var($_GET['queued_page'] ?? 1, FILTER_VALIDATE_INT);
+                $bookingQueue = array_map(
+                    static fn(array $mail): array => $mail + ['source' => 'Buchung'],
+                    $this->notifications->queuedMailOverview()
+                );
+                $spielplusQueue = array_map(
+                    static fn(array $mail): array => $mail + ['source' => 'SpielPlus'],
+                    $this->spielplusNotifications->queuedMailOverview()
+                );
+                $bookingHistoryCount = $this->notifications->deliveryHistory(1, 1)['total'];
+                $spielplusHistoryCount = $this->spielplusNotifications->deliveryHistory(1, 1)['total'];
+                $mailCount = count($bookingQueue) + count($spielplusQueue)
+                    + $bookingHistoryCount + $spielplusHistoryCount;
+                $mailPageCount = max(1, (int) ceil($mailCount / 25));
+                $mailPage = $mailPage === false ? 1 : max(1, min($mailPage, $mailPageCount));
+                $historyLimit = $mailPage * 25;
+                $bookingHistory = $this->notifications->deliveryHistory(1, $historyLimit);
+                $bookingHistory['items'] = array_map(
+                    static fn(array $mail): array => $mail + ['source' => 'Buchung'],
+                    $bookingHistory['items']
+                );
+                $spielplusHistory = $this->spielplusNotifications->deliveryHistory(1, $historyLimit);
                 $content = Views::bookingMails(
-                    $this->notifications->queuedMailOverview(),
-                    $this->notifications->deliveryHistory($mailPage === false ? 1 : max(1, $mailPage)),
-                    $queuedPage === false ? 1 : max(1, $queuedPage)
+                    $bookingQueue,
+                    $bookingHistory,
+                    $mailPage,
+                    $this->pendingMailCount(),
+                    $this->csrf,
+                    $spielplusQueue,
+                    $spielplusHistory
                 );
                 break;
 
@@ -1421,9 +1495,6 @@ final class Application
                 $teamListing = $dashboardView === 'teams'
                     ? $this->bookings->teamAppointments($user, $teamPage, 10)
                     : ['items' => [], 'total' => 0, 'page' => 1, 'page_count' => 1, 'page_size' => 10];
-                $pendingMailCount = $user !== null && in_array($user['role'], ['admin', 'manager'], true)
-                    ? $this->notifications->pendingMailCount()
-                    : 0;
                 $requestBaseUrl = $page === 'dashboard' ? '/?page=dashboard' : '/';
                 $content = Views::calendar(
                     $user,
@@ -1438,7 +1509,6 @@ final class Application
                     $requestBaseUrl,
                     $bookingTypes,
                     $user !== null ? $this->bookings->changeRequests($user, $includeClosedRequests) : [],
-                    $pendingMailCount,
                     $assignedTeams,
                     $teamListing['items'],
                     $teamListing['page'],
@@ -1722,7 +1792,7 @@ final class Application
     {
         $allowedParameters = [
             'booking-open' => ['request_id'],
-            'booking-mails' => ['mail_page', 'queued_page'],
+            'booking-mails' => ['mail_page', 'queued_page', 'spielplus_mail_page'],
             'dashboard' => ['requests', 'requests_page', 'request_id'],
             'registrations' => [],
             'users' => ['form'],
@@ -1843,7 +1913,7 @@ final class Application
             'forgot', 'reset' => 'Passwort',
             'profile' => 'Mein Profil',
             'dashboard' => 'Belegungsplan',
-            'booking-mails' => 'Buchungsmails',
+            'booking-mails' => 'Mailversand',
             'users' => 'Benutzerverwaltung',
             'resources' => 'Ressourcen',
             'teams' => 'Mannschaften',

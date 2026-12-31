@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('booking-edit.php', 'booking-cancel.php', 'booking-notifications.php', 'cabin-standard.php', 'booking-timing.php', 'spielplus-import.php', 'spielplus-team-import.php', 'team-management.php', 'team-permissions.php', 'delete-all.php', 'own-text.php', 'functional-settings.php')]
+    [ValidateSet('booking-edit.php', 'booking-cancel.php', 'booking-notifications.php', 'booking-dialog.php', 'cabin-standard.php', 'booking-timing.php', 'spielplus-import.php', 'spielplus-team-import.php', 'spielplus-notifications.php', 'team-management.php', 'team-permissions.php', 'delete-all.php', 'own-text.php', 'functional-settings.php')]
     [string]$TestFile = 'booking-edit.php'
 )
 

@@ -1179,7 +1179,7 @@ $ownTextSeries = createBooking('2043-01-10', [
 ], $actors['trainer']);
 $service->approve($service->pendingSeriesAssignmentIds($ownTextSeries[0], $manager), $manager, [$resources['cabin'][0]]);
 $ownText = [
-    'combined_title' => 'Neue Mannschaft – Neuer Hinweis',
+    'structured_text' => '1', 'combined_title' => 'Neuer Hinweis', 'title' => 'Neuer Hinweis',
     'private_notes' => 'Neue Notiz',
     'original_title' => 'Original title',
     'original_team_name' => '',
@@ -1188,6 +1188,8 @@ $ownText = [
 ];
 $ownEvents = $service->events('2043-01-10', '2043-01-13', 'pitch', false, true, $actors['trainer']);
 $firstEvent = array_values(array_filter($ownEvents, static fn(array $event): bool => $event['occurrence_id'] === $ownTextSeries[1]))[0];
+$ownText['original_team_name'] = (string) ($firstEvent['team_name'] ?? '');
+$ownText['original_opponent'] = (string) ($firstEvent['opponent'] ?? '');
 check($firstEvent['can_edit_own_text'] && !array_key_exists('requested_by', $firstEvent),
     'Only the owner gets the text edit affordance, without exposing the requester ID.');
 $foreignActor = ['id' => $actors['trainer']['id'] + 100000, 'role' => 'trainer'];
@@ -1205,7 +1207,8 @@ check($textQuery->fetch()['title'] === 'Original title', 'Earlier series occurre
 foreach (array_slice($ownTextSeries, 1) as $id) {
     $textQuery->execute([$id]);
     $changedText = $textQuery->fetch();
-    check($changedText['title'] === 'Neuer Hinweis' && $changedText['team_name'] === 'Neue Mannschaft'
+    check($changedText['title'] === 'Neuer Hinweis'
+        && (string) ($changedText['team_name'] ?? '') === $ownText['original_team_name']
         && $changedText['private_notes'] === 'Neue Notiz', 'Requested text must be saved immediately.');
     check(count($service->editableOccurrence($id, $manager)['resource_ids']) === 2,
         'Text edits must preserve resource assignments.');
@@ -1222,8 +1225,9 @@ check(array_column($ownCabinEvent['cabins_detail'], 'id') === [$ownCabinId],
     'Calendar events must expose cabin IDs so trainers can edit cabin labels.');
 $cabinLabelQuery = $pdo->prepare('SELECT label FROM booking_cabin_assignments WHERE occurrence_id = ? AND cabin_id = ?');
 $ownCabinText = [
-    'combined_title' => 'Neue Mannschaft – Neuer Hinweis', 'private_notes' => 'Neue Notiz',
-    'original_title' => 'Neuer Hinweis', 'original_team_name' => 'Neue Mannschaft',
+    'structured_text' => '1', 'combined_title' => 'Neuer Hinweis', 'title' => 'Neuer Hinweis',
+    'private_notes' => 'Neue Notiz',
+    'original_title' => 'Neuer Hinweis', 'original_team_name' => $ownText['original_team_name'],
     'original_private_notes' => 'Neue Notiz', 'scope' => 'one',
     'cabin_labels' => [$ownCabinId => 'Heim'], 'original_cabin_labels' => [$ownCabinId => ''],
 ];
@@ -1529,5 +1533,152 @@ check($pendingAfter['start'] === $pendingBefore['start'] && $pendingAfter['resou
     'Approval of confirmed series occurrences must preserve pending occurrences.');
 check($service->editableOccurrence($partlyConfirmed[0], $manager)['scope_counts']['all'] === 2,
     'Confirmed occurrences must be separated from undecided occurrences.');
+
+$teamService = new App\TeamService($pdo);
+$originalTeamId = $teamService->save(null, 'SpielPlus Original', true, [$actors['trainer']['id']]);
+$proposedTeamId = $teamService->save(null, 'SpielPlus Neu', true, [$actors['trainer']['id']]);
+$matchChangeId = createBooking('2044-07-01', [
+    'event_type' => 'match', 'team_id' => (string) $originalTeamId,
+    'opponent' => 'Alter Gegner', 'game_start_time' => '10:30',
+], $actors['trainer'])[0];
+$service->approve($service->pendingSeriesAssignmentIds($matchChangeId, $manager), $manager);
+$matchDetails = $service->editableOccurrence($matchChangeId, $actors['trainer']);
+$matchChange = $confirmedChangeData($matchChangeId, 'one', [
+    'event_type' => 'match', 'game_start_time' => '10:30',
+    'opponent' => 'Neuer Gegner', 'original_opponent' => 'Alter Gegner',
+    'title' => $matchDetails['title'], 'structured_text' => '1',
+]);
+$matchChangeResult = $service->requestConfirmedChange($matchChangeId, $matchChange, $actors['trainer']);
+$matchRequests = array_values(array_filter(
+    $service->changeRequests($manager),
+    static fn(array $item): bool => (int) $item['occurrence_id'] === $matchChangeId
+));
+$matchAfterRequest = $service->editableOccurrence($matchChangeId, $manager);
+check($matchChangeResult['pending'] && count($matchRequests) === 1,
+    'Changing a match opponent must create a manager approval request. pending='
+        . (int) $matchChangeResult['pending'] . ', requests=' . count($matchRequests)
+        . ', current_team=' . (string) $matchAfterRequest['team_name']
+        . ', current_opponent=' . (string) $matchAfterRequest['opponent']);
+check($matchAfterRequest['team_name'] === 'SpielPlus Original' && $matchAfterRequest['opponent'] === 'Alter Gegner',
+    'A proposed opponent must remain unapplied until approved.');
+check(($matchRequests[0]['payload']['opponent'] ?? null) === 'Neuer Gegner',
+    'The pending change request must retain its proposed opponent.');
+$opponentProposalEvent = array_values(array_filter(
+    $service->events('2044-07-01T00:00', '2044-07-02T00:00', 'pitch', false, false, $manager),
+    static fn(array $event): bool => ($event['is_change_proposal'] ?? false)
+        && (int) $event['occurrence_id'] === $matchChangeId
+))[0] ?? null;
+check($opponentProposalEvent !== null && $opponentProposalEvent['opponent'] === 'Neuer Gegner',
+    'The calendar proposal must show the requested opponent, not the current value.');
+$service->decideConfirmedChange(
+    (int) $matchRequests[0]['id'], $manager, true, '', $matchRequests[0]['version']
+);
+$matchAfterApproval = $service->editableOccurrence($matchChangeId, $manager);
+check($matchAfterApproval['team_name'] === 'SpielPlus Original'
+    && $matchAfterApproval['opponent'] === 'Neuer Gegner',
+    'Approval must apply the proposed opponent while preserving the original team.');
+$matchDetails = $service->editableOccurrence($matchChangeId, $actors['trainer']);
+$teamChange = $confirmedChangeData($matchChangeId, 'one', [
+    'event_type' => 'match', 'team_id' => (string) $proposedTeamId, 'team_name' => 'SpielPlus Neu',
+    'opponent' => 'Neuer Gegner', 'original_opponent' => 'Neuer Gegner',
+    'game_start_time' => '10:30', 'title' => $matchDetails['title'],
+    'combined_title' => 'SpielPlus Neu – ' . $matchDetails['title'], 'structured_text' => '1',
+]);
+$teamChangeResult = $service->requestConfirmedChange($matchChangeId, $teamChange, $actors['trainer']);
+$teamRequests = array_values(array_filter(
+    $service->changeRequests($manager),
+    static fn(array $item): bool => (int) $item['occurrence_id'] === $matchChangeId
+));
+check($teamChangeResult['pending'] && count($teamRequests) === 1,
+    'Changing a match team must create a manager approval request.');
+check($service->editableOccurrence($matchChangeId, $manager)['team_name'] === 'SpielPlus Original'
+    && ($teamRequests[0]['payload']['team_name'] ?? null) === 'SpielPlus Neu',
+    'A proposed team must remain unapplied and be included in the pending payload.');
+$teamProposalEvent = array_values(array_filter(
+    $service->events('2044-07-01T00:00', '2044-07-02T00:00', 'pitch', false, false, $manager),
+    static fn(array $event): bool => ($event['is_change_proposal'] ?? false)
+        && (int) $event['occurrence_id'] === $matchChangeId
+))[0] ?? null;
+check($teamProposalEvent !== null && $teamProposalEvent['team_name'] === 'SpielPlus Neu',
+    'The calendar proposal must show the requested team, not the current value.');
+$service->decideConfirmedChange(
+    (int) $teamRequests[0]['id'], $manager, true, '', $teamRequests[0]['version']
+);
+$matchAfterTeamApproval = $service->editableOccurrence($matchChangeId, $manager);
+check($matchAfterTeamApproval['team_name'] === 'SpielPlus Neu'
+    && $matchAfterTeamApproval['opponent'] === 'Neuer Gegner',
+    'Approval must apply the proposed team and preserve the current opponent.');
+$clearOpponentDetails = $service->editableOccurrence($matchChangeId, $actors['trainer']);
+$clearOpponent = $confirmedChangeData($matchChangeId, 'one', [
+    'event_type' => 'match', 'team_id' => 'existing', 'team_name' => 'SpielPlus Neu',
+    'opponent' => '', 'original_opponent' => 'Neuer Gegner',
+    'game_start_time' => '10:30', 'title' => $clearOpponentDetails['title'],
+    'combined_title' => 'SpielPlus Neu – ' . $clearOpponentDetails['title'], 'structured_text' => '1',
+]);
+$clearOpponentResult = $service->requestConfirmedChange($matchChangeId, $clearOpponent, $actors['trainer']);
+$clearOpponentRequest = array_values(array_filter(
+    $service->changeRequests($manager),
+    static fn(array $item): bool => (int) $item['occurrence_id'] === $matchChangeId
+))[0];
+check($clearOpponentResult['pending']
+    && array_key_exists('opponent', $clearOpponentRequest['payload'])
+    && $clearOpponentRequest['payload']['opponent'] === null,
+    'Clearing the opponent must be stored as an explicit null proposal.');
+$service->decideConfirmedChange(
+    (int) $clearOpponentRequest['id'], $manager, true, '', $clearOpponentRequest['version']
+);
+check($service->editableOccurrence($matchChangeId, $manager)['opponent'] === null,
+    'Approval must apply a requested opponent removal.');
+$cancelRequestOccurrence = createBooking('2044-08-01', [
+    'event_type' => 'match', 'team_id' => (string) $originalTeamId,
+    'opponent' => 'Stornierungsgegner', 'game_start_time' => '10:30',
+], $actors['trainer'])[0];
+$service->approve($service->pendingSeriesAssignmentIds($cancelRequestOccurrence, $manager), $manager);
+$cancelRequestResult = $service->cancelOwnBooking($cancelRequestOccurrence, $actors['trainer']);
+$cancelRequests = array_values(array_filter(
+    $service->changeRequests($manager),
+    static fn(array $item): bool => (int) $item['occurrence_id'] === $cancelRequestOccurrence
+));
+check(($cancelRequestResult['pending'] ?? false) && count($cancelRequests) === 1
+    && $cancelRequests[0]['kind'] === 'cancel',
+    'Trainer game cancellations must create a manager approval request.');
+check($service->editableOccurrence($cancelRequestOccurrence, $manager)['opponent'] === 'Stornierungsgegner',
+    'The game must remain booked until its cancellation request is approved.');
+$service->decideConfirmedChange(
+    (int) $cancelRequests[0]['id'], $manager, false, 'Spiel findet statt', $cancelRequests[0]['version']
+);
+$remainingRejectedBooking = $pdo->prepare('SELECT COUNT(*) FROM booking_occurrences WHERE id = ?');
+$remainingRejectedBooking->execute([$cancelRequestOccurrence]);
+check((int) $remainingRejectedBooking->fetchColumn() === 1,
+    'Rejecting a game cancellation request must preserve the booking.');
+$pdo->prepare(
+    'UPDATE users SET email = :email, booking_notifications_enabled = 1 WHERE id = :id'
+)->execute(['email' => 'trainer-cancellation@example.test', 'id' => $actors['trainer']['id']]);
+$approvedCancelOccurrence = createBooking('2044-08-02', [
+    'event_type' => 'match', 'team_id' => (string) $originalTeamId,
+    'opponent' => 'Freigabegegner', 'game_start_time' => '10:30',
+], $actors['trainer'])[0];
+$service->approve($service->pendingSeriesAssignmentIds($approvedCancelOccurrence, $manager), $manager);
+$service->cancelOwnBooking($approvedCancelOccurrence, $actors['trainer']);
+$approvedCancelRequest = array_values(array_filter(
+    $service->changeRequests($manager),
+    static fn(array $item): bool => (int) $item['occurrence_id'] === $approvedCancelOccurrence
+))[0];
+$service->decideConfirmedChange(
+    (int) $approvedCancelRequest['id'], $manager, true, '', $approvedCancelRequest['version']
+);
+$remainingCancelledBooking = $pdo->prepare('SELECT COUNT(*) FROM booking_occurrences WHERE id = ?');
+$remainingCancelledBooking->execute([$approvedCancelOccurrence]);
+check((int) $remainingCancelledBooking->fetchColumn() === 0,
+    'Approving a game cancellation request must remove the booking.');
+$cancelApprovalNotice = $pdo->prepare(
+    "SELECT target_occurrence_id FROM booking_notifications
+     WHERE recipient_id = :recipient_id AND heading = 'Stornierungsanfrage freigegeben'
+     ORDER BY id DESC LIMIT 1"
+);
+$cancelApprovalNotice->execute(['recipient_id' => $actors['trainer']['id']]);
+$cancelApprovalNoticeRow = $cancelApprovalNotice->fetch(PDO::FETCH_ASSOC);
+check($cancelApprovalNoticeRow !== false && $cancelApprovalNoticeRow['target_occurrence_id'] === null,
+    'Approval notifications for deleted games must not reference the removed occurrence.');
 
 echo "Full booking editing checks passed.\n";

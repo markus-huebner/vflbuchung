@@ -6,6 +6,7 @@ use App\Config;
 use App\Database;
 use App\DatabaseSetup;
 use App\Mailer;
+use App\SpielplusNotificationService;
 
 $startedAt = hrtime(true);
 
@@ -22,6 +23,10 @@ if (!$schemaStatus['schema_complete'] || $migrationStatus['pending_count'] > 0) 
 }
 
 $result = (new BookingNotificationService($pdo, new Mailer($config), $config))->processScheduled();
+$spielplusResult = (new SpielplusNotificationService($pdo, new Mailer($config)))->processScheduled();
+$result['sent_recipients'] += $spielplusResult['sent_recipients'];
+$result['sent_notifications'] += $spielplusResult['sent_notifications'];
+$result['errors'] = array_merge($result['errors'], $spielplusResult['errors']);
 $runtimeSeconds = (hrtime(true) - $startedAt) / 1_000_000_000;
 fwrite(
     STDOUT,

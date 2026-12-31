@@ -80,29 +80,90 @@ final class BookingNotificationService
             return [];
         }
         $digestAt = $this->nextDigestAt($now);
-        $insert = $this->pdo->prepare(
-            'INSERT INTO booking_notifications
-                (recipient_id, recipient_email, recipient_name, subject, heading, icon, body, impact_at,
-                 digest_at, target_occurrence_id, requires_action, next_attempt_at, force_delivery)
-             SELECT id, :recipient_email, :recipient_name, :subject, :heading, :icon, :body, :impact_at,
-                    :digest_at, :target_occurrence_id, :requires_action, :next_attempt_at, :force_delivery
-             FROM users WHERE id = :recipient_id AND booking_notifications_enabled = 1'
-        );
-        $insert->execute([
-            'recipient_id' => (int) $recipient['id'],
-            'recipient_email' => $email,
-            'recipient_name' => (string) ($recipient['name'] ?? ''),
-            'subject' => $subject,
-            'heading' => $heading,
-            'icon' => $icon,
-            'body' => $body,
-            'impact_at' => $impact->format('Y-m-d H:i:s'),
-            'digest_at' => $deliverySchedule['digest_at'] ?? $digestAt->format('Y-m-d H:i:s'),
-            'target_occurrence_id' => $targetOccurrenceId,
-            'requires_action' => $requiresAction ? 1 : 0,
-            'next_attempt_at' => $deliverySchedule['next_attempt_at'] ?? $now->format('Y-m-d H:i:s'),
-            'force_delivery' => $deliverySchedule['force_delivery'] ?? 0,
-        ]);
+        $coalesceChange = !$requiresAction && $heading === 'Buchung geändert' && $targetOccurrenceId !== null;
+        $ownsTransaction = $coalesceChange && !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            if ($coalesceChange) {
+                $lockOccurrence = $this->pdo->prepare(
+                    'SELECT id FROM booking_occurrences WHERE id = :id FOR UPDATE'
+                );
+                $lockOccurrence->execute(['id' => $targetOccurrenceId]);
+                $pending = $this->pdo->prepare(
+                    "SELECT id FROM booking_notifications
+                     WHERE recipient_id = :recipient_id AND target_occurrence_id = :occurrence_id
+                       AND heading = 'Buchung geändert' AND requires_action = 0 AND status = 'pending'
+                     ORDER BY id FOR UPDATE"
+                );
+                $pending->execute([
+                    'recipient_id' => (int) $recipient['id'],
+                    'occurrence_id' => $targetOccurrenceId,
+                ]);
+                $pendingIds = array_map('intval', $pending->fetchAll(PDO::FETCH_COLUMN));
+                if ($pendingIds !== []) {
+                    $firstId = array_shift($pendingIds);
+                    $update = $this->pdo->prepare(
+                        "UPDATE booking_notifications
+                         SET recipient_email = :recipient_email, recipient_name = :recipient_name,
+                             subject = :subject, icon = :icon, body = :body, impact_at = :impact_at
+                         WHERE id = :id AND status = 'pending'"
+                    );
+                    $update->execute([
+                        'recipient_email' => $email,
+                        'recipient_name' => (string) ($recipient['name'] ?? ''),
+                        'subject' => $subject,
+                        'icon' => $icon,
+                        'body' => $body,
+                        'impact_at' => $impact->format('Y-m-d H:i:s'),
+                        'id' => $firstId,
+                    ]);
+                    if ($pendingIds !== []) {
+                        $marks = implode(',', array_fill(0, count($pendingIds), '?'));
+                        $this->pdo->prepare(
+                            "DELETE FROM booking_notifications WHERE status = 'pending' AND id IN ({$marks})"
+                        )->execute($pendingIds);
+                    }
+                    if ($ownsTransaction) {
+                        $this->pdo->commit();
+                    }
+                    return [];
+                }
+            }
+
+            $insert = $this->pdo->prepare(
+                'INSERT INTO booking_notifications
+                    (recipient_id, recipient_email, recipient_name, subject, heading, icon, body, impact_at,
+                     digest_at, target_occurrence_id, requires_action, next_attempt_at, force_delivery)
+                 SELECT id, :recipient_email, :recipient_name, :subject, :heading, :icon, :body, :impact_at,
+                        :digest_at, :target_occurrence_id, :requires_action, :next_attempt_at, :force_delivery
+                 FROM users WHERE id = :recipient_id AND booking_notifications_enabled = 1'
+            );
+            $insert->execute([
+                'recipient_id' => (int) $recipient['id'],
+                'recipient_email' => $email,
+                'recipient_name' => (string) ($recipient['name'] ?? ''),
+                'subject' => $subject,
+                'heading' => $heading,
+                'icon' => $icon,
+                'body' => $body,
+                'impact_at' => $impact->format('Y-m-d H:i:s'),
+                'digest_at' => $deliverySchedule['digest_at'] ?? $digestAt->format('Y-m-d H:i:s'),
+                'target_occurrence_id' => $targetOccurrenceId,
+                'requires_action' => $requiresAction ? 1 : 0,
+                'next_attempt_at' => $deliverySchedule['next_attempt_at'] ?? $now->format('Y-m-d H:i:s'),
+                'force_delivery' => $deliverySchedule['force_delivery'] ?? 0,
+            ]);
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $exception) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
 
         return [];
     }
@@ -232,22 +293,30 @@ final class BookingNotificationService
         return $preview;
     }
 
-    public function deliveryHistory(int $page = 1): array
+    public function deliveryHistory(int $page = 1, int $pageSize = 25): array
     {
+        $pageSize = max(1, $pageSize);
         $cutoff = $this->deliveryCutoff();
         $count = $this->pdo->prepare('SELECT COUNT(*) FROM booking_notification_deliveries WHERE sent_at >= ?');
         $count->execute([$cutoff]);
-        $pages = max(1, (int) ceil((int) $count->fetchColumn() / 25));
+        $total = (int) $count->fetchColumn();
+        $pages = max(1, (int) ceil($total / $pageSize));
         $page = max(1, min($page, $pages));
         $query = $this->pdo->prepare(
             'SELECT recipient_name, recipient_email, subject, body, sent_at
              FROM booking_notification_deliveries WHERE sent_at >= :cutoff
-             ORDER BY sent_at DESC, id DESC LIMIT 25 OFFSET :offset'
+             ORDER BY sent_at DESC, id DESC LIMIT :limit OFFSET :offset'
         );
         $query->bindValue(':cutoff', $cutoff);
-        $query->bindValue(':offset', ($page - 1) * 25, PDO::PARAM_INT);
+        $query->bindValue(':limit', $pageSize, PDO::PARAM_INT);
+        $query->bindValue(':offset', ($page - 1) * $pageSize, PDO::PARAM_INT);
         $query->execute();
-        return ['items' => $query->fetchAll(PDO::FETCH_ASSOC), 'page' => $page, 'page_count' => $pages];
+        return [
+            'items' => $query->fetchAll(PDO::FETCH_ASSOC),
+            'page' => $page,
+            'page_count' => $pages,
+            'total' => $total,
+        ];
     }
 
     private function deliveryCutoff(): string

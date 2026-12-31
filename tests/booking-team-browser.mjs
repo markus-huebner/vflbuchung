@@ -21,20 +21,24 @@ $users = [
    'status' => 'inactive', 'has_password' => 0, 'team_name' => '', 'team_ids' => [], 'booking_notifications_enabled' => 1],
 ];
 echo App\\Views::users($users, 'csrf', 101, '', '', $teams);
-echo App\\Views::functionalSettings('booking', [
-    'duration_default' => 90, 'duration_match' => 150, 'duration_turnier' => 240,
-    'duration_bus' => 300, 'game_offset' => 60, 'import_young' => 90,
+echo App\\Views::functionalSettings('spielplus', [
+    'spielplus_contact_name' => '', 'spielplus_contact_email' => '',
+    'import_young' => 90,
     'import_other' => 120, 'import_warmup' => 60,
 ], 'csrf');
 echo (new ReflectionMethod(App\\Views::class, 'actionConfirmationDialog'))->invoke(null);
 `;
 const html = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r', php], { encoding: 'utf8' });
 const digestDashboard = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r',
-  `require '/var/www/app/www/vendor/autoload.php'; echo App\\Views::dashboard(['role' => 'manager'], [], 'csrf', embedded: true, pendingMailCount: 1);`,
+  `require '/var/www/app/www/vendor/autoload.php'; echo App\\Views::dashboard(['role' => 'manager'], [], 'csrf', embedded: true);`,
 ], { encoding: 'utf8' });
 const emptyDigestDashboard = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r',
   `require '/var/www/app/www/vendor/autoload.php'; echo App\\Views::dashboard(['role' => 'manager'], [], 'csrf', embedded: true);`,
 ], { encoding: 'utf8' });
+const mailPage = execFileSync('docker', ['compose', 'exec', '-T', 'web', 'php', '-r',
+  `require '/var/www/app/www/vendor/autoload.php'; echo App\\Views::bookingMails([], ['items' => [], 'page' => 1, 'page_count' => 1], 1, 0, 'csrf');`,
+], { encoding: 'utf8' });
+const testHtml = `${html}<div id="mail-page-test" hidden>${mailPage}</div>`;
 const css = readFileSync('www/assets/build/app.css', 'utf8');
 const bundle = readFileSync('www/assets/build/app.js', 'utf8');
 const profile = await mkdtemp(join(tmpdir(), 'vfl-booking-team-'));
@@ -84,7 +88,7 @@ try {
     const { frameTree } = await command('Page.getFrameTree');
     await command('Page.setDocumentContent', {
       frameId: frameTree.frame.id,
-      html: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style>${html}`,
+      html: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style>${testHtml}`,
     });
     const evaluate = async expression => {
       const response = await command('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -113,7 +117,14 @@ try {
       };
       window.mockBookingDetails = details;
       window.mockRequestDetails = details;
+      window.setInterval = (callback, delay) => {
+        if (delay === 30000) window.mailCountPoll = callback;
+        return 0;
+      };
       window.fetch = async (url, options = {}) => {
+        if (url.includes('api=mail-count')) {
+          return Response.json({ pending_mail_count: window.digestPending ? 1 : 0 });
+        }
         if (url.includes('api=resources')) return Response.json({ resources: [resource, ...vehicles] });
         if (url.includes('api=events')) return Response.json([event]);
         if (url.includes('api=booking-details')) return Response.json(window.mockBookingDetails);
@@ -262,9 +273,7 @@ try {
       form.requestSubmit();
       for (let i = 0; i < 80 && !window.savedVehicle; i++) await new Promise(resolve => setTimeout(resolve, 25));
       if (!window.savedVehicle) throw new Error('Vehicle form was not submitted');
-      for (let i = 0; i < 40 && document.querySelector('[action="/?action=booking-notifications-send"] button').disabled; i++) {
-        await new Promise(resolve => setTimeout(resolve, 25));
-      }
+      await window.mailCountPoll();
       const digestButton = document.querySelector('[action="/?action=booking-notifications-send"] button');
       return { teamVisible, label, initiallyRequired, noVehicle, purposeRequired, whitespaceRejected,
         vehicle: input.value, team: savedVehicle.team_id, title: savedVehicle.title, id: savedVehicle['resource_ids[]'],
@@ -276,6 +285,7 @@ try {
       title: 'Fahrt zum Spiel', id: '3', rowCount: 1, digestInitiallyDisabled: true,
       digestEnabled: true, digestText: 'Mails versenden (1)' });
     const confirmation = await evaluate(`(async () => {
+      document.querySelector('#mail-page-test').hidden = false;
       const form = document.querySelector('[action="/?action=booking-notifications-send"]');
       form.action = 'http://localhost:8100/?action=booking-notifications-send';
       const dialog = document.querySelector('#action-confirm-dialog');

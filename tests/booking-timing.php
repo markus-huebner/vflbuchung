@@ -49,6 +49,9 @@ try {
         throw new RuntimeException('Test web server did not start.');
     }
     session_name('verein_session');
+    App\Security::startSession();
+    $_SESSION = [];
+    session_write_close();
     foreach ($actors as $role => $actorId) {
         session_id(bin2hex(random_bytes(16)));
         session_start();
@@ -69,8 +72,10 @@ try {
         $overview = file_get_contents('http://' . $address . '/?page=booking-mails', false, $overviewContext);
         $expectedStatus = $role === 'admin' ? '200' : '403';
         if ($overview === false || !str_contains($http_response_header[0], $expectedStatus)
-            || ($role === 'admin' && !str_contains($overview, 'Buchungsmails'))) {
-            throw new RuntimeException('Only administrators and managers may access the booking-mail overview.');
+            || ($role === 'admin' && !str_contains($overview, 'Mailversand'))) {
+            throw new RuntimeException('Only administrators and managers may access the booking-mail overview: '
+                . ($http_response_header[0] ?? 'no status') . ' '
+                . substr((string) $overview, 0, 400));
         }
         $body = http_build_query([
             '_csrf' => $token, 'event_type' => 'training', 'resource_mode' => 'pitch',

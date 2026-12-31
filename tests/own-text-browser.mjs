@@ -100,46 +100,37 @@ try {
       const form = document.querySelector('#own-text-form');
       const input = form.elements.combined_title;
       const initial = {
-        team: form.elements.team_id.value,
         note: input.value,
         label: form.querySelector('label[for="own-text-title"]').textContent,
-        opponentVisible: !form.querySelector('[data-own-text-opponent]').hidden,
-        opponent: form.elements.opponent.value,
-        teamRequired: form.elements.team_id.required,
+        teamEditable: Boolean(form.elements.team_id || form.elements.team_name),
+        opponentEditable: Boolean(form.elements.opponent),
+        noteRequired: input.required,
       };
-      form.elements.team_id.value = '';
-      form.elements.team_id.dispatchEvent(new Event('change', { bubbles: true }));
-      const missingTeamRejected = !form.elements.team_id.checkValidity();
-      form.elements.team_id.value = ${JSON.stringify(team === 'Alte Mannschaft' ? 'existing' : team === '' ? '' : '2')};
-      form.elements.team_id.dispatchEvent(new Event('change', { bubbles: true }));
       input.value = '   ';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       const blankRejected = !input.checkValidity();
       input.value = 'Neuer – Hinweis';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      if (!form.elements.opponent.disabled) form.elements.opponent.value = 'Neuer Gegner';
       form.addEventListener('submit', event => { event.preventDefault(); window.saved = Object.fromEntries(new FormData(form)); });
       form.requestSubmit();
-      return { initial, missingTeamRejected, blankRejected, saved: window.saved };
+      return { initial, blankRejected, saved: window.saved };
     })()`);
     assert.deepEqual(result.initial, {
-      team: team === 'Alte Mannschaft' ? 'existing' : team === '' ? '' : '1',
       note: 'Hinweis – mit Trenner',
       label: type === 'bus' ? 'Fahrtzweck' : 'Hinweis',
-      opponentVisible: type === 'match',
-      opponent: type === 'match' ? 'Altgegner' : '',
-      teamRequired: team !== '',
+      teamEditable: false,
+      opponentEditable: false,
+      noteRequired: type === 'bus' || team === '',
     });
-    assert.equal(result.missingTeamRejected, team !== '');
     assert.equal(result.blankRejected, type === 'bus' || team === '');
     assert.equal(result.saved.structured_text, '1');
-    assert.equal(result.saved.team_id, team === 'Alte Mannschaft' ? 'existing' : team === '' ? '' : '2');
-    assert.equal(result.saved.team_name, team === 'Alte Mannschaft' ? team : team === '' ? '' : 'U15');
     assert.equal(result.saved.title, 'Neuer – Hinweis');
     assert.equal(result.saved.original_title, 'Hinweis – mit Trenner');
     assert.equal(result.saved.original_team_name, team);
     assert.equal(result.saved.original_opponent, type === 'match' ? 'Altgegner' : '');
-    assert.equal(result.saved.opponent, type === 'match' ? 'Neuer Gegner' : undefined);
+    assert.equal(result.saved.team_id, undefined);
+    assert.equal(result.saved.team_name, undefined);
+    assert.equal(result.saved.opponent, undefined);
     await send('Target.closeTarget', { targetId });
   }
   await send('Browser.close');
