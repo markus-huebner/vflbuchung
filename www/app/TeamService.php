@@ -20,6 +20,13 @@ final class TeamService
         )->fetchAll();
     }
 
+    public function managementOverview(): array
+    {
+        return $this->pdo->query(
+            'SELECT id, name, is_active, spielplus_matches, official_referee FROM teams ORDER BY sort_order, id'
+        )->fetchAll();
+    }
+
     public function forUser(int $userId): array
     {
         $statement = $this->pdo->prepare(
@@ -43,36 +50,66 @@ final class TeamService
         return $this->pdo->query('SELECT id, name, username FROM users ORDER BY name, id')->fetchAll();
     }
 
-    public function save(?int $id, string $name, bool $active, array $userIds): int
+    public function save(
+        ?int $id, string $name, bool $active, ?array $userIds,
+        bool $spielplusMatches = false, bool $officialReferee = false
+    ): int
+    {
+        $userIds = $userIds === null ? null : $this->validateIds($userIds);
+        return $this->teamTransaction(function () use ($id, $name, $active, $userIds, $spielplusMatches, $officialReferee): int {
+            $id = $this->saveTeam($id, $name, $active, $spielplusMatches, $officialReferee);
+            if ($userIds !== null) {
+                $this->replaceTeamUsers($id, $userIds);
+            }
+            return $id;
+        });
+    }
+
+    public function saveTable(array $teams): void
+    {
+        $this->teamTransaction(function () use ($teams): void {
+            foreach ($teams as $team) {
+                $this->saveTeam(
+                    $team['id'], $team['name'], $team['is_active'],
+                    $team['spielplus_matches'], $team['official_referee']
+                );
+            }
+        });
+    }
+
+    private function saveTeam(?int $id, string $name, bool $active, bool $spielplusMatches, bool $officialReferee): int
     {
         $name = AuthService::validateOptionalTeamName($name);
         if ($name === null) {
             throw new RuntimeException('Bitte gib einen Mannschaftsnamen ein.');
         }
-        $userIds = $this->validateIds($userIds);
+        if ($id === null) {
+            $nextOrder = (int) $this->pdo->query('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM teams')->fetchColumn();
+            $statement = $this->pdo->prepare(
+                'INSERT INTO teams (name, is_active, sort_order, spielplus_matches, official_referee)
+                 VALUES (?, ?, ?, ?, ?)'
+            );
+            $statement->execute([$name, (int) $active, $nextOrder, (int) $spielplusMatches, (int) $officialReferee]);
+            return (int) $this->pdo->lastInsertId();
+        }
+        $statement = $this->pdo->prepare('SELECT id FROM teams WHERE id = ? FOR UPDATE');
+        $statement->execute([$id]);
+        if ($statement->fetchColumn() === false) {
+            throw new RuntimeException('Die Mannschaft wurde nicht gefunden.');
+        }
+        $this->pdo->prepare(
+            'UPDATE teams SET name = ?, is_active = ?, spielplus_matches = ?, official_referee = ? WHERE id = ?'
+        )->execute([$name, (int) $active, (int) $spielplusMatches, (int) $officialReferee, $id]);
+        return $id;
+    }
+
+    private function teamTransaction(callable $operation): mixed
+    {
         $this->pdo->beginTransaction();
         try {
-            if ($id === null) {
-                $nextOrder = (int) $this->pdo->query('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM teams')->fetchColumn();
-                $statement = $this->pdo->prepare('INSERT INTO teams (name, is_active, sort_order) VALUES (?, ?, ?)');
-                $statement->execute([$name, (int) $active, $nextOrder]);
-                $id = (int) $this->pdo->lastInsertId();
-            } else {
-                $statement = $this->pdo->prepare('SELECT id FROM teams WHERE id = ? FOR UPDATE');
-                $statement->execute([$id]);
-                if ($statement->fetchColumn() === false) {
-                    throw new RuntimeException('Die Mannschaft wurde nicht gefunden.');
-                }
-                $this->pdo->prepare('UPDATE teams SET name = ?, is_active = ? WHERE id = ?')->execute([$name, (int) $active, $id]);
-            }
-            $this->assertExisting('users', $userIds);
-            $this->pdo->prepare('DELETE FROM user_teams WHERE team_id = ?')->execute([$id]);
-            $insert = $this->pdo->prepare('INSERT INTO user_teams (user_id, team_id) VALUES (?, ?)');
-            foreach ($userIds as $userId) {
-                $insert->execute([$userId, $id]);
-            }
+            $result = $operation();
             $this->pdo->commit();
-            return $id;
+            return $result;
         } catch (\PDOException $exception) {
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
@@ -156,6 +193,36 @@ final class TeamService
         $this->pdo->prepare('DELETE FROM user_teams WHERE user_id = ?')->execute([$userId]);
         $insert = $this->pdo->prepare('INSERT INTO user_teams (user_id, team_id) VALUES (?, ?)');
         foreach ($teamIds as $teamId) {
+            $insert->execute([$userId, $teamId]);
+        }
+    }
+
+    public function setTeamUsers(int $teamId, array $userIds): void
+    {
+        $userIds = $this->validateIds($userIds);
+        $this->pdo->beginTransaction();
+        try {
+            $statement = $this->pdo->prepare('SELECT id FROM teams WHERE id = ? FOR UPDATE');
+            $statement->execute([$teamId]);
+            if ($statement->fetchColumn() === false) {
+                throw new RuntimeException('Die Mannschaft wurde nicht gefunden.');
+            }
+            $this->replaceTeamUsers($teamId, $userIds);
+            $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function replaceTeamUsers(int $teamId, array $userIds): void
+    {
+        $this->assertExisting('users', $userIds);
+        $this->pdo->prepare('DELETE FROM user_teams WHERE team_id = ?')->execute([$teamId]);
+        $insert = $this->pdo->prepare('INSERT INTO user_teams (user_id, team_id) VALUES (?, ?)');
+        foreach ($userIds as $userId) {
             $insert->execute([$userId, $teamId]);
         }
     }

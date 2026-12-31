@@ -206,7 +206,7 @@ final class Application
                     : $this->resourceReturnUrl(),
                 'resource-active', 'resource-delete' => $this->resourceReturnUrl(),
                 'team-save' => trim((string) ($_POST['id'] ?? '')) === '' ? '/?page=teams&form=create' : '/?page=teams',
-                'team-active', 'team-delete' => '/?page=teams',
+                'team-users-save', 'teams-table-save', 'team-active', 'team-delete' => '/?page=teams',
                 'booking-type-save', 'booking-type-status', 'booking-type-remove' => '/?page=booking-types',
                 'database-migrate', 'system-settings-save' => '/?page=system-settings',
                 'functional-settings-save' => '/?page=functional-settings&group='
@@ -990,6 +990,8 @@ final class Application
                     'id' => $teamId,
                     'name' => is_string($_POST['name'] ?? null) ? $_POST['name'] : '',
                     'is_active' => ($_POST['is_active'] ?? '') === '1',
+                    'spielplus_matches' => ($_POST['spielplus_matches'] ?? '') === '1',
+                    'official_referee' => ($_POST['official_referee'] ?? '') === '1',
                     'user_ids' => is_array($_POST['user_ids'] ?? null)
                         ? array_values(array_filter($_POST['user_ids'], static fn($id): bool => is_string($id) && ctype_digit($id)))
                         : [],
@@ -999,7 +1001,9 @@ final class Application
                         $teamId === '' ? null : $this->positiveId($teamId),
                         $teamInput['name'],
                         $teamInput['is_active'],
-                        $this->postedIds('user_ids')
+                        $this->postedIds('user_ids'),
+                        $teamInput['spielplus_matches'],
+                        $teamInput['official_referee']
                     );
                 } catch (Throwable $exception) {
                     $_SESSION['_team_input'] = $teamInput;
@@ -1010,6 +1014,64 @@ final class Application
                 $this->redirect($teamId === '' && ($_POST['continue'] ?? '') === '1'
                     ? '/?page=teams&form=create'
                     : '/?page=teams');
+
+            case 'team-users-save':
+                $this->requireRole(['admin', 'manager']);
+                $teamId = $this->positiveId($_POST['id'] ?? null);
+                $teamInput = [
+                    'id' => (string) $teamId,
+                    'user_ids' => is_array($_POST['user_ids'] ?? null)
+                        ? array_values(array_filter($_POST['user_ids'], static fn($id): bool => is_string($id) && ctype_digit($id)))
+                        : [],
+                ];
+                try {
+                    $this->teams->setTeamUsers($teamId, $this->postedIds('user_ids'));
+                } catch (Throwable $exception) {
+                    $_SESSION['_team_input'] = $teamInput;
+                    throw $exception;
+                }
+                unset($_SESSION['_team_input']);
+                $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Personenzuordnung wurde gespeichert.'];
+                $this->redirect('/?page=teams');
+
+            case 'teams-table-save':
+                $this->requireRole(['admin', 'manager']);
+                $postedTeams = $_POST['teams'] ?? null;
+                $inlineInput = [];
+                try {
+                    if (!is_array($postedTeams) || $postedTeams === []) {
+                        throw new RuntimeException('Es wurden keine Mannschaftsänderungen übermittelt.');
+                    }
+                    $teams = [];
+                    foreach ($postedTeams as $key => $values) {
+                        if (!is_array($values) || !is_string($values['name'] ?? null)
+                            || !in_array($values['is_active'] ?? null, ['0', '1'], true)
+                            || (isset($values['spielplus_matches']) && $values['spielplus_matches'] !== '1')
+                            || (isset($values['official_referee']) && $values['official_referee'] !== '1')) {
+                            throw new RuntimeException('Die Mannschaftsdaten sind ungültig.');
+                        }
+                        $inlineInput[$key] = [
+                            'name' => $values['name'],
+                            'is_active' => $values['is_active'],
+                            'spielplus_matches' => isset($values['spielplus_matches']),
+                            'official_referee' => isset($values['official_referee']),
+                        ];
+                        $teams[] = [
+                            'id' => is_string($key) && preg_match('/^new-[0-9]+$/D', $key) ? null : $this->positiveId($key),
+                            'name' => $inlineInput[$key]['name'],
+                            'is_active' => $inlineInput[$key]['is_active'] === '1',
+                            'spielplus_matches' => $inlineInput[$key]['spielplus_matches'],
+                            'official_referee' => $inlineInput[$key]['official_referee'],
+                        ];
+                    }
+                    $this->teams->saveTable($teams);
+                } catch (Throwable $exception) {
+                    $_SESSION['_team_inline_input'] = $inlineInput;
+                    throw $exception;
+                }
+                unset($_SESSION['_team_inline_input']);
+                $_SESSION['_flash'] = ['type' => 'success', 'message' => 'Die Mannschaften wurden gespeichert.'];
+                $this->redirect('/?page=teams');
 
             case 'team-delete':
                 $this->requireRole(['admin', 'manager']);
@@ -1503,16 +1565,18 @@ final class Application
             case 'teams':
                 $this->requireRole(['admin', 'manager']);
                 $teamInput = $_SESSION['_team_input'] ?? [];
-                unset($_SESSION['_team_input']);
+                $teamInlineInput = $_SESSION['_team_inline_input'] ?? [];
+                unset($_SESSION['_team_input'], $_SESSION['_team_inline_input']);
                 $content = Views::teams(
-                    $this->teams->all(true),
+                    $this->teams->managementOverview(),
                     $this->teams->users(),
                     $this->teams->assignments(),
                     $this->csrf,
                     (string) ($_GET['form'] ?? ''),
                     is_array($teamInput) ? $teamInput : [],
                     is_array($teamInput) && $teamInput !== [] && is_array($flash) && ($flash['type'] ?? '') === 'danger'
-                        ? (string) ($flash['message'] ?? '') : ''
+                        ? (string) ($flash['message'] ?? '') : '',
+                    is_array($teamInlineInput) ? $teamInlineInput : []
                 );
                 break;
 

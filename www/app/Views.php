@@ -1425,13 +1425,11 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
 
     public static function teams(
         array $teams, array $users, array $assignments, string $csrf,
-        string $form = '', array $input = [], string $error = ''
+        string $form = '', array $input = [], string $error = '', array $inlineInput = []
     ): string
     {
         $header = '<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">'
-            . '<h1 class="h3 mb-0">Mannschaften</h1>'
-            . '<button type="button" class="btn btn-success" data-team-create aria-label="Mannschaft anlegen" '
-            . 'title="Mannschaft anlegen"><span aria-hidden="true">+</span></button></div>';
+            . '<h1 class="h3 mb-0">Mannschaften</h1></div>';
         $createInput = ($input['id'] ?? '') === '' ? $input : [];
         $editInput = ($input['id'] ?? '') !== '' ? $input : [];
 
@@ -1443,43 +1441,76 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $names[$teamId][] = (string) $assignment['name'];
         }
         $rows = '';
+        $hasChanges = false;
         foreach ($teams as $team) {
             $id = (int) $team['id'];
             $name = Security::escape((string) $team['name']);
             $active = (bool) $team['is_active'];
+            $spielplusMatches = (bool) ($team['spielplus_matches'] ?? false);
+            $officialReferee = (bool) ($team['official_referee'] ?? false);
+            $original = [
+                'name' => $team['name'],
+                'is_active' => $active ? '1' : '0',
+                'spielplus_matches' => $spielplusMatches,
+                'official_referee' => $officialReferee,
+            ];
+            $values = $inlineInput[$id] ?? $original;
+            $hasChanges = $hasChanges || $values !== $original;
+            $prefix = 'teams[' . $id . ']';
             $personNames = $names[$id] ?? [];
             $displayNames = implode(', ', array_slice($personNames, 0, 3));
             if (count($personNames) > 3) {
                 $displayNames .= ' und ' . (count($personNames) - 3) . ' weitere';
             }
-            $rows .= '<tr data-resource-row data-resource-id="' . $id . '"><td class="resource-name-cell" data-label="Name"><span>'
+            $rows .= '<tr data-resource-row data-resource-id="' . $id . '" data-team-row data-original="'
+                . Security::escape(json_encode($original, JSON_THROW_ON_ERROR))
+                . '"><td class="resource-name-cell" data-label="Name"><span class="team-inline-name-wrap">'
                 . '<button type="button" class="resource-drag-handle" data-resource-drag-handle draggable="true" '
                 . 'aria-label="Mannschaft verschieben: ' . $name . '" '
-                . 'title="Ziehen oder mit den Pfeiltasten verschieben">↕</button> ' . $name
-                . '</span></td><td data-label="Zugeordnete Personen">'
-                . Security::escape($displayNames ?: '—') . '</td><td data-label="Status">'
-                . ($active ? 'Aktiv' : 'Deaktiviert') . '</td><td class="resource-actions-cell" data-label="Aktionen">'
-                . '<div class="d-flex flex-wrap gap-2"><form method="post" action="/?action=team-active">'
-                . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="id" value="' . $id
-                . '"><input type="hidden" name="active" value="' . ($active ? '0' : '1') . '"><button class="btn btn-sm '
-                . ($active ? 'btn-outline-danger' : 'btn-success') . '" type="submit">'
-                . ($active ? 'Deaktivieren' : 'Aktivieren') . '</button></form>'
-                . '<button type="button" class="btn btn-sm btn-outline-secondary" data-team-edit data-team-id="' . $id
-                . '" data-team-name="' . $name . '" data-team-active="' . ($active ? '1' : '0')
-                . '" data-team-user-ids="' . Security::escape(json_encode($selected[$id] ?? [], JSON_THROW_ON_ERROR)) . '">Bearbeiten</button>'
+                . 'title="Ziehen oder mit den Pfeiltasten verschieben">↕</button> '
+                . '<input class="form-control team-inline-name" name="' . $prefix . '[name]" data-team-field="name" form="teams-table-form'
+                . '" value="' . Security::escape((string) $values['name']) . '" maxlength="120" required'
+                . ' aria-label="Name: ' . $name . '">'
+                . '</span></td>' . self::teamInlineFields($prefix, $values, $name)
+                . '<td data-label="Zugeordnete Personen">' . Security::escape($displayNames ?: '—') . '</td>'
+                . '<td class="resource-actions-cell" data-label="Aktionen">'
+                . '<div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-team-edit data-team-id="' . $id
+                . '" data-team-name="' . $name
+                . '" data-team-user-ids="' . Security::escape(json_encode($selected[$id] ?? [], JSON_THROW_ON_ERROR))
+                . '" aria-label="Personen zuordnen: ' . $name . '">Personen zuordnen</button>'
                 . '<button type="button" class="btn btn-sm btn-outline-danger" data-team-delete data-team-id="' . $id
                 . '" data-team-name="' . $name . '">Löschen</button></div></td></tr>';
         }
         if ($rows === '') {
-            $rows = '<tr><td colspan="4" class="text-center text-secondary py-4">Es sind noch keine Mannschaften angelegt.</td></tr>';
+            $rows = '<tr><td colspan="6" class="text-center text-secondary py-4">Es sind noch keine Mannschaften angelegt.</td></tr>';
         }
+        $newOriginal = ['name' => '', 'is_active' => '1', 'spielplus_matches' => false, 'official_referee' => false];
+        $newRows = '';
+        $newIndex = 0;
+        foreach ($inlineInput as $key => $values) {
+            if (is_string($key) && preg_match('/^new-[0-9]+$/D', $key)) {
+                $hasChanges = $hasChanges || $values !== $newOriginal;
+                $newRows .= self::teamNewRow((string) $newIndex++, $values, $newOriginal);
+            }
+        }
+        $newRows .= self::teamNewRow((string) $newIndex, $newOriginal, $newOriginal);
+        $saveButton = '<button type="submit" class="btn btn-success" form="teams-table-form" data-teams-save'
+            . ($hasChanges ? '' : ' disabled') . '>Speichern</button>';
         return $header . '<p id="team-order-status" class="small text-secondary" role="status" aria-live="polite">'
             . 'Ziehe eine Mannschaft am Griff, um die Reihenfolge zu ändern. Mit den Pfeiltasten am Griff kannst du sie ebenfalls verschieben.'
-            . '</p><section class="panel-card p-3" data-resource-order-area><div class="table-responsive">'
+            . '</p><section class="panel-card p-3" data-resource-order-area>'
+            . '<form method="post" action="/?action=teams-table-save" id="teams-table-form">'
+            . '<input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"></form>'
+            . '<div class="d-flex justify-content-end mb-3">' . $saveButton . '</div><div class="table-responsive">'
             . '<table class="table align-middle mb-0 resource-management-table"><thead><tr><th scope="col">Name</th>'
-            . '<th scope="col">Zugeordnete Personen</th><th scope="col">Status</th><th scope="col">Aktionen</th>'
+            . '<th scope="col">Spiele in SpielPlus</th><th scope="col">Schiedsrichter ansetzen</th>'
+            . '<th scope="col">Status</th><th scope="col">Zugeordnete Personen</th><th scope="col">Aktionen</th>'
             . '</tr></thead><tbody data-resource-order-group="teams" data-csrf-token="' . Security::escape($csrf)
-            . '">' . $rows . '</tbody></table></div></section>'
+            . '">' . $rows . '</tbody><tbody data-team-new-rows>' . $newRows . '</tbody></table></div>'
+            . '<template id="team-new-row-template"><table><tbody>'
+            . self::teamNewRow('__INDEX__', $newOriginal, $newOriginal)
+            . '</tbody></table></template>'
+            . '<div class="d-flex justify-content-end mt-3">' . $saveButton . '</div></section>'
             . '<dialog id="team-create-dialog" aria-labelledby="team-create-title"' . ($form === 'create' ? ' data-open-on-load' : '') . '>'
             . '<form method="post" action="/?action=team-save"><div class="dialog-header">'
             . '<h2 id="team-create-title" class="h5 mb-0">Mannschaft anlegen</h2>'
@@ -1490,20 +1521,19 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . 'id="team-create-name" name="name" maxlength="120" required value="' . Security::escape((string) ($createInput['name'] ?? '')) . '">'
             . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="team-create-active" name="is_active" value="1"'
             . (($createInput['is_active'] ?? true) ? ' checked' : '') . '><label class="form-check-label" for="team-create-active">Aktiv</label></div>'
+            . self::teamMatchSettings('team-create', $createInput)
             . self::teamUserChoices($users, 'team-create-user', $createInput['user_ids'] ?? [])
             . '</div><div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button type="submit" class="btn btn-success" name="continue" value="1">Anlegen &amp; weitere</button>'
             . '<button type="submit" class="btn btn-outline-success">Anlegen und schließen</button></div></form></dialog>'
             . '<dialog id="team-edit-dialog" aria-labelledby="team-edit-title"'
             . ($editInput !== [] ? ' data-restore="' . Security::escape(json_encode($editInput, JSON_THROW_ON_ERROR)) . '"' : '')
-            . '><form method="post" action="/?action=team-save" id="team-edit-form">'
-            . '<div class="dialog-header"><h2 id="team-edit-title" class="h5 mb-0">Mannschaft bearbeiten</h2>'
+            . '><form method="post" action="/?action=team-users-save" id="team-edit-form">'
+            . '<div class="dialog-header"><h2 id="team-edit-title" class="h5 mb-0">Personen zuordnen</h2>'
             . '<button type="button" class="btn-close" aria-label="Schließen" data-dialog-close></button></div>'
             . '<div class="dialog-body"><input type="hidden" name="_csrf" value="' . Security::escape($csrf) . '"><input type="hidden" name="id">'
             . ($editInput !== [] ? self::inlineError($error) : '')
-            . '<label class="form-label" for="team-edit-name">Name</label><input class="form-control mb-3" id="team-edit-name" name="name" maxlength="120" required>'
-            . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="team-edit-active" name="is_active" value="1">'
-            . '<label class="form-check-label" for="team-edit-active">Aktiv</label></div>'
+            . '<p>Mannschaft: <strong id="team-edit-name"></strong></p>'
             . self::teamUserChoices($users, 'team-edit-user')
             . '</div><div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button type="submit" class="btn btn-success">Speichern</button></div></form></dialog>'
@@ -1515,6 +1545,50 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             . '<p class="mb-0">Die Zuordnungen werden entfernt. Bestehende Buchungen bleiben erhalten.</p></div>'
             . '<div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-dialog-close>Abbrechen</button>'
             . '<button type="submit" class="btn btn-danger">Löschen</button></div></form></dialog>';
+    }
+
+    private static function teamNewRow(string $index, array $values, array $original): string
+    {
+        $prefix = 'teams[new-' . $index . ']';
+        return '<tr data-team-row data-team-new data-team-index="' . $index . '" data-original="'
+            . Security::escape(json_encode($original, JSON_THROW_ON_ERROR))
+            . '"><td data-label="Name"><input class="form-control team-inline-name" name="' . $prefix . '[name]" data-team-field="name"'
+            . ' form="teams-table-form" value="' . Security::escape((string) $values['name']) . '" maxlength="120"'
+            . ($values !== $original ? ' required' : '') . ' aria-label="Name der neuen Mannschaft"></td>'
+            . self::teamInlineFields($prefix, $values, 'Neue Mannschaft')
+            . '<td data-label="Zugeordnete Personen">—</td>'
+            . '<td class="resource-actions-cell" data-label="Aktionen">—</td></tr>';
+    }
+
+    private static function teamInlineFields(string $prefix, array $values, string $label): string
+    {
+        return '<td data-label="Spiele in SpielPlus"><input class="form-check-input" type="checkbox"'
+            . ' name="' . $prefix . '[spielplus_matches]" data-team-field="spielplus_matches" value="1" form="teams-table-form"'
+            . (!empty($values['spielplus_matches']) ? ' checked' : '')
+            . ' aria-label="Spiele in SpielPlus: ' . $label . '"></td>'
+            . '<td data-label="Schiedsrichter ansetzen"><input class="form-check-input" type="checkbox"'
+            . ' name="' . $prefix . '[official_referee]" data-team-field="official_referee" value="1" form="teams-table-form"'
+            . (!empty($values['official_referee']) ? ' checked' : '')
+            . ' aria-label="Schiedsrichter ansetzen: ' . $label . '"></td>'
+            . '<td data-label="Status"><select class="form-select form-select-sm" name="' . $prefix . '[is_active]" data-team-field="is_active" form="teams-table-form'
+            . '" aria-label="Status: ' . $label . '"><option value="1"'
+            . (($values['is_active'] ?? '') === '1' ? ' selected' : '') . '>Aktiv</option><option value="0"'
+            . (($values['is_active'] ?? '') === '0' ? ' selected' : '') . '>Deaktiviert</option></select></td>';
+    }
+
+    private static function teamMatchSettings(string $prefix, array $values = []): string
+    {
+        $html = '';
+        foreach ([
+            'spielplus_matches' => 'Spiele in SpielPlus anlegen',
+            'official_referee' => 'Offiziellen Schiedsrichter ansetzen',
+        ] as $key => $label) {
+            $id = $prefix . '-' . $key;
+            $html .= '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="'
+                . $id . '" name="' . $key . '" value="1"' . (!empty($values[$key]) ? ' checked' : '')
+                . '><label class="form-check-label" for="' . $id . '">' . $label . '</label></div>';
+        }
+        return $html;
     }
 
     public static function users(array $users, string $csrf, int $actorId, string $error = '', string $form = '', array $teams = []): string

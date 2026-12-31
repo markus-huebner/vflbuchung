@@ -268,6 +268,14 @@ final class DatabaseSetup
         );
     }
 
+    public function addTeamMatchSettings(): void
+    {
+        $this->pdo->exec(
+            'ALTER TABLE teams ADD COLUMN spielplus_matches TINYINT(1) NOT NULL DEFAULT 0,
+             ADD COLUMN official_referee TINYINT(1) NOT NULL DEFAULT 0'
+        );
+    }
+
     public function createBetaUsers(): void
     {
         $this->pdo->exec(

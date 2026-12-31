@@ -33,8 +33,8 @@ checkTeamView(str_contains($html, 'id="team-order-status"') && str_contains($htm
 checkTeamView(str_contains($html, 'U19 &lt;A&gt;') && str_contains($html, 'Anna &amp; Ben, Clara'), 'Team and assigned person names must be shown and escaped.');
 checkTeamView(str_contains($html, 'data-team-user-ids="[10,11]"') && str_contains($html, 'data-team-user-ids="[]"'), 'Edit actions must preserve each team’s assignments.');
 checkTeamView(substr_count($html, 'data-team-edit') === 2 && substr_count($html, 'data-team-delete') === 2, 'The edit and delete buttons must be present on each team.');
-checkTeamView(substr_count($html, '>Bearbeiten</button>') === 2 && substr_count($html, '>Löschen</button>') === 3, 'Each team must have action buttons and a delete confirmation.');
-checkTeamView(str_contains($html, '>Deaktivieren</button>') && str_contains($html, '>Aktivieren</button>'), 'Both active states need the appropriate status action.');
+checkTeamView(substr_count($html, '>Personen zuordnen</button>') === 2 && substr_count($html, '>Löschen</button>') === 3, 'Each team must have action buttons and a delete confirmation.');
+checkTeamView(str_contains($html, 'value="0" selected>Deaktiviert') && str_contains($html, 'value="1" selected>Aktiv'), 'Both active states must be shown in the status selectors.');
 checkTeamView(str_contains($html, 'id="team-edit-dialog"') && str_contains($html, 'id="team-delete-dialog"'), 'Editing and deleting must use dialogs.');
 checkTeamView(str_contains($html, 'Bestehende Buchungen bleiben erhalten.'), 'The delete dialog must explain that bookings remain.');
 checkTeamView(str_contains(Views::teams([], [], [], 'csrf-token'), 'Es sind noch keine Mannschaften angelegt.'), 'The empty list must have a message.');

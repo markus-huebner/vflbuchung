@@ -40,6 +40,7 @@ if (($argv[1] ?? '') === '--route') {
             'html' => (string) ob_get_clean(),
             'status' => http_response_code(),
             'flash' => $_SESSION['_flash'] ?? null,
+            'inline_input' => $_SESSION['_team_inline_input'] ?? null,
         ], JSON_THROW_ON_ERROR);
         session_destroy();
     });
@@ -100,6 +101,73 @@ $teamId = (string) $pdo->query("SELECT id FROM teams WHERE name = 'Manager Testt
 $assigned = $pdo->prepare('SELECT COUNT(*) FROM user_teams WHERE team_id = ? AND user_id = ?');
 $assigned->execute([$teamId, $ids['trainer']]);
 expectTeamPermission($teamId !== '' && (int) $assigned->fetchColumn() === 1, 'The assigned person must be saved.');
+$inlineEdit = $route('POST', 'teams-table-save', $ids['manager'], [
+    'teams' => [$teamId => ['name' => 'Inline geändert', 'is_active' => '0',
+        'spielplus_matches' => '1', 'official_referee' => '1', 'user_ids' => []]],
+]);
+$assigned->execute([$teamId, $ids['trainer']]);
+$inlineState = $pdo->query('SELECT name, is_active, spielplus_matches, official_referee FROM teams WHERE id = ' . (int) $teamId)->fetch();
+expectTeamPermission(($inlineEdit['flash']['type'] ?? '') === 'success'
+    && $inlineState['name'] === 'Inline geändert' && (int) $inlineState['is_active'] === 0
+    && (int) $inlineState['spielplus_matches'] === 1 && (int) $inlineState['official_referee'] === 1
+    && (int) $assigned->fetchColumn() === 1,
+    'Inline editing must save all fields without changing assigned people.');
+$editUsers = $route('POST', 'team-users-save', $ids['manager'], [
+    'id' => $teamId, 'user_ids' => [], 'name' => 'Manipuliert', 'is_active' => '1',
+    'spielplus_matches' => '0', 'official_referee' => '0',
+]);
+$assigned->execute([$teamId, $ids['trainer']]);
+$unchanged = $pdo->query('SELECT name, is_active, spielplus_matches, official_referee FROM teams WHERE id = ' . (int) $teamId)->fetch();
+expectTeamPermission(($editUsers['flash']['type'] ?? '') === 'success' && (int) $assigned->fetchColumn() === 0
+    && $unchanged === $inlineState,
+    'Editing assigned people must not overwrite team fields, even if they are posted.');
+$editUsers = $route('POST', 'team-users-save', $ids['manager'], [
+    'id' => $teamId, 'user_ids' => [(string) $ids['trainer']],
+]);
+expectTeamPermission(($editUsers['flash']['type'] ?? '') === 'success',
+    'Managers must be able to assign people to a team.');
+$invalidUsers = $route('POST', 'team-users-save', $ids['manager'], [
+    'id' => $teamId, 'user_ids' => ['99999999'],
+]);
+$assigned->execute([$teamId, $ids['trainer']]);
+expectTeamPermission(($invalidUsers['flash']['type'] ?? '') === 'danger' && (int) $assigned->fetchColumn() === 1,
+    'Invalid person assignments must not remove existing assignments.');
+$inlineCreate = $route('POST', 'teams-table-save', $ids['manager'], [
+    'teams' => ['new-0' => ['name' => 'Inline neu', 'is_active' => '1', 'official_referee' => '1']],
+]);
+$inlineNew = $pdo->query("SELECT id, spielplus_matches, official_referee FROM teams WHERE name = 'Inline neu'")->fetch();
+expectTeamPermission(($inlineCreate['flash']['type'] ?? '') === 'success' && $inlineNew !== false
+    && (int) $inlineNew['spielplus_matches'] === 0 && (int) $inlineNew['official_referee'] === 1,
+    'Inline creation must save a new team and its settings.');
+$secondId = (string) $inlineNew['id'];
+$bulk = $route('POST', 'teams-table-save', $ids['manager'], [
+    'teams' => [
+        $teamId => ['name' => 'Gemeinsam geändert', 'is_active' => '0'],
+        $secondId => ['name' => 'Zweite geändert', 'is_active' => '1'],
+        'new-0' => ['name' => 'Gemeinsam neu', 'is_active' => '1'],
+        'new-1' => ['name' => 'Weitere neue', 'is_active' => '0', 'spielplus_matches' => '1'],
+    ],
+]);
+$assigned->execute([$teamId, $ids['trainer']]);
+expectTeamPermission(($bulk['flash']['type'] ?? '') === 'success'
+    && (int) $pdo->query("SELECT COUNT(*) FROM teams WHERE name IN ('Gemeinsam geändert', 'Zweite geändert', 'Gemeinsam neu', 'Weitere neue')")->fetchColumn() === 4
+    && (int) $pdo->query("SELECT spielplus_matches FROM teams WHERE name = 'Weitere neue'")->fetchColumn() === 1
+    && (int) $assigned->fetchColumn() === 1,
+    'One table save must update multiple teams and create a new team.');
+$duplicate = $route('POST', 'teams-table-save', $ids['manager'], [
+    'teams' => [
+        $teamId => ['name' => 'Nicht speichern', 'is_active' => '1'],
+        'new-0' => ['name' => 'Gemeinsam neu', 'is_active' => '1'],
+        'new-1' => ['name' => 'Auch nicht speichern', 'is_active' => '1'],
+    ],
+]);
+expectTeamPermission(($duplicate['flash']['type'] ?? '') === 'danger'
+    && $pdo->query('SELECT name FROM teams WHERE id = ' . (int) $teamId)->fetchColumn() === 'Gemeinsam geändert'
+    && ($duplicate['inline_input'][$teamId]['name'] ?? '') === 'Nicht speichern'
+    && ($duplicate['inline_input']['new-0']['name'] ?? '') === 'Gemeinsam neu'
+    && ($duplicate['inline_input']['new-1']['name'] ?? '') === 'Auch nicht speichern'
+    && (int) $pdo->query("SELECT COUNT(*) FROM teams WHERE name = 'Auch nicht speichern'")->fetchColumn() === 0,
+    'Duplicate names must reject and roll back all changes.');
 $edited = $route('POST', 'team-save', $ids['manager'], [
     'id' => $teamId, 'name' => 'Manager Testteam geändert', 'is_active' => '1', 'user_ids' => [],
 ]);
@@ -108,6 +176,8 @@ expectTeamPermission(($edited['flash']['type'] ?? '') === 'success' && (int) $as
     'Managers must be able to edit teams and remove assignments.');
 foreach ([
     ['team-save', ['id' => $teamId, 'name' => 'Unberechtigt', 'is_active' => '1']],
+    ['teams-table-save', ['teams' => [$teamId => ['name' => 'Unberechtigt', 'is_active' => '0']]]],
+    ['team-users-save', ['id' => $teamId, 'user_ids' => []]],
     ['team-active', ['id' => $teamId, 'active' => '0']],
     ['team-delete', ['id' => $teamId]],
 ] as [$action, $data]) {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use App\Config;
 use App\Database;
+use App\DatabaseSetup;
 use App\Security;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -26,4 +27,8 @@ try {
 } catch (PDOException $exception) {
     $pdo = null;
     $databaseConnectionError = $exception;
+}
+
+if ($pdo !== null && $config->isDebug()) {
+    (new DatabaseSetup($pdo))->migrate();
 }

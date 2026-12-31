@@ -1540,6 +1540,59 @@ async function saveResourceOrder(group, previousRows) {
   }
 }
 
+function initTeamInlineForms() {
+  const form = document.querySelector('#teams-table-form');
+  if (!form) return;
+  const buttons = [...document.querySelectorAll('[data-teams-save]')];
+  const newRows = document.querySelector('[data-team-new-rows]');
+  const template = document.querySelector('#team-new-row-template');
+  const rows = [];
+  const register = (row) => {
+    const original = JSON.parse(row.dataset.original);
+    const fields = [...row.querySelectorAll('[data-team-field]')];
+    rows.push({
+      row, fields,
+      changed: () => fields.some((field) => (
+        field.type === 'checkbox' ? field.checked : field.value
+      ) !== original[field.dataset.teamField]),
+    });
+    fields.forEach((field) => {
+      field.addEventListener('input', update);
+      field.addEventListener('change', update);
+    });
+  };
+  const update = () => {
+    const newEntries = rows.filter(({ row }) => row.hasAttribute('data-team-new'));
+    newEntries.forEach((entry) => {
+      entry.fields.find((field) => field.dataset.teamField === 'name').required = entry.changed();
+    });
+    const last = newEntries.at(-1);
+    if (last?.changed()) {
+      const index = Number(last.row.dataset.teamIndex) + 1;
+      const row = template.content.querySelector('[data-team-new]').cloneNode(true);
+      row.dataset.teamIndex = String(index);
+      row.querySelectorAll('[data-team-field]').forEach((field) => {
+        field.name = field.name.replace('__INDEX__', String(index));
+      });
+      newRows.append(row);
+      register(row);
+    }
+    const changed = rows.some((row) => row.changed());
+    buttons.forEach((button) => { button.disabled = !changed; });
+  };
+  document.querySelectorAll('[data-team-row]').forEach(register);
+  form.addEventListener('submit', () => {
+    rows.filter((row) => !row.changed()).forEach(({ fields }) => {
+      fields.forEach((field) => { field.disabled = true; });
+    });
+  });
+  window.addEventListener('pageshow', () => {
+    rows.forEach(({ fields }) => fields.forEach((field) => { field.disabled = false; }));
+    update();
+  });
+  update();
+}
+
 function initResourceOrdering() {
   document.querySelectorAll('[data-resource-order-group]').forEach((group) => {
     const area = group.closest('[data-resource-order-area]');
@@ -1955,6 +2008,7 @@ function initControls() {
     });
   });
   initResourceOrdering();
+  initTeamInlineForms();
   const resourceCreateType = document.querySelector('[data-resource-create-type]');
   const resourceCreateStandard = document.querySelector('[data-resource-create-standard]');
   const syncCreateStandard = () => {
@@ -1994,10 +2048,6 @@ function initControls() {
   const teamCreateDialog = document.querySelector('#team-create-dialog');
   const teamCreatePickerRoot = teamCreateDialog?.querySelector('[data-team-user-picker]');
   if (teamCreatePickerRoot) initTeamUserPicker(teamCreatePickerRoot);
-  document.querySelector('[data-team-create]')?.addEventListener('click', () => {
-    teamCreateDialog?.showModal();
-    teamCreateDialog?.querySelector('[name="name"]')?.focus();
-  });
   if (teamCreateDialog?.hasAttribute('data-open-on-load')) {
     teamCreateDialog.showModal();
     teamCreateDialog.querySelector('[name="name"]')?.focus();
@@ -2016,19 +2066,17 @@ function initControls() {
   const editTeamButtons = [...document.querySelectorAll('[data-team-edit]')];
   const openTeamEditor = (button, restore = null) => {
     const idField = teamEditForm?.querySelector('[name="id"]');
-    const nameField = teamEditForm?.querySelector('[name="name"]');
-    const activeField = teamEditForm?.querySelector('[name="is_active"]');
-    if (!teamEditDialog || !idField || !nameField || !activeField) return;
+    const nameField = teamEditDialog?.querySelector('#team-edit-name');
+    if (!teamEditDialog || !idField || !nameField) return;
     idField.value = button.dataset.teamId;
-    nameField.value = restore ? restore.name : button.dataset.teamName;
-    activeField.checked = restore ? restore.is_active : button.dataset.teamActive === '1';
+    nameField.textContent = button.dataset.teamName;
     const userIds = (restore ? restore.user_ids : JSON.parse(button.dataset.teamUserIds || '[]')).map(String);
     teamEditForm.querySelectorAll('[name="user_ids[]"]').forEach((input) => {
       input.checked = userIds.includes(input.value);
     });
     teamEditPicker?.resetFilter();
     teamEditDialog.showModal();
-    nameField.focus();
+    teamEditForm.querySelector('[name="user_ids[]"]')?.focus();
   };
   editTeamButtons.forEach((button) => {
     button.addEventListener('click', () => openTeamEditor(button));

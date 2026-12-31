@@ -2081,6 +2081,16 @@ dialog::backdrop {
   background: #f9eded;
 }
 
+.team-inline-name-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.team-inline-name {
+  min-width: 8rem;
+}
+
 .resource-drag-handle {
   margin-right: .35rem;
   padding: .05rem .4rem;

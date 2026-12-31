@@ -19,6 +19,15 @@ if (!preg_match('/^vflbuchung_test_[a-z0-9]+$/', $config->get('DB_NAME'))) {
 $pdo = Database::connect($config);
 $setup = new DatabaseSetup($pdo);
 $setup->initialize(false);
+$pdo->exec("INSERT INTO teams (name) VALUES ('Migrationsteam')");
+$pdo->exec('ALTER TABLE teams DROP COLUMN spielplus_matches, DROP COLUMN official_referee');
+$pdo->exec("DELETE FROM schema_migrations WHERE migration = '20261230_01_team_match_settings.php'");
+$setup->migrate();
+$migratedTeam = $pdo->query("SELECT spielplus_matches, official_referee FROM teams WHERE name = 'Migrationsteam'")->fetch();
+if ((int) $migratedTeam['spielplus_matches'] !== 0 || (int) $migratedTeam['official_referee'] !== 0) {
+    throw new RuntimeException('Existing teams must retain their data and receive disabled match settings.');
+}
+$pdo->exec("DELETE FROM teams WHERE name = 'Migrationsteam'");
 $pdo->exec("INSERT INTO users (username, name, team_name, role, status) VALUES ('trainer', 'Trainer', 'U19', 'trainer', 'active')");
 $userId = (int) $pdo->lastInsertId();
 $pdo->exec("DELETE FROM app_settings WHERE setting_key = 'teams_migrated'");
@@ -29,7 +38,51 @@ if (count($first) !== 1 || $first[0]['name'] !== 'U19') {
     throw new RuntimeException('Existing team names must be migrated.');
 }
 $firstId = (int) $first[0]['id'];
-$createdId = $service->save(null, 'U17', true, [$userId]);
+$createdId = $service->save(null, 'U17', true, [$userId], true, false);
+$createdTeam = array_values(array_filter($service->managementOverview(), static fn(array $team): bool => (int) $team['id'] === $createdId))[0];
+if ((int) $createdTeam['spielplus_matches'] !== 1 || (int) $createdTeam['official_referee'] !== 0) {
+    throw new RuntimeException('Team creation must persist both independent match settings.');
+}
+$service->save($createdId, 'U17', true, [$userId], false, true);
+$createdTeam = array_values(array_filter($service->managementOverview(), static fn(array $team): bool => (int) $team['id'] === $createdId))[0];
+if ((int) $createdTeam['spielplus_matches'] !== 0 || (int) $createdTeam['official_referee'] !== 1) {
+    throw new RuntimeException('Editing a team must update both independent match settings.');
+}
+$teamOverview = Views::teams([$createdTeam], [], [], 'csrf');
+if (!str_contains($teamOverview, '<th scope="col">Spiele in SpielPlus</th>')
+    || !str_contains($teamOverview, '<th scope="col">Schiedsrichter ansetzen</th>')
+    || !str_contains($teamOverview, 'name="teams[' . $createdId . '][spielplus_matches]"')
+    || !str_contains($teamOverview, 'name="teams[' . $createdId . '][official_referee]" data-team-field="official_referee" value="1" form="teams-table-form" checked')
+    || !str_contains($teamOverview, 'name="teams[new-0][name]"')
+    || str_contains($teamOverview, 'data-team-create')
+    || substr_count($teamOverview, 'justify-content-end') !== 2
+    || substr_count($teamOverview, 'data-teams-save disabled>Speichern</button>') !== 2
+    || !str_contains($teamOverview, '>Personen zuordnen</button>')
+    || !str_contains($teamOverview, 'action="/?action=team-users-save"')) {
+    throw new RuntimeException('The team overview must show and pass both settings to the editor.');
+}
+$headings = '<th scope="col">Name</th><th scope="col">Spiele in SpielPlus</th>'
+    . '<th scope="col">Schiedsrichter ansetzen</th><th scope="col">Status</th>'
+    . '<th scope="col">Zugeordnete Personen</th>';
+if (!str_contains($teamOverview, $headings)) {
+    throw new RuntimeException('Inline-editable team fields must be the first four columns.');
+}
+$restored = Views::teams([$createdTeam], [], [], 'csrf', '', [], '', [
+    $createdId => ['name' => 'Ungespeichert', 'is_active' => '0',
+        'spielplus_matches' => true, 'official_referee' => false],
+    'new-2' => ['name' => 'Neu', 'is_active' => '1',
+        'spielplus_matches' => false, 'official_referee' => false],
+    'new-4' => ['name' => 'Zweite neue', 'is_active' => '0',
+        'spielplus_matches' => true, 'official_referee' => false],
+]);
+if (!str_contains($restored, 'value="Ungespeichert"') || !str_contains($restored, 'value="0" selected>Deaktiviert')
+    || !str_contains($restored, 'name="teams[' . $createdId . '][spielplus_matches]" data-team-field="spielplus_matches" value="1" form="teams-table-form" checked')
+    || !str_contains($restored, 'value="Neu"')
+    || !str_contains($restored, 'value="Zweite neue"')
+    || !str_contains($restored, 'name="teams[new-2][name]"')
+    || substr_count($restored, 'data-teams-save>Speichern</button>') !== 2) {
+    throw new RuntimeException('An invalid inline submission must retain the entered values.');
+}
 $assigned = $service->forUser($userId);
 if (count($assigned) !== 2) {
     throw new RuntimeException('A user must be assignable from multiple teams.');
