@@ -681,6 +681,7 @@ foreach ([null, 'trainer', 'manager', 'admin'] as $role) {
     }
     foreach ([
         'functional-settings&group=booking',
+        'functional-settings&group=spielplus',
         'functional-settings&group=notifications',
         'functional-settings&group=calendar',
         'system-settings',

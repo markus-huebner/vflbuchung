@@ -228,7 +228,7 @@ try {
       assert.deepEqual(
         await evaluate(`Array.from(document.querySelectorAll('#settings-menu a')).map(link => link.getAttribute('href'))`),
         role === 'admin'
-          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=teams', '/?page=booking-types', '/?page=spielplus', '/?page=booking-mails', '/?page=functional-settings&group=booking', '/?page=functional-settings&group=notifications', '/?page=functional-settings&group=calendar', '/?page=system-settings']
+          ? ['/?page=users', '/?page=registrations', '/?page=resources&category=pitch', '/?page=resources&category=bus', '/?page=resources&category=cabin', '/?page=teams', '/?page=booking-types', '/?page=spielplus', '/?page=booking-mails', '/?page=functional-settings&group=booking', '/?page=functional-settings&group=spielplus', '/?page=functional-settings&group=notifications', '/?page=functional-settings&group=calendar', '/?page=system-settings']
           : ['/?page=registrations', '/?page=teams', '/?page=spielplus', '/?page=booking-mails'],
       );
       assert.deepEqual(

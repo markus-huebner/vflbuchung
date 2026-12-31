@@ -53,7 +53,8 @@ final class Views
                     . ($user['role'] === 'admin'
                         ? '<details class="settings-submenu"><summary>Einstellungen</summary>'
                             . '<div class="settings-submenu-items">'
-                            . '<a href="/?page=functional-settings&amp;group=booking">Buchungen und SpielPlus</a>'
+                            . '<a href="/?page=functional-settings&amp;group=booking">Buchungen</a>'
+                            . '<a href="/?page=functional-settings&amp;group=spielplus">SpielPlus</a>'
                             . '<a href="/?page=functional-settings&amp;group=notifications">Benachrichtigungen</a>'
                             . '<a href="/?page=functional-settings&amp;group=calendar">Kalender</a>'
                             . '<a href="/?page=system-settings">Systemeinstellungen</a>'
@@ -2056,17 +2057,20 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
     {
         $groups = [
             'booking' => [
-                'Buchungen und SpielPlus',
+                'Buchungen',
                 'duration_default' => ['Standarddauer (Minuten)', 1, 10080],
                 'duration_match' => ['Dauer der Spiel-Platzbelegung (Minuten)', 1, 10080],
                 'duration_turnier' => ['Turnierdauer (Minuten)', 1, 10080],
                 'duration_bus' => ['Fahrtdauer (Minuten)', 1, 10080],
                 'game_offset' => ['Spielbeginn nach Belegungsbeginn (Minuten)', 0, 1439],
+            ],
+            'spielplus' => [
+                'SpielPlus',
+                'spielplus_contact_name' => ['Name', 'text'],
+                'spielplus_contact_email' => ['E-Mail-Adresse', 'email'],
                 'import_young' => ['SpielPlus: Spieldauer E–G-Junioren (Minuten)', 1, 720],
                 'import_other' => ['SpielPlus: Spieldauer A–D-Junioren und Erwachsene (Minuten)', 1, 720],
                 'import_warmup' => ['SpielPlus: Vorlaufzeit (Minuten)', 0, 720],
-                'spielplus_contact_name' => ['Name', 'text'],
-                'spielplus_contact_email' => ['E-Mail-Adresse', 'email'],
             ],
             'notifications' => [
                 'Benachrichtigungen',
@@ -2091,16 +2095,19 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $html .= '<p>Die Uhrzeiten gelten für neu vorgemerkte Sammelmails. Die Dringlichkeitsfrist gilt auch für bereits vorgemerkte Nachrichten. Versandte Buchungsmails werden nach Ablauf der Aufbewahrungsfrist vom Scheduler gelöscht.</p>';
         } elseif ($group === 'calendar') {
             $html .= '<p>Termine außerhalb des Standardzeitraums bleiben sichtbar.</p>';
+        } elseif ($group === 'booking') {
+            $html .= '<p>Die Vorgaben gelten für Buchungen und Buchungsanfragen.</p>';
         } else {
-            $html .= '<p>Die Vorgaben gelten für Buchungen und Buchungsanfragen. Gespeicherte SpielPlus-Mannschaftsvorgaben bleiben erhalten.</p>';
+            $html .= '<p>Gespeicherte SpielPlus-Mannschaftsvorgaben bleiben erhalten.</p>';
         }
-        $fieldGroups = $group === 'booking'
-            ? [
-                'Buchungsdauern' => array_slice($fields, 0, 5, true),
-                'SpielPlus-verantwortliche Person' => array_slice($fields, 8, 2, true),
-                'SpielPlus' => array_slice($fields, 5, 3, true),
-            ]
-            : ['' => $fields];
+        $fieldGroups = match ($group) {
+            'booking' => ['Buchungsdauern' => $fields],
+            'spielplus' => [
+                'SpielPlus-verantwortliche Person' => array_slice($fields, 0, 2, true),
+                'SpielPlus' => array_slice($fields, 2, 3, true),
+            ],
+            default => ['' => $fields],
+        };
         foreach ($fieldGroups as $groupTitle => $groupFields) {
             if ($groupTitle !== '') {
                 $html .= '<fieldset class="mb-4"><legend class="h5">' . Security::escape($groupTitle)
@@ -2157,7 +2164,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             }
         }
         $html .= '<button class="btn btn-primary" type="submit">Speichern</button></form>';
-        if ($group === 'booking') {
+        if ($group === 'spielplus') {
             $html .= '<hr class="my-4"><h2 class="h5">SpielPlus-Importeinstellungen löschen</h2>'
                 . '<p>Entfernt die Mannschafts- und Platzzuordnungen sowie die gespeicherten Zeiten aller SpielPlus-Mannschaften. '
                 . 'Buchungen und allgemeine Vorgaben bleiben erhalten.</p>'

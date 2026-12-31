@@ -19,16 +19,27 @@ final class FunctionalSettings
         'calendar' => ['view' => 'day', 'start_hour' => 10, 'end_hour' => 21],
     ];
 
+    private const BOOKING_SECTIONS = [
+        'booking' => ['duration_default', 'duration_match', 'duration_turnier', 'duration_bus', 'game_offset'],
+        'spielplus' => ['import_young', 'import_other', 'import_warmup', 'spielplus_contact_name', 'spielplus_contact_email'],
+    ];
+
     public function __construct(private readonly PDO $pdo)
     {
     }
 
     public function get(string $group): array
     {
+        return $this->readGroup($group, false);
+    }
+
+    private function readGroup(string $group, bool $forUpdate): array
+    {
         if (!isset(self::DEFAULTS[$group])) {
             throw new RuntimeException('Die Einstellungsgruppe ist ungültig.');
         }
-        $query = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?');
+        $query = $this->pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?'
+            . ($forUpdate ? ' FOR UPDATE' : ''));
         $query->execute(['functional_' . $group]);
         $stored = $query->fetchColumn();
         if ($stored === false) {
@@ -43,34 +54,59 @@ final class FunctionalSettings
 
     public function save(string $group, array $input): void
     {
-        $values = $this->validate($group, $input);
-        $durations = [];
-        if ($group === 'booking' && array_key_exists('durations', $input)) {
-            if (!is_array($input['durations'])) {
-                throw new RuntimeException('Die Buchungsdauern sind ungültig.');
-            }
-            $types = $this->customBookingTypes();
-            if (array_diff(array_keys($input['durations']), array_keys($types)) !== []) {
-                throw new RuntimeException('Die Buchungsart ist ungültig.');
-            }
-            foreach ($input['durations'] as $code => $value) {
-                if ($value === '') {
-                    $durations[$code] = null;
-                    continue;
-                }
-                $number = filter_var($value, FILTER_VALIDATE_INT);
-                if ($number === false || $number < 1 || $number > 10080) {
-                    throw new RuntimeException('Die Buchungsdauer für „' . $types[$code] . '“ ist ungültig.');
-                }
-                $durations[$code] = $number;
-            }
+        $this->write($group, $input, null);
+    }
+
+    public function saveBookingSection(string $section, array $input): void
+    {
+        if (!isset(self::BOOKING_SECTIONS[$section])) {
+            throw new RuntimeException('Die Einstellungsgruppe ist ungültig.');
         }
-        $query = $this->pdo->prepare(
-            'INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
-             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
-        );
+        $this->write('booking', $input, $section);
+    }
+
+    private function write(string $group, array $input, ?string $section): void
+    {
         $this->pdo->beginTransaction();
         try {
+            if ($section !== null) {
+                $keys = array_flip(self::BOOKING_SECTIONS[$section]);
+                if (array_diff_key($keys, $input) !== []) {
+                    throw new RuntimeException('Die Einstellungen sind unvollständig.');
+                }
+                $input = array_replace(
+                    $this->readGroup('booking', true),
+                    array_intersect_key($input, $keys),
+                    $section === 'booking' && array_key_exists('durations', $input)
+                        ? ['durations' => $input['durations']] : []
+                );
+            }
+            $values = $this->validate($group, $input);
+            $durations = [];
+            if ($group === 'booking' && array_key_exists('durations', $input)) {
+                if (!is_array($input['durations'])) {
+                    throw new RuntimeException('Die Buchungsdauern sind ungültig.');
+                }
+                $types = $this->customBookingTypes();
+                if (array_diff(array_keys($input['durations']), array_keys($types)) !== []) {
+                    throw new RuntimeException('Die Buchungsart ist ungültig.');
+                }
+                foreach ($input['durations'] as $code => $value) {
+                    if ($value === '') {
+                        $durations[$code] = null;
+                        continue;
+                    }
+                    $number = filter_var($value, FILTER_VALIDATE_INT);
+                    if ($number === false || $number < 1 || $number > 10080) {
+                        throw new RuntimeException('Die Buchungsdauer für „' . $types[$code] . '“ ist ungültig.');
+                    }
+                    $durations[$code] = $number;
+                }
+            }
+            $query = $this->pdo->prepare(
+                'INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+            );
             $query->execute(['functional_' . $group, json_encode($values, JSON_THROW_ON_ERROR)]);
             $delete = $this->pdo->prepare('DELETE FROM app_settings WHERE setting_key = ?');
             foreach ($durations as $code => $duration) {

@@ -211,7 +211,7 @@ final class Application
                 'database-migrate', 'system-settings-save' => '/?page=system-settings',
                 'functional-settings-save' => '/?page=functional-settings&group='
                     . rawurlencode((string) ($_POST['group'] ?? 'booking')),
-                'spielplus-mappings-clear' => '/?page=functional-settings&group=booking',
+                'spielplus-mappings-clear' => '/?page=functional-settings&group=spielplus',
                 'spielplus-preview', 'spielplus-import' => '/?page=spielplus',
                 'booking-approve', 'booking-reject', 'booking-delete', 'booking-change-delete', 'request-edit' => '/?page=dashboard',
                 default => '/',
@@ -645,7 +645,12 @@ final class Application
                 $this->requireRole(['admin']);
                 $group = (string) ($_POST['group'] ?? '');
                 $_SESSION['_functional_settings_input'] = $_POST;
-                (new FunctionalSettings($this->pdo))->save($group, $_POST);
+                $functionalSettings = new FunctionalSettings($this->pdo);
+                if (in_array($group, ['booking', 'spielplus'], true)) {
+                    $functionalSettings->saveBookingSection($group, $_POST);
+                } else {
+                    $functionalSettings->save($group, $_POST);
+                }
                 unset($_SESSION['_functional_settings_input']);
                 $_SESSION['_flash'] = ['type' => 'info', 'message' => 'Die Einstellungen wurden gespeichert.'];
                 $this->redirect('/?page=functional-settings&group=' . rawurlencode($group));
@@ -656,7 +661,7 @@ final class Application
                 unset($_SESSION['_spielplus_rows'], $_SESSION['_spielplus_mapping'],
                     $_SESSION['_spielplus_selection'], $_SESSION['_spielplus_filename']);
                 $_SESSION['_flash'] = ['type' => 'info', 'message' => 'Die SpielPlus-Importeinstellungen wurden gelöscht.'];
-                $this->redirect('/?page=functional-settings&group=booking');
+                $this->redirect('/?page=functional-settings&group=spielplus');
 
             case 'database-migrate':
                 $this->requireRole(['admin']);
@@ -1604,7 +1609,7 @@ final class Application
             case 'functional-settings':
                 $this->requireRole(['admin']);
                 $group = (string) ($_GET['group'] ?? 'booking');
-                $values = (new FunctionalSettings($this->pdo))->get($group);
+                $values = (new FunctionalSettings($this->pdo))->get($group === 'spielplus' ? 'booking' : $group);
                 $input = $_SESSION['_functional_settings_input'] ?? [];
                 unset($_SESSION['_functional_settings_input']);
                 if (is_array($input) && ($input['group'] ?? '') === $group) {
