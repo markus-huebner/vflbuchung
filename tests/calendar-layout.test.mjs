@@ -92,7 +92,8 @@ test('calendar scroll surfaces reserve horizontal touch gestures for swipe navig
   assert.match(calendarCss, /\.resource-day-scroll\.has-horizontal-overflow,\s*\.resource-week-scroll\.has-horizontal-overflow\s*\{[^}]*touch-action:\s*pan-x\s*;/);
   assert.match(calendarJs, /target\.classList\.toggle\('has-horizontal-overflow', target\.scrollWidth > target\.clientWidth\)/);
 
-  const mobileRule = calendarCss.match(/@media \(max-width:\s*700px\)\s*\{([\s\S]*?)\n\}/);
+  const mobileRule = [...calendarCss.matchAll(/@media \(max-width:\s*700px\)\s*\{([\s\S]*?)\n\}/g)]
+    .find(([, body]) => body.includes('.resource-day-scroll'));
   assert.ok(mobileRule);
   assert.match(mobileRule[1], /height:\s*var\(--calendar-scroll-height,\s*max\(8rem,\s*calc\(100dvh\s*-\s*13rem\)\)\)/);
   assert.match(views, /<section class="calendar-frame">[\s\S]*?<div class="calendar-legend">[\s\S]*?<\/section>/);
@@ -405,7 +406,7 @@ test('calendar resource selection persists in the current window session', () =>
 });
 
 test('anonymous calendar selection ignores cabin links and saved cabin views', () => {
-  const init = calendarJs.slice(calendarJs.indexOf('const state = {'), calendarJs.indexOf('const mailFeedback ='));
+  const init = calendarJs.slice(calendarJs.indexOf('const calendarDateStorageKey'), calendarJs.indexOf('const mailFeedback ='));
   for (const [linked, saved, cabinAvailable, expected] of [
     ['cabin', 'cabin', false, 'pitch'],
     ['', 'cabin', false, 'pitch'],

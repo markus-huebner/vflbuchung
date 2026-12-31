@@ -26,5 +26,5 @@ try {
 finally {
     $cleanup | docker compose exec -T db sh -c "tr -d '\015' | sh"
     if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not remove the isolated database setup test database.' }
-    Remove-Item -LiteralPath $configurationDirectory
+    Remove-Item -LiteralPath $configurationDirectory -Recurse -Force
 }

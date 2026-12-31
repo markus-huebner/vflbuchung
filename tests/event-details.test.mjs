@@ -43,7 +43,7 @@ const pendingRequestEditorSource = source.slice(
 );
 const requestEditorBindingsSource = source.slice(
   source.indexOf("const canApprove = button.matches('[data-request-approve]')"),
-  source.indexOf("bookingForm?.querySelector('[data-request-approve]')"),
+  source.indexOf("bookingForm?.querySelector('[data-request-approve]')?.addEventListener"),
 );
 const bookingEditorSource = source.slice(
   source.indexOf('const openBookingEditor = async'),
@@ -167,6 +167,7 @@ function setup() {
     updateBookingTitleRequirement(form) {
       form.elements.combined_title.required = form.elements.event_type.value === 'bus' || !form.elements.team_id.value;
     },
+    validateRequiredNonWhitespace() {},
     createCabinLabelRows: (cabins, idPrefix) => cabins.filter(cabin => Number(cabin.id) > 0)
       .map(cabin => ({ id: `${idPrefix}-${cabin.id}`, label: cabin.label })),
     Intl,
@@ -1129,7 +1130,7 @@ test('own confirmed booking exposes text editing with the current values and ser
   assert.equal(form.hidden, true);
   assert.equal(form.elements.occurrence_id.value, pitch.occurrence_id);
   assert.equal(form.elements.combined_title.value, 'Training');
-  assert.equal(form.elements.team_id.value, 'U19');
+  assert.equal(form.elements.original_team_name.value, 'U19');
   assert.equal(form.elements.original_private_notes.value, pitch.private_notes);
   assert.equal(form.querySelector('[data-own-text-scope]').hidden, false);
   assert.equal(form.querySelector('[data-own-text-cabins]').hidden, true);
@@ -1572,13 +1573,18 @@ test('booking-access links select the latest request state and preserve deleted 
     bookingAccessRouteStart,
     application.indexOf("if (isset($_GET['api']))", bookingAccessRouteStart),
   );
-  assert.match(bookingAccessRoute, /\$target = '\/\?page=dashboard';/);
-  assert.match(bookingAccessRoute, /bookingLinkDetails\(\$occurrenceId, \$user\)/);
-  assert.match(bookingAccessRoute, /if \(\$booking\['is_request'\]\)/);
-  assert.match(bookingAccessRoute, /\$includeClosed = \$booking\['status'\] !== 'pending'/);
-  assert.match(bookingAccessRoute, /requests=all/);
-  assert.match(bookingAccessRoute, /\$user,\s*\$includeClosed\s*\)/);
-  assert.doesNotMatch(bookingAccessRoute, /Diese Buchungsanfrage wurde inzwischen ' \. \$statusLabel/);
+  assert.match(bookingAccessRoute, /bookingTarget\(\$occurrenceId, \$user\)/);
+  const bookingTarget = application.slice(
+    application.indexOf('private function bookingTarget('),
+    application.indexOf('private function loginDestination('),
+  );
+  assert.match(bookingTarget, /\$target = '\/\?page=dashboard';/);
+  assert.match(bookingTarget, /bookingLinkDetails\(\$occurrenceId, \$user\)/);
+  assert.match(bookingTarget, /if \(\$booking\['is_request'\]\)/);
+  assert.match(bookingTarget, /\$includeClosed = \$booking\['status'\] !== 'pending'/);
+  assert.match(bookingTarget, /requests=all/);
+  assert.match(bookingTarget, /\$user,\s*\$includeClosed\s*\)/);
+  assert.doesNotMatch(bookingTarget, /Diese Buchungsanfrage wurde inzwischen ' \. \$statusLabel/);
   assert.match(source, /async function showLinkedBooking\(occurrenceId\)/);
   assert.match(source, /dataset\.occurrenceIds\?\.split\(','\)/);
   assert.match(source, /if \(!result\.request\)/);
@@ -1674,9 +1680,9 @@ test('booking-access authentication replaces an existing session with the email 
     authService.indexOf('public function logout('),
   );
   assert.match(tokenAuthentication, /loginAfterEmailVerification\(\(int\) \$access\['user_id'\]\)/);
-  assert.match(authService, /private function replaceEmailSession\(\?int \$userId, \?string \$passwordHash = null\): void\s*\{\s*\$_SESSION = \[\];\s*session_regenerate_id\(true\)/);
+  assert.match(authService, /private function replaceEmailSession\(\?int \$userId, \?string \$passwordHash = null\): void\s*\{[\s\S]*?\$_SESSION = \[\];\s*session_regenerate_id\(true\)/);
   assert.doesNotMatch(tokenAuthentication, /DELETE FROM booking_access_tokens WHERE token_hash/);
-  assert.match(application, /'message' => 'Du bist als ' \. \$user\['email'\]/);
+  assert.match(application, /'message' => 'Du bist als ' \. \(\$user\['email'\] \?: \$user\['username'\]\)/);
 });
 
 test('only staff can attach cabins when approving requests', () => {
@@ -1949,7 +1955,7 @@ test('rejecting a booking request requires confirmation', () => {
   assert.match(views, /id="action-confirm-dialog"[\s\S]*data-confirm-title[\s\S]*data-confirm-message[\s\S]*data-confirm-reason-wrap[\s\S]*data-confirm-submit/);
   assert.equal([...views.matchAll(/action="\/\?action=booking-reject"[^>]*data-confirm-action="reject"/g)].length, 2);
   assert.equal([...views.matchAll(/<input type="hidden" name="reason" value=""/g)].length, 2);
-  assert.match(source, /document\.addEventListener\('submit', \(event\) => \{\s*const form = event\.target\.closest\('form\[data-confirm-action\]'\)/);
+  assert.match(source, /document\.addEventListener\('submit', async \(event\) => \{\s*const form = event\.target\.closest\('form\[data-confirm-action\], form\[data-spielplus-approval\]'\)/);
   assert.match(source, /actionConfirmDialog\.showModal\(\)/);
   assert.match(source, /reasonInput\.required = rejecting/);
   assert.match(source, /const reason = reasonInput\.value\.trim\(\)/);

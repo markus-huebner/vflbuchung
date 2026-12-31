@@ -23,6 +23,7 @@ $request = [
 $change = [
     'id' => 17, 'occurrence_id' => 9, 'requester_id' => 1, 'kind' => 'change',
     'scope' => 'one', 'version' => 'v1', 'title' => 'Geänderter Termin', 'team_name' => 'U17',
+    'opponent' => null,
     'requester_name' => 'Trainer', 'rejection_reason' => 'Nicht möglich',
     'original' => ['starts_at' => '2026-10-24 13:07:00', 'ends_at' => '2026-10-24 15:03:00'],
     'original_type_name' => 'Training', 'original_resource_names' => ['Platz 1'],

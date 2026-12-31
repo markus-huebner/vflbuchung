@@ -1447,6 +1447,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
             $end = Recurrence::fromDatabase($appointment['ends_at'])
                 ->setTimezone(new \DateTimeZone('Europe/Berlin'));
             $heading = implode(' / ', array_filter([
+                $appointment['type_name'],
                 $appointment['team_name'] ?? '',
                 ($appointment['event_type'] ?? '') === 'match' ? ($appointment['opponent'] ?? '') : '',
             ], static fn($value): bool => $value !== null && $value !== ''));

@@ -32,5 +32,5 @@ try {
         $cleanup | docker compose exec -T -e "TEST_DB=$database" db sh -c "tr -d '\015' | sh"
         if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not remove the isolated email link test database.' }
     }
-    Remove-Item -LiteralPath $configurationDirectory
+    Remove-Item -LiteralPath $configurationDirectory -Recurse -Force
 }

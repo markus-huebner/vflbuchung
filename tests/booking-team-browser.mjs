@@ -254,6 +254,10 @@ try {
       document.querySelector('[data-booking-option][data-resource-mode="bus"]').click();
       const form = document.querySelector('#booking-form');
       const digestInitiallyDisabled = document.querySelector('[action="/?action=booking-notifications-send"] button').disabled;
+      // The preselected time follows the clock and would cross midnight late in the evening.
+      const startTime = form.querySelector('[data-booking-time="start"]');
+      startTime.value = '10:00';
+      startTime.dispatchEvent(new Event('change', { bubbles: true }));
       const teamVisible = !form.querySelector('[data-booking-team]').hidden;
       const label = form.querySelector('#booking-title-label').textContent;
       const initiallyRequired = form.elements.combined_title.required;
@@ -365,6 +369,9 @@ try {
       window.savedVehicle = null;
       document.querySelector('[data-booking-option][data-resource-mode="bus"]').click();
       const teamRequired = form.elements.team_id.required;
+      const startTime = form.querySelector('[data-booking-time="start"]');
+      startTime.value = '10:00';
+      startTime.dispatchEvent(new Event('change', { bubbles: true }));
       form.elements.team_id.value = '2';
       form.elements.team_id.dispatchEvent(new Event('change', { bubbles: true }));
       form.elements.combined_title.value = 'Fahrt zum Training';

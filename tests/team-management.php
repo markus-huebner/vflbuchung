@@ -220,17 +220,18 @@ if (count(array_intersect(array_column($matchRows, 'id'), $listedOccurrences)) !
 }
 $teamDashboard = Views::dashboard(
     ['id' => $userId, 'role' => 'trainer'], [], 'csrf', '', true, false, 1, 0, 1, 10,
-    '/', [], 0, $service->forUser($userId), $teamListing['items'], $teamListing['page'],
+    '/', [], $service->forUser($userId), $teamListing['items'], $teamListing['page'],
     $teamListing['total'], $teamListing['page_count'], $teamListing['page_size'], 'teams'
 );
 if (!str_contains($teamDashboard, 'Termine meiner Mannschaften')
     || !str_contains($teamDashboard, 'dashboard_view=requests')
-    || !str_contains($teamDashboard, 'Gegner')) {
+    || !str_contains($teamDashboard, 'Gegner')
+    || !str_contains($teamDashboard, $teamListing['items'][0]['type_name'] . ' / U19')) {
     throw new RuntimeException('The team dashboard must show team appointments and a way back to requests.');
 }
 $requestsWithTeams = Views::dashboard(
     ['id' => $userId, 'role' => 'trainer'], [], 'csrf', '', true, false, 1, 0, 1, 10,
-    '/', [], 0, $service->forUser($userId)
+    '/', [], $service->forUser($userId)
 );
 if (!str_contains($requestsWithTeams, 'dashboard_view=teams')) {
     throw new RuntimeException('Users with assigned teams must be able to switch from requests to team appointments.');
@@ -365,16 +366,23 @@ $textChange = array_replace($trainerDetails, $trainerDetails['recurrence_rule'] 
 ]);
 try {
     $booking->requestConfirmedChange(
-        $match['occurrence_id'], array_replace($textChange, ['original_opponent' => 'Veraltet']), $trainer
+        $match['occurrence_id'], array_replace($textChange, ['change_snapshot' => 'veraltet']), $trainer
     );
-    throw new LogicException('A stale opponent was accepted.');
+    throw new LogicException('A stale booking state was accepted.');
 } catch (RuntimeException $exception) {
     if (!str_contains($exception->getMessage(), 'inzwischen geändert')) throw $exception;
 }
 $booking->requestConfirmedChange($match['occurrence_id'], $textChange, $trainer);
 $details = $booking->editableOccurrence($match['occurrence_id'], $admin);
+if ($details['team_name'] !== 'U19' || $details['opponent'] !== 'Neuer Gegner'
+    || $details['title'] !== 'Hinweis – mit Trenner') {
+    throw new RuntimeException('Team and opponent changes by a trainer must wait for approval, the note applies directly.');
+}
+$changes = $booking->changeRequests($admin);
+$booking->decideConfirmedChange((int) $changes[0]['id'], $admin, true, '', $changes[0]['version']);
+$details = $booking->editableOccurrence($match['occurrence_id'], $admin);
 if ($details['team_name'] !== 'U15' || $details['opponent'] !== null || $details['title'] !== 'Hinweis – mit Trenner') {
-    throw new RuntimeException('A trainer must be able to change the team and clear the optional opponent without splitting the note.');
+    throw new RuntimeException('Approval must apply the new team and clear the optional opponent without splitting the note.');
 }
 $service->setActive($otherId, false);
 $details = $booking->editableOccurrence($match['occurrence_id'], $admin);

@@ -1997,7 +1997,10 @@ final class BookingService
             }
             if (!$cancel) {
                 $data = $this->applyTeamSelection($data, $actor, $target);
-                $input = $this->validateBookingInput($data, $actor, (string) $target['event_type']);
+                // Ein nicht übermittelter Gegner bleibt erhalten; nur ein leerer Wert entfernt ihn.
+                $input = $this->validateBookingInput(
+                    $data + ['opponent' => $target['opponent']], $actor, (string) $target['event_type']
+                );
             }
             $snapshot = $this->changeSnapshot($target, $scope, true);
             if (!$cancel && (!is_string($data['change_snapshot'] ?? null)
@@ -2204,6 +2207,7 @@ final class BookingService
         $statement = $this->pdo->prepare(
             "SELECT o.id AS occurrence_id, o.group_id, o.team_name, o.event_type, o.title, o.opponent,
                     o.starts_at, o.ends_at,
+                    COALESCE(bt.name, CASE WHEN o.event_type = 'bus' THEN 'Fahrzeugbuchung' ELSE 'Buchung' END) AS type_name,
                     CASE WHEN SUM(a.status = 'pending') > 0 OR o.status = 'pending'
                          THEN 'pending' ELSE 'confirmed' END AS appointment_status,
                     GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ') AS resource_names,
@@ -2214,11 +2218,12 @@ final class BookingService
              JOIN booking_resource_assignments a ON a.occurrence_id = o.id
              JOIN resources r ON r.id = a.resource_id
              JOIN resource_categories rc ON rc.id = r.category_id
+             LEFT JOIN booking_types bt ON bt.code = o.event_type
              WHERE ut.user_id = :user_id
                AND a.status IN ('confirmed', 'pending')
                AND o.status IN ('confirmed', 'pending')
              GROUP BY o.id, o.group_id, o.team_name, o.event_type, o.title, o.opponent,
-                      o.starts_at, o.ends_at, o.status
+                      o.starts_at, o.ends_at, o.status, bt.name
              ORDER BY o.starts_at, o.id
              LIMIT :page_size OFFSET :offset"
         );

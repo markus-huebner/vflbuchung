@@ -245,28 +245,34 @@ final class DatabaseSetup
 
     public function addSpielplusCancellationType(): void
     {
-        $this->pdo->exec(
-            "ALTER TABLE spielplus_notifications
-             ADD COLUMN message_type ENUM('create', 'cancel') NOT NULL DEFAULT 'create' AFTER opponent"
-        );
+        if (!$this->hasColumn('spielplus_notifications', 'message_type')) {
+            $this->pdo->exec(
+                "ALTER TABLE spielplus_notifications
+                 ADD COLUMN message_type ENUM('create', 'cancel') NOT NULL DEFAULT 'create' AFTER opponent"
+            );
+        }
     }
 
     public function addSpielplusOccurrenceTracking(): void
     {
-        $this->pdo->exec(
-            "ALTER TABLE spielplus_notifications
-             MODIFY message_type ENUM('create', 'update', 'cancel') NOT NULL DEFAULT 'create',
-             ADD COLUMN occurrence_id BIGINT UNSIGNED NULL AFTER message_type,
-             ADD KEY idx_spielplus_notifications_occurrence (occurrence_id, status)"
-        );
+        if (!$this->hasColumn('spielplus_notifications', 'occurrence_id')) {
+            $this->pdo->exec(
+                "ALTER TABLE spielplus_notifications
+                 MODIFY message_type ENUM('create', 'update', 'cancel') NOT NULL DEFAULT 'create',
+                 ADD COLUMN occurrence_id BIGINT UNSIGNED NULL AFTER message_type,
+                 ADD KEY idx_spielplus_notifications_occurrence (occurrence_id, status)"
+            );
+        }
         $this->linkUnambiguousPendingSpielplusNotifications();
     }
 
     public function addSpielplusResourceNames(): void
     {
-        $this->pdo->exec(
-            'ALTER TABLE spielplus_notifications ADD COLUMN resource_names TEXT NULL AFTER team_name'
-        );
+        if (!$this->hasColumn('spielplus_notifications', 'resource_names')) {
+            $this->pdo->exec(
+                'ALTER TABLE spielplus_notifications ADD COLUMN resource_names TEXT NULL AFTER team_name'
+            );
+        }
         $this->pdo->exec(
             "UPDATE spielplus_notifications n
              JOIN (
@@ -276,7 +282,7 @@ final class DatabaseSetup
                  GROUP BY a.occurrence_id
              ) assigned_resources ON assigned_resources.occurrence_id = n.occurrence_id
              SET n.resource_names = assigned_resources.names
-             WHERE n.occurrence_id IS NOT NULL"
+             WHERE n.occurrence_id IS NOT NULL AND n.resource_names IS NULL"
         );
     }
 
@@ -387,18 +393,22 @@ final class DatabaseSetup
 
     public function addPushDeviceMetadata(): void
     {
-        $this->pdo->exec(
-            'ALTER TABLE push_subscriptions ADD COLUMN device_label VARCHAR(120) NULL,
-             ADD COLUMN registered_at DATETIME NULL'
-        );
+        if (!$this->hasColumn('push_subscriptions', 'device_label')) {
+            $this->pdo->exec(
+                'ALTER TABLE push_subscriptions ADD COLUMN device_label VARCHAR(120) NULL,
+                 ADD COLUMN registered_at DATETIME NULL'
+            );
+        }
     }
 
     public function addTeamMatchSettings(): void
     {
-        $this->pdo->exec(
-            'ALTER TABLE teams ADD COLUMN spielplus_matches TINYINT(1) NOT NULL DEFAULT 0,
-             ADD COLUMN official_referee TINYINT(1) NOT NULL DEFAULT 0'
-        );
+        if (!$this->hasColumn('teams', 'spielplus_matches')) {
+            $this->pdo->exec(
+                'ALTER TABLE teams ADD COLUMN spielplus_matches TINYINT(1) NOT NULL DEFAULT 0,
+                 ADD COLUMN official_referee TINYINT(1) NOT NULL DEFAULT 0'
+            );
+        }
     }
 
     public function createBetaUsers(): void
