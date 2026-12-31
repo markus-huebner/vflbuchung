@@ -2065,6 +2065,8 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                 'import_young' => ['SpielPlus: Spieldauer E–G-Junioren (Minuten)', 1, 720],
                 'import_other' => ['SpielPlus: Spieldauer A–D-Junioren und Erwachsene (Minuten)', 1, 720],
                 'import_warmup' => ['SpielPlus: Vorlaufzeit (Minuten)', 0, 720],
+                'spielplus_contact_name' => ['Name', 'text'],
+                'spielplus_contact_email' => ['E-Mail-Adresse', 'email'],
             ],
             'notifications' => [
                 'Benachrichtigungen',
@@ -2095,6 +2097,7 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
         $fieldGroups = $group === 'booking'
             ? [
                 'Buchungsdauern' => array_slice($fields, 0, 5, true),
+                'SpielPlus-verantwortliche Person' => array_slice($fields, 8, 2, true),
                 'SpielPlus' => array_slice($fields, 5, 3, true),
             ]
             : ['' => $fields];
@@ -2122,6 +2125,14 @@ return '<details id="booking-create-menu" class="booking-create-menu">'
                     $html .= '<input class="form-control" id="setting-digest_time" name="digest_time" type="text"'
                         . ' value="' . Security::escape($value) . '" required aria-describedby="digest-time-help">'
                         . '<div id="digest-time-help" class="form-text">Uhrzeiten im Format HH:MM, durch Kommas getrennt, z. B. 09:00, 16:00.</div>';
+                } elseif (in_array($key, ['spielplus_contact_name', 'spielplus_contact_email'], true)) {
+                    $html .= '<input class="form-control" id="setting-' . $key . '" name="' . $key . '" type="'
+                        . $min . '" maxlength="' . ($key === 'spielplus_contact_name' ? '241' : '254')
+                        . '" value="' . Security::escape($value) . '" aria-describedby="spielplus-contact-help">';
+                    if ($key === 'spielplus_contact_email') {
+                        $html .= '<div id="spielplus-contact-help" class="form-text">'
+                            . 'Name und E-Mail-Adresse gemeinsam angeben oder beide Felder leer lassen.</div>';
+                    }
                 } else {
                     $type = 'number';
                     $limits = ' min="' . $min . '" max="' . $max . '" step="1"';

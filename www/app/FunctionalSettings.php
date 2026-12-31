@@ -13,6 +13,7 @@ final class FunctionalSettings
             'duration_default' => 90, 'duration_match' => 150, 'duration_turnier' => 240,
             'duration_bus' => 300, 'game_offset' => 30,
             'import_young' => 90, 'import_other' => 120, 'import_warmup' => 60,
+            'spielplus_contact_name' => '', 'spielplus_contact_email' => '',
         ],
         'notifications' => ['digest_time' => '16:00', 'urgency_hours' => 48, 'retention_days' => 180],
         'calendar' => ['view' => 'day', 'start_hour' => 10, 'end_hour' => 21],
@@ -124,7 +125,12 @@ final class FunctionalSettings
         $values = [];
         foreach (self::DEFAULTS[$group] as $key => $default) {
             $value = $input[$key] ?? null;
-            if ($key === 'digest_time') {
+            if (in_array($key, ['spielplus_contact_name', 'spielplus_contact_email'], true)) {
+                if (!is_string($value)) {
+                    throw new RuntimeException('Die SpielPlus-Kontaktdaten sind ungültig.');
+                }
+                $values[$key] = trim($value);
+            } elseif ($key === 'digest_time') {
                 if (!is_string($value)) {
                     throw new RuntimeException('Die Uhrzeiten der Sammelmail sind ungültig.');
                 }
@@ -162,6 +168,10 @@ final class FunctionalSettings
         }
         if ($group === 'booking' && $values['game_offset'] >= $values['duration_match']) {
             throw new RuntimeException('Der Spielbeginn muss innerhalb der Platzbelegung liegen.');
+        }
+        if ($group === 'booking' && ($values['spielplus_contact_name'] !== '' || $values['spielplus_contact_email'] !== '')) {
+            $values['spielplus_contact_name'] = AuthService::validateName($values['spielplus_contact_name']);
+            $values['spielplus_contact_email'] = AuthService::normalizeEmail($values['spielplus_contact_email']);
         }
         return $values;
     }

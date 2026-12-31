@@ -39,6 +39,8 @@ if (($argv[1] ?? '') === '--clear-spielplus-mappings') {
 $settings = new FunctionalSettings($pdo);
 $booking = $settings->get('booking');
 checkSettings($booking['duration_default'] === 90 && $settings->get('calendar')['view'] === 'day', 'Defaults changed.');
+checkSettings($booking['spielplus_contact_name'] === '' && $booking['spielplus_contact_email'] === '',
+    'The SpielPlus contact must initially be unconfigured.');
 checkSettings($settings->get('notifications')['retention_days'] === 180, 'Sent-mail retention must default to 180 days.');
 $booking = array_replace($booking, ['duration_match' => 130, 'game_offset' => 20, 'import_young' => 70,
     'import_other' => 110, 'import_warmup' => 45]);
@@ -49,6 +51,7 @@ $document->loadHTML('<?xml encoding="UTF-8">'
 $xpath = new DOMXPath($document);
 foreach ([
     'Buchungsdauern' => ['duration_default', 'duration_match', 'duration_turnier', 'duration_bus', 'game_offset', 'durations[external]'],
+    'SpielPlus-verantwortliche Person' => ['spielplus_contact_name', 'spielplus_contact_email'],
     'SpielPlus' => ['import_young', 'import_other', 'import_warmup'],
 ] as $legend => $names) {
     foreach ($names as $name) {
@@ -56,10 +59,16 @@ foreach ([
             . '/ancestor::div[contains(concat(" ", normalize-space(@class), " "), " col-md-6 ")]')->length === 1,
             "Setting $name must appear in its responsive $legend group.");
     }
+    checkSettings($xpath->query('//fieldset[legend="Buchungsdauern"]/following-sibling::fieldset[1]'
+        . '[legend="SpielPlus-verantwortliche Person"]/following-sibling::fieldset[1][legend="SpielPlus"]')->length === 1,
+        'The SpielPlus contact section must follow booking durations and precede the import settings.');
 }
 checkSettings($xpath->query('//input[@name="durations[external]"][@value="105"]')->length === 1
     && $xpath->query('//*[@name="time_step"]')->length === 0,
     'Grouping must preserve custom durations without exposing a configurable time step.');
+checkSettings($xpath->query('//input[@name="spielplus_contact_name"][@type="text"]')->length === 1
+    && $xpath->query('//input[@name="spielplus_contact_email"][@type="email"]')->length === 1,
+    'The SpielPlus contact must have name and email fields.');
 checkSettings($xpath->query('//form[@action="/?action=spielplus-mappings-clear"][@method="post"]'
     . '[@data-confirm-action="spielplus-reset"]/input[@name="_csrf"][@value="csrf"]')->length === 1,
     'The booking settings must provide a separate CSRF-protected confirmation form.');
@@ -68,7 +77,9 @@ checkSettings(!str_contains(Views::functionalSettings('calendar', $settings->get
 $pdo->prepare(
     'INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
      ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
-)->execute(['functional_booking', json_encode($booking + ['time_step' => 10], JSON_THROW_ON_ERROR)]);
+)->execute(['functional_booking', json_encode(array_diff_key($booking, array_flip([
+    'spielplus_contact_name', 'spielplus_contact_email',
+])) + ['time_step' => 10], JSON_THROW_ON_ERROR)]);
 checkSettings($settings->get('booking') === $booking, 'Legacy time-step values must not affect booking settings.');
 $settings->save('booking', $booking + ['time_step' => 5]);
 checkSettings($settings->get('booking') === $booking, 'Submitted time-step values must not change booking settings.');
@@ -78,11 +89,27 @@ $settings->save('booking', $booking + ['durations' => ['external' => '105']]);
 checkSettings(($settings->bookingDurations()['external'] ?? null) === 105, 'Individual booking type duration must persist.');
 $settings->save('booking', $booking + ['durations' => ['external' => '']]);
 checkSettings(!isset($settings->bookingDurations()['external']), 'Clearing a type duration must restore the default.');
+$settings->save('booking', array_replace($booking, [
+    'spielplus_contact_name' => '  Anna <Beispiel>  ', 'spielplus_contact_email' => '  ANNA@EXAMPLE.TEST  ',
+]));
+$booking = array_replace($booking, [
+    'spielplus_contact_name' => 'Anna <Beispiel>', 'spielplus_contact_email' => 'anna@example.test',
+]);
+checkSettings($settings->get('booking') === $booking, 'The SpielPlus contact must be normalized and persisted.');
+$contactHtml = Views::functionalSettings('booking', $settings->get('booking'), 'csrf');
+checkSettings(str_contains($contactHtml, 'value="Anna &lt;Beispiel&gt;"')
+    && str_contains($contactHtml, 'value="anna@example.test"'),
+    'The SpielPlus contact must be displayed with escaped values.');
 foreach ([
     ['booking', array_replace($booking, ['game_offset' => 130])],
     ['booking', array_replace($booking, ['import_young' => 721])],
     ['booking', $booking + ['durations' => ['external' => '0']]],
     ['booking', $booking + ['durations' => ['unknown' => '100']]],
+    ['booking', array_replace($booking, ['spielplus_contact_name' => ''])],
+    ['booking', array_replace($booking, ['spielplus_contact_email' => ''])],
+    ['booking', array_replace($booking, ['spielplus_contact_email' => 'invalid'])],
+    ['booking', array_replace($booking, ['spielplus_contact_name' => str_repeat('a', 242)])],
+    ['booking', array_replace($booking, ['spielplus_contact_email' => ['invalid']])],
     ['calendar', ['view' => 'day', 'start_hour' => 20, 'end_hour' => 10]],
     ['notifications', ['digest_time' => '25:00', 'urgency_hours' => 48]],
     ['notifications', ['digest_time' => '09:00,', 'urgency_hours' => 48, 'retention_days' => 180]],
@@ -95,6 +122,10 @@ foreach ([
         checkSettings($settings->get('booking') === $booking, 'Invalid input changed saved settings.');
     }
 }
+$settings->save('booking', array_replace($booking, ['spielplus_contact_name' => '', 'spielplus_contact_email' => '']));
+checkSettings($settings->get('booking')['spielplus_contact_name'] === ''
+    && $settings->get('booking')['spielplus_contact_email'] === '', 'The contact must be removable.');
+$settings->save('booking', $booking);
 $importer = new SpielplusImport($pdo, new BookingService($pdo, new Mailer($config), $config));
 $rows = SpielplusImport::parse("Mannschaftsart\tSpielstätte\tOrt\tSpieldatum\tUhrzeit\tSpielkennung\tHeimmannschaft\tGastmannschaft\n"
     . "E-Junioren\tSportzentrum\tKaufering\t03.10.2026\t18:00\t1\tHeim\tGast\n"
